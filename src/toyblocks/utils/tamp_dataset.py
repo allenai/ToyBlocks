@@ -87,9 +87,12 @@ def _table_to_dict(table: pa.Table) -> dict:
 
 
 def robot_base_pose_np(robot, env_idx: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    """Return ``(position, quaternion_wxyz)`` for the robot articulation root."""
-    root = robot.data.root_pose_w[env_idx].detach().cpu().numpy().astype(np.float32)
-    return root[:3], root[3:7]
+    """Return ``(position, quaternion_wxyz)`` for the robot articulation root.
+
+    Isaac Lab 3 root poses are ``(x, y, z, qx, qy, qz, qw)``; the quaternion is
+    reordered to the ``(w, x, y, z)`` the dataset and :mod:`toyblocks.utils.tf` use."""
+    root = robot.data.root_pose_w.torch[env_idx].detach().cpu().numpy().astype(np.float32)
+    return root[:3], root[[6, 3, 4, 5]]
 
 
 def load_tamp_episode(dataset_path: str | Path) -> dict:
@@ -526,6 +529,7 @@ def tamp_action_to_env_action(
     *,
     use_delta_actions: bool = False,
     current_joint_pos: torch.Tensor | None = None,
+    gripper_raw: bool = False,
 ) -> torch.Tensor:
     """Convert a single recorded TAMP action into a tensor for ``env.step()``.
 
@@ -554,6 +558,9 @@ def tamp_action_to_env_action(
             *current_joint_pos*.
         current_joint_pos: Required when *use_delta_actions* is
             True.  The current sim joint positions (7-D).
+        gripper_raw: Emit the recorded ``action.gripper_raw`` (the finger_joint
+            target in rad) as the gripper channel instead of the binary command,
+            for the ``arm_joint_gripper_position`` control mode.
 
     Returns:
         Action tensor of shape ``(num_envs, action_dim)`` (currently always
@@ -571,12 +578,15 @@ def tamp_action_to_env_action(
     else:
         joint_target = recorded_joint_target(episode_data, step, device)
 
-    # Negative = close, positive = open (Isaac Lab BinaryJointPositionAction).
-    gripper_binary = -1.0 if gripper_is_closed(episode_data, step) else 1.0
+    if gripper_raw:
+        gripper_cmd = _scalar_field(episode_data["action.gripper_raw"][step])
+    else:
+        # Negative = close, positive = open (Isaac Lab BinaryJointPositionAction).
+        gripper_cmd = -1.0 if gripper_is_closed(episode_data, step) else 1.0
 
     action = torch.cat([
         joint_target,
-        torch.tensor([gripper_binary], device=device, dtype=torch.float32),
+        torch.tensor([gripper_cmd], device=device, dtype=torch.float32),
     ])
     return action.unsqueeze(0)
 

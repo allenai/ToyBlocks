@@ -2,9 +2,10 @@
 
 Used by ``scripts/generate_task_from_pddl.py`` when ``--randomize_robot_init`` is set.
 The *end-effector pose* is what gets randomized: its position is drawn uniformly from a
-workspace box whose top is the end-effector height at the robot's home configuration, and
-its orientation is held at the home configuration's end-effector orientation (the same
-gripper orientation as a non-randomized start). CuRobo IK (seeded at the home
+workspace box whose top is the end-effector height at the robot's home configuration (or
+``ee_z_max``), and its orientation is the home configuration's end-effector orientation (the
+same gripper orientation as a non-randomized start) turned by a random yaw in ``ee_yaw_range``
+and tilted by up to ``ee_tilt_max`` about a random horizontal axis (both off by default). CuRobo IK (seeded at the home
 configuration, with self-collision and per-env world collision enabled) turns each pose
 into a joint configuration; poses without a valid solution are redrawn. The gripper is
 independently set open or closed per environment.
@@ -17,6 +18,7 @@ robot base frame.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -47,7 +49,15 @@ class RobotInitSamplingConfig:
     """End-effector y range (meters, robot base frame) to sample from."""
     ee_z_min: float = 0.20
     """Lowest end-effector height (meters, robot base frame). The upper bound is the
-    end-effector height at the robot's home configuration."""
+    end-effector height at the robot's home configuration, unless ``ee_z_max`` is set."""
+    ee_z_max: float | None = None
+    """Highest end-effector height (meters, robot base frame); None = the home height."""
+    ee_yaw_range: tuple[float, float] = (0.0, 0.0)
+    """Yaw (radians, about the base z axis) applied to the home end-effector orientation,
+    uniform in this range; (0, 0) keeps the home yaw."""
+    ee_tilt_max: float = 0.0
+    """Largest tilt (radians) of the end-effector away from its home orientation, about a
+    random horizontal axis, uniform in [0, ee_tilt_max]; 0 keeps it upright."""
     num_candidates: int = 32
     """End-effector poses tried per environment before giving up and keeping the home pose."""
     gripper_closed_prob: float = 0.5
@@ -89,7 +99,7 @@ class CollisionFreeRobotInitSampler:
         self._gripper_joint_ids, self._gripper_open, self._gripper_close = self._gripper_targets()
         # Home configuration from the articulation's default joint state (the template's init pose).
         self._home_q: torch.Tensor = (
-            self._articulation.data.default_joint_pos[0, self._arm_joint_ids]
+            self._articulation.data.default_joint_pos.torch[0, self._arm_joint_ids]
             .detach()
             .clone()
             .float()
@@ -191,6 +201,18 @@ class CollisionFreeRobotInitSampler:
         p = lo + self._rng.random((n, 3)) * (hi - lo)
         return torch.from_numpy(p.astype(np.float32)).to(self._device)
 
+    def _random_quats(self, home_quat: torch.Tensor, n: int) -> torch.Tensor:
+        """``(n, 4)`` wxyz orientations: ``home_quat`` turned by a random yaw, then tilted by a
+        random angle about a random horizontal axis (both in the base frame)."""
+        yaw = self._rng.uniform(self._cfg.ee_yaw_range[0], self._cfg.ee_yaw_range[1], n)
+        tilt = self._rng.uniform(0.0, self._cfg.ee_tilt_max, n)
+        axis = self._rng.uniform(0.0, 2 * np.pi, n)
+        q_yaw = np.stack([np.cos(yaw / 2), np.zeros(n), np.zeros(n), np.sin(yaw / 2)], axis=1)
+        s = np.sin(tilt / 2)
+        q_tilt = np.stack([np.cos(tilt / 2), s * np.cos(axis), s * np.sin(axis), np.zeros(n)], axis=1)
+        delta = torch.from_numpy(_quat_mul(q_tilt, q_yaw).astype(np.float32)).to(self._device)
+        return _quat_mul_t(delta, home_quat.unsqueeze(0).expand(n, -1))
+
     # ------------------------------------------------------------------
     # Sampling
     # ------------------------------------------------------------------
@@ -208,19 +230,20 @@ class CollisionFreeRobotInitSampler:
         assert dof == len(self._arm_joint_ids), (
             f"CuRobo IK has {dof} active joints but the arm has {len(self._arm_joint_ids)}"
         )
-        if self._home_ee_z is None or self._home_ee_quat is None:
+        first_call = self._home_ee_z is None or self._home_ee_quat is None
+        if first_call:
             home_fk = self._ee_poses(ik, self._home_q.view(1, -1))
             self._home_ee_z = float(home_fk.position.reshape(-1)[2].item())
             self._home_ee_quat = home_fk.quaternion.reshape(4).detach().clone().float()
+        z_top = self._home_ee_z if self._cfg.ee_z_max is None else self._cfg.ee_z_max
+        z_max = max(z_top, self._cfg.ee_z_min)
+        if first_call:
             print(
-                f"[robot_init_sampling] home EE height {self._home_ee_z:.3f} m caps the sampled z "
-                f"(box x{self._cfg.ee_x_range} y{self._cfg.ee_y_range} z[{self._cfg.ee_z_min}, home]); "
-                f"EE orientation fixed at home quat (wxyz) {self._home_ee_quat.tolist()}"
+                f"[robot_init_sampling] EE box x{self._cfg.ee_x_range} y{self._cfg.ee_y_range} "
+                f"z[{self._cfg.ee_z_min}, {z_max:.3f}] (home EE height {self._home_ee_z:.3f} m); "
+                f"EE orientation home quat (wxyz) {self._home_ee_quat.tolist()}, yaw in "
+                f"{self._cfg.ee_yaw_range} rad, tilt up to {self._cfg.ee_tilt_max} rad"
             )
-        home_quat_batch: torch.Tensor = (
-            self._home_ee_quat.unsqueeze(0).expand(num_envs, -1).contiguous()
-        )
-        z_max = max(self._home_ee_z, self._cfg.ee_z_min)
         limits = ik.kinematics.get_joint_limits().position.to(
             self._device
         )  # [2, dof], ik.joint_names order
@@ -228,12 +251,14 @@ class CollisionFreeRobotInitSampler:
         home_batch = self._home_q.unsqueeze(0).expand(num_envs, -1).contiguous()
         q_new = home_batch.clone()
         pending = torch.ones(num_envs, dtype=torch.bool, device=self._device)
-        for _ in range(self._cfg.num_candidates):
+        attempts_used = torch.zeros(num_envs, dtype=torch.int64, device=self._device)
+        debug = bool(os.environ.get("TOYBLOCKS_ROBOT_INIT_DEBUG", "").strip())
+        for attempt in range(self._cfg.num_candidates):
             goal = GoalToolPose.from_poses(
                 {
                     ik.tool_frames[0]: Pose(
                         position=self._random_positions(num_envs, z_max),
-                        quaternion=home_quat_batch,
+                        quaternion=self._random_quats(self._home_ee_quat, num_envs),
                     )
                 }
             )
@@ -253,7 +278,12 @@ class CollisionFreeRobotInitSampler:
             success &= margin >= self._cfg.joint_limit_margin
             newly = success & pending
             q_new[newly] = solution[newly]
+            attempts_used[newly] = attempt + 1
             pending &= ~newly
+            if debug:
+                print(
+                    f"[robot_init_sampling][debug] attempt {attempt + 1}: ik success {int(success.sum())}/{num_envs}, still pending {int(pending.sum())}"
+                )
             if not pending.any():
                 break
 
@@ -292,4 +322,39 @@ class CollisionFreeRobotInitSampler:
                 f"[robot_init_sampling] {num_failed}/{num_envs} env(s) had no IK-feasible pose in "
                 f"{self._cfg.num_candidates} attempts; keeping their current arm configuration"
             )
+        if debug:
+            ee = self._ee_poses(ik, q_new).position.reshape(num_envs, -1)
+            print(
+                f"[robot_init_sampling][debug] sampled EE z: min {ee[:, 2].min():.3f} max {ee[:, 2].max():.3f} | attempts used: median {attempts_used.float().median():.0f} max {int(attempts_used.max())}"
+            )
         return num_envs - num_failed
+
+
+def _quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Hamilton product of wxyz quaternion arrays ``[n, 4]``."""
+    aw, ax, ay, az = a.T
+    bw, bx, by, bz = b.T
+    return np.stack(
+        [
+            aw * bw - ax * bx - ay * by - az * bz,
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+        ],
+        axis=1,
+    )
+
+
+def _quat_mul_t(a: Tensor, b: Tensor) -> Tensor:
+    """Hamilton product of wxyz quaternion tensors ``[n, 4]``."""
+    aw, ax, ay, az = a.unbind(-1)
+    bw, bx, by, bz = b.unbind(-1)
+    return torch.stack(
+        [
+            aw * bw - ax * bx - ay * by - az * bz,
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+        ],
+        dim=-1,
+    )

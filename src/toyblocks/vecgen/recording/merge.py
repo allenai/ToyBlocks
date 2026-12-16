@@ -105,9 +105,16 @@ _ABANDONED_VALIDATION = False
 
 
 def find_dataset_subdir(problem_dir: Path) -> Path | None:
-    """The LeRobot dataset inside a problem directory ('blocks' or 'blocks_success', ...)."""
+    """The LeRobot dataset inside a problem directory ('blocks' or 'blocks_success', ...).
+
+    blocks_failure is never merged.
+    """
     for candidate in problem_dir.iterdir():
-        if candidate.is_dir() and (candidate / "meta" / "info.json").exists():
+        if (
+            candidate.is_dir()
+            and candidate.name != "blocks_failure"
+            and (candidate / "meta" / "info.json").exists()
+        ):
             return candidate
     return None
 
@@ -130,9 +137,13 @@ def get_dataset_paths(base_dir: Path) -> list[Path]:
     """Every LeRobot dataset under base_dir.
 
     Vectorized layout: base_dir/problem_*/blocks_success (blocks_failure is never merged).
+    A scripts/vecgen/run.py --record dir: base_dir/blocks_success.
     Old layout: base_dir/problem_*/<the one dataset dir>.
     """
     datasets: list[Path] = []
+    if (base_dir / "blocks_success").is_dir() or (base_dir / "blocks_failure").is_dir():
+        success_dir = base_dir / "blocks_success"
+        return [success_dir] if (success_dir / "meta" / "info.json").exists() else []
     if is_vectorized_layout(base_dir):
         for problem_dir in sorted(base_dir.iterdir()):
             if problem_dir.is_dir() and problem_dir.name.startswith("problem_"):
@@ -287,7 +298,7 @@ class OutputLock:
     Two merges into one output dir destroy each other: each starts by rmtree()ing it, so the
     second deletes the data files the first has already written, and the first then writes
     episode metadata pointing at files that are gone. On 2026-10-31 two stale orchestrators of
-    the oct30 RG render did exactly that under a live merge: 125 of 414 data files deleted, and
+    the oct30 RG rerender did exactly that under a live merge: 125 of 414 data files deleted, and
     the live merge still reported success.
 
     The lock is ``<output_dir>.merge.lock`` NEXT TO the output dir, so the merge's own rmtree
@@ -656,7 +667,7 @@ def _read_piece(p: Piece) -> pa.Table:
     rgs = list(range(first, last + 1))
     # pre_buffer coalesces the column chunks into a few large reads. Recorders write small row
     # groups (vecgen: ~670 rows, ~6400 column chunks per 100 MB file), and one read per chunk
-    # costs network-storage latency each time: 5.3 s -> 1.6 s per file measured on a stack-3 set.
+    # costs network-storage latency each time: 5.3 s -> 1.6 s per file measured on oct21_stack3_pnp_vg.
     t = pq.ParquetFile(p.file, pre_buffer=True).read_row_groups(rgs, use_threads=False)
     lo = p.start - int(bounds[first])
     return t.slice(lo, p.stop - p.start)
@@ -739,7 +750,7 @@ def transform_piece(
             hit = np.zeros(len(vals), dtype=bool)
             mapped = vals
         if not hit.all():
-            # Keep the original index rather than crash or map it somewhere wrong (render used
+            # Keep the original index rather than crash or map it somewhere wrong (rerender used
             # to copy task_index from its source while writing its own 1-row task table).
             bad = np.unique(vals[~hit])[:5].tolist()
             warn.append(

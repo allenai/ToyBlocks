@@ -1,0 +1,20 @@
+# Isaac Sim 5.1 render settings (Isaac Lab 2 headless rendering kit + its `balanced` mode), for
+# runs that should look like the 5.1 renders. Values measured with carb after an Isaac 5.1 and an
+# Isaac 6.1 app launch; only keys both versions have, that differ, and that the DR flags do not set
+# at runtime (render mode, GI, reflections, exposure are set by the flags on both).
+# Measured (32-episode sun_shadow wave): within 0.5 dB of the isaac6 default against 5.1; the remaining
+# gap (dome/IBL shading, DLSS sharpness) is in Kit 110's path tracer, not in these settings.
+carb_settings:
+  /rtx/post/dlss/execMode: 1                           # Balanced (Isaac 6: 2, Quality)
+  /rtx/raytracing/subpixel/mode: 0
+  /rtx/ambientOcclusion/enabled: false
+  /rtx/ambientOcclusion/denoiserMode: 1
+  /rtx/translucency/enabled: false
+  /rtx/rtpt/translucency/virtualMotion/enabled: true
+  /rtx/rtpt/modulatingRoughnessThreshold: 0.04
+  /rtx/directLighting/sampledLighting/denoisingTechnique: 5
+  /rtx/indirectDiffuse/denoiser/enabled: true
+  /rtx/reflections/denoiser/enabled: true
+  /rtx/raytracing/subsurface/maxSamplePerFrame: 32
+  /rtx/textures/anisotropy: 16
+  /rtx-transient/domeLight/enableMisCompensation: false

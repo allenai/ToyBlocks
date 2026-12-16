@@ -1,40 +1,36 @@
 """
-BaseEnv class that modifies the DirectRLEnv class with some useful utilities for block suite.
+BaseEnv class that modifies the DirectRLEnv class with some useful utilities for ToyBlocks.
 """
 
 from __future__ import annotations
 
-import copy
+import re
+import warnings
 from collections.abc import Sequence
 from typing import Any
 
 import gymnasium as gym
 import isaaclab.sim as sim_utils
-import omni.kit.app  # noqa
-import omni.physx  # noqa
+import tensordict
 import torch
+import warp as wp
 from isaaclab.assets import AssetBaseCfg
-from isaaclab.assets.rigid_object.rigid_object import RigidObject
-from isaaclab.assets.rigid_object.rigid_object_cfg import RigidObjectCfg
 from isaaclab.envs import DirectRLEnv
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
+from isaaclab.envs.mdp.actions.joint_actions import JointAction, JointPositionAction
 from isaaclab.managers.scene_entity_cfg import SceneEntityCfg
-from isaaclab.markers.config import BLUE_ARROW_X_MARKER_CFG, GREEN_ARROW_X_MARKER_CFG
-from isaaclab.markers.visualization_markers import VisualizationMarkers, VisualizationMarkersCfg
 from isaaclab.sensors.camera.camera import Camera
-from isaaclab.sensors.contact_sensor import ContactSensor, ContactSensorCfg
 from isaaclab.sensors.frame_transformer.frame_transformer import FrameTransformer
-from isaaclab.sim.spawners.from_files import GroundPlaneCfg, spawn_ground_plane
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
-from isaaclab.utils.math import quat_apply, quat_mul
-from isaacsim.core.prims import XFormPrim
-from isaacsim.core.simulation_manager import SimulationManager
+from isaaclab.sim.spawners.from_files import GroundPlaneCfg
+from isaaclab.utils.math import quat_apply, quat_from_euler_xyz, quat_inv, quat_mul
+from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_physx.sim.schemas import PhysxArticulationCfg
+from newton import ModelFlags
 
 from toyblocks.robots import REGISTERED_ROBOTS
 from toyblocks.robots.kinematics import Kinematics, KinematicsCfg
 from toyblocks.scenes import SCENE_PRESETS
-from toyblocks.utils import common_utils, gym_utils, isaac_utils, randomization_utils
-from toyblocks.utils.metrics import MetricsTracker
+from toyblocks.utils import common_utils, gym_utils, isaac_utils
 
 from .base_env_cfg import BaseEnvCfg
 
@@ -42,389 +38,58 @@ from .base_env_cfg import BaseEnvCfg
 class BaseEnv(DirectRLEnv):
     cfg: BaseEnvCfg
 
-    AGENT_OBS_KEYS: tuple[str, ...] = ("joint_pos", "joint_targets", "joint_vel", "ee_pos")
-    """Canonical emission order of the ``agent`` observation group (see :meth:`_get_obs_robot`).
-    This order defines the flat RL observation layout and must never change: RL checkpoints
-    bake it into their input widths."""
-
-    _logged_ee_pos_convention: bool = False
-    """Class-level default; :meth:`_get_obs_robot` sets it per instance after logging
-    which ``ee_pos`` convention (see :attr:`BaseEnvCfg.legacy_ee_pos`) is active."""
-
     cameras: dict[str, Camera] = dict()
     """dictionary of cameras available in the environment."""
 
     frame_transformers: dict[str, FrameTransformer] = dict()
     """dictionary of frame transformations available in the environment."""
 
-    _DEBUG_GOAL_KEY: str = "goal"
-    """key used for the goal entry in the debug marker dicts (see ``_setup_debug_block_markers``)."""
-
-    ### Visualization / debug marker utilities specific to blocks ###
+    # TODO: removed vis stuff since it relied on attrs not available in BaseEnv. maybe make a more consistent API for this
 
     @property
     def visualization_markers(self) -> dict:
-        if hasattr(self, "cube_corner_visuals"):
-            return {
-                "block_arrow": self.block_arrow,
-                "goal_arrow": self.goal_arrow,
-                "cube_corners": self.cube_corner_visuals,
-                "goal_cube_corners": self.goal_corner_visuals,
-            }
         return {}
 
     def _setup_visualization_markers(self):
-        if not hasattr(self, "cube_corner_visuals"):
-            colors = [
-                (1.0, 0.0, 0.0),
-                (1.0, 0.5, 0.0),
-                (1.0, 1.0, 0.0),
-                (0.0, 1.0, 1.0),
-                (0.0, 1.0, 0.0),
-                (0.0, 0.0, 1.0),
-                (1.0, 0.0, 1.0),
-                (0.0, 1.0, 0.5),
-            ]
-            cube_corner_cfg = VisualizationMarkersCfg(
-                prim_path="/Visuals/CubeCornerVisuals",
-                markers={
-                    f"corner_pt_visual_{i}": sim_utils.SphereCfg(
-                        radius=0.01,
-                        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(colors[i])),
-                    )
-                    for i in range(8)
-                },
-            )
-            self.cube_corner_visuals = VisualizationMarkers(cfg=cube_corner_cfg)
-            self.cube_corner_visuals.set_visibility(self.cfg.enable_visual_markers)
-            self.goal_corner_visuals = VisualizationMarkers(
-                cfg=cube_corner_cfg.replace(prim_path="/Visuals/GoalCornerVisuals")
-            )
-            self.goal_corner_visuals.set_visibility(self.cfg.enable_visual_markers)
-            self.block_arrow = VisualizationMarkers(
-                cfg=GREEN_ARROW_X_MARKER_CFG.replace(prim_path="/Visuals/BlockArrow")
-            )
-            self.goal_arrow = VisualizationMarkers(
-                cfg=BLUE_ARROW_X_MARKER_CFG.replace(prim_path="/Visuals/GoalArrow")
-            )
-            self.block_arrow.set_visibility(False)
-            self.goal_arrow.set_visibility(False)
-        # 3-axis frame arrows: red=X, green=Y, blue=Z; always created so they appear in camera recordings
-        _frame_arrow_cfg = VisualizationMarkersCfg(
-            prim_path="/Visuals/BlockFrameArrows",
-            markers={
-                "x_arrow": sim_utils.UsdFileCfg(
-                    usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/UIElements/arrow_x.usd",
-                    scale=(0.1, 0.01, 0.01),
-                    visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 0.0)),
-                ),
-                "y_arrow": sim_utils.UsdFileCfg(
-                    usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/UIElements/arrow_x.usd",
-                    scale=(0.1, 0.01, 0.01),
-                    visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 1.0, 0.0)),
-                ),
-                "z_arrow": sim_utils.UsdFileCfg(
-                    usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/UIElements/arrow_x.usd",
-                    scale=(0.1, 0.01, 0.01),
-                    visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.0, 1.0)),
-                ),
-            },
-        )
-        self.block_frame_arrows = VisualizationMarkers(cfg=_frame_arrow_cfg)
-        self.block_frame_arrows.set_visibility(False)
-        self.goal_frame_arrows = VisualizationMarkers(
-            cfg=_frame_arrow_cfg.replace(prim_path="/Visuals/GoalFrameArrows")
-        )
-        self.goal_frame_arrows.set_visibility(False)
-
-    def _update_visualization_markers(self):
-        # Generic debug visualization
-        if getattr(self.cfg, "enable_visual_markers", False):
-            self._update_debug_block_markers()
-        self._render_legacy_visualization_markers()
-        # Both goal passes above read the same freshness flags, so they are consumed once here at the end of
-        # the step. Any env that does not re-publish a goal before the next render stops being drawn.
-        if hasattr(self, "_goal_vis_fresh"):
-            self._goal_vis_fresh.zero_()
-
-    def _render_legacy_visualization_markers(self) -> None:
-        """Draw the pre-``--debug_vis`` block/goal marker sets (used by the viser viewer)."""
-        if not hasattr(self, "cube_corner_visuals"):
-            return
-        if hasattr(self, "block") and hasattr(self, "block_corner_pts"):
-            self.block_arrow.visualize(self.block.data.root_pos_w, self.block.data.root_quat_w)
-            corner_translations = (
-                self.block_corner_pts + self.scene.env_origins.unsqueeze(1)
-            ).reshape(self.num_envs * 8, 3)
-            self.cube_corner_visuals.visualize(
-                translations=corner_translations, marker_indices=list(range(8)) * self.num_envs
-            )
-            if hasattr(self, "block_frame_arrows"):
-                self._visualize_frame_arrows(
-                    self.block_frame_arrows, self.block.data.root_pos_w, self.block.data.root_quat_w
-                )
-        # Legacy goal pass. Driven off the same per-env buffers as the debug markers so it no longer depends
-        # on ``goal_pos``, whose frame differs per RL env. Both prims here are hidden whenever the debug
-        # markers own the goal, so this leaves visibility alone and lets the debug pass consume the flags.
-        if hasattr(self, "goal_frame_arrows"):
-            self._visualize_goal_markers(
-                self.goal_corner_visuals,
-                self.goal_frame_arrows,
-                consume_fresh=False,
-                manage_visibility=False,
-            )
-
-    def _ensure_goal_visualization_state(self) -> None:
-        """Lazily allocate the per-env goal visualization buffers."""
-        if hasattr(self, "_goal_vis_corner_pts"):
-            return
-        self._goal_vis_corner_pts: torch.Tensor = torch.zeros(
-            (self.num_envs, 8, 3), device=self.device
-        )
-        self._goal_vis_quat: torch.Tensor = torch.zeros((self.num_envs, 4), device=self.device)
-        self._goal_vis_quat[:, 0] = 1.0
-        self._goal_vis_fresh: torch.Tensor = torch.zeros(
-            self.num_envs, dtype=torch.bool, device=self.device
-        )
-
-    def set_goal_visualization(
-        self, env_idx: int, goal_corner_pts: torch.Tensor, goal_quat: torch.Tensor
-    ) -> None:
-        """Publish a single env slot's RL skill goal for the debug markers.
-
-        Called once per RL step by the skill executors (``_sync_visualization_data``). Writing one row at a
-        time is what keeps one env's goal from being drawn in every other env: the executors run per env,
-        so rebinding the whole batch tensor here would show env ``i``'s goal in the slots running unrelated
-        actions.
-
-        Args:
-            env_idx: env slot the goal belongs to.
-            goal_corner_pts: ``(8, 3)`` goal corner points in the **env-local** frame.
-            goal_quat: ``(4,)`` goal orientation as ``(w, x, y, z)``.
-        """
-        self._ensure_goal_visualization_state()
-        self._goal_vis_corner_pts[env_idx] = goal_corner_pts
-        self._goal_vis_quat[env_idx] = goal_quat
-        self._goal_vis_fresh[env_idx] = True
-
-    def _visualize_goal_markers(
-        self,
-        corner_marker: VisualizationMarkers,
-        arrow_marker: VisualizationMarkers,
-        consume_fresh: bool = True,
-        manage_visibility: bool = True,
-    ) -> None:
-        """Draw goal markers only for the env slots that published a goal since the last render.
-
-        The freshness flags are consumed here, so a slot has to re-publish every step to stay drawn. That is
-        what makes the goal disappear as soon as an env moves off an RL skill onto an analytic action
-        (pick/place/pnp), which has no goal pose of its own.
-
-        Args:
-            corner_marker: marker set for the 8 goal corner points.
-            arrow_marker: marker set for the goal frame arrows.
-            consume_fresh: clear the freshness flags after drawing. The last caller in a step must pass
-                True; earlier callers pass False so they see the same active set.
-            manage_visibility: toggle the marker prims' visibility to match the active set. The legacy
-                ``goal_corner_visuals`` pass leaves this False so it keeps whatever visibility
-                ``_setup_debug_block_markers`` gave it (it is deliberately hidden when debug markers own
-                the goal, to avoid drawing a second, larger set on top).
-        """
-        self._ensure_goal_visualization_state()
-        active = self._goal_vis_fresh.nonzero(as_tuple=False).flatten()
-        if consume_fresh:
-            self._goal_vis_fresh.zero_()
-        if active.numel() == 0:
-            if manage_visibility:
-                corner_marker.set_visibility(False)
-                arrow_marker.set_visibility(False)
-            return
-        if manage_visibility:
-            corner_marker.set_visibility(True)
-            arrow_marker.set_visibility(True)
-        n = int(active.numel())
-        corners_w = self._goal_vis_corner_pts[active] + self.scene.env_origins[active].unsqueeze(1)
-        corner_marker.visualize(
-            translations=corners_w.reshape(n * 8, 3), marker_indices=list(range(8)) * n
-        )
-        # Anchored at the centroid of the goal corners so the arrows sit at the center of the corner
-        # markers drawn above, independent of whatever frame each RL env keeps ``goal_pos`` in.
-        self._visualize_frame_arrows(arrow_marker, corners_w.mean(dim=1), self._goal_vis_quat[active])
-
-    def _visualize_frame_arrows(
-        self, marker: VisualizationMarkers, pos: torch.Tensor, quat: torch.Tensor
-    ):
-        """Visualize 3 arrows aligned to the X (red), Y (green), Z (blue) axes of the given frame.
-
-        ``pos``/``quat`` may cover a subset of the envs (see ``_visualize_goal_markers``), so the marker
-        count is taken from the inputs rather than from ``num_envs``.
-        """
-        n = pos.shape[0]
-        sqrt2_2 = 0.7071067811865476
-        # R_z(+90°) rotates the X-axis arrow to point along +Y
-        rz90 = torch.tensor(
-            [[sqrt2_2, 0.0, 0.0, sqrt2_2]], device=self.device, dtype=quat.dtype
-        ).expand(n, -1)
-        # R_y(-90°) rotates the X-axis arrow to point along +Z
-        ry_neg90 = torch.tensor(
-            [[sqrt2_2, 0.0, -sqrt2_2, 0.0]], device=self.device, dtype=quat.dtype
-        ).expand(n, -1)
-        quat_y = quat_mul(quat, rz90)
-        quat_z = quat_mul(quat, ry_neg90)
-        translations = pos.repeat_interleave(3, dim=0)
-        orientations = torch.stack([quat, quat_y, quat_z], dim=1).reshape(3 * n, 4)
-        marker.visualize(
-            translations=translations, orientations=orientations, marker_indices=[0, 1, 2] * n
-        )
-
-    def _setup_debug_block_markers(self):
-        """Lazily create per-block debug markers (corner-point spheres + RGB frame arrows) for every block-like
-        rigid object in the scene, plus one identically configured set for the goal pose.
-
-        Used by ``execute_plans.py --debug_vis``. Generated TAMP scenes have several named blocks (e.g.
-        ``block_r``, ``block_blue``) and no single ``block``/``goal``, so this is generic over all rigid objects
-        whose name contains ``block``. Created lazily on the first update call so it works even for generated
-        envs whose ``_after_scene_setup`` does not call ``super()``.
-
-        The goal set goes through the same creation code as the blocks (same sphere radius, same per-corner
-        colors, same arrow scales/colors), so corner ``i`` of the goal matches corner ``i`` of the block and the
-        two sets coincide exactly when the block pose matches the goal pose.
-        """
-        self._debug_block_names = [n for n in self.scene.rigid_objects if "block" in n.lower()]
-        corner_colors = [
-            (1.0, 0.0, 0.0),
-            (1.0, 0.5, 0.0),
-            (1.0, 1.0, 0.0),
-            (0.0, 1.0, 1.0),
-            (0.0, 1.0, 0.0),
-            (0.0, 0.0, 1.0),
-            (1.0, 0.0, 1.0),
-            (0.0, 1.0, 0.5),
-        ]
-        frame_arrow_markers = {
-            axis: sim_utils.UsdFileCfg(
-                usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/UIElements/arrow_x.usd",
-                scale=(0.1, 0.01, 0.01),
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=color),
-            )
-            for axis, color in (
-                ("x_arrow", (1.0, 0.0, 0.0)),
-                ("y_arrow", (0.0, 1.0, 0.0)),
-                ("z_arrow", (0.0, 0.0, 1.0)),
-            )
-        }
-        self._debug_corner_markers = {}
-        self._debug_frame_arrows = {}
-        # The goal is a virtual pose (no rigid object), but it is created here alongside the blocks so both
-        # marker sets are built from the exact same configs.
-        for name in [*self._debug_block_names, self._DEBUG_GOAL_KEY]:
-            corner_cfg = VisualizationMarkersCfg(
-                prim_path=f"/Visuals/Debug/{name}/Corners",
-                markers={
-                    f"corner_pt_visual_{i}": sim_utils.SphereCfg(
-                        radius=0.01,
-                        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=corner_colors[i]),
-                    )
-                    for i in range(8)
-                },
-            )
-            corner_marker = VisualizationMarkers(cfg=corner_cfg)
-            corner_marker.set_visibility(True)
-            self._debug_corner_markers[name] = corner_marker
-
-            frame_arrows = VisualizationMarkers(
-                cfg=VisualizationMarkersCfg(
-                    prim_path=f"/Visuals/Debug/{name}/FrameArrows", markers=frame_arrow_markers
-                )
-            )
-            frame_arrows.set_visibility(True)
-            self._debug_frame_arrows[name] = frame_arrows
-        # The generic corner visuals use a larger sphere radius and only track poses while an RL skill executor
-        # is running, so leaving them on would draw a second, differently sized (and stale) set on top of these.
-        if hasattr(self, "cube_corner_visuals"):
-            self.cube_corner_visuals.set_visibility(False)
-            self.goal_corner_visuals.set_visibility(False)
-        self._debug_block_markers_ready = True
-
-    def _update_debug_block_markers(self):
-        """Update the per-block and goal debug corner-point and frame-arrow markers to track the current poses."""
-        from toyblocks.utils import obs_utils
-
-        if not getattr(self, "_debug_block_markers_ready", False):
-            self._setup_debug_block_markers()
-        for name in self._debug_block_names:
-            obj = self.scene.rigid_objects[name]
-            # cube_corner_points returns world-frame corners (num_envs, 8, 3), so no env-origin offset needed.
-            corners_w = obs_utils.cube_corner_points(obj).reshape(self.num_envs * 8, 3)
-            self._debug_corner_markers[name].visualize(
-                translations=corners_w, marker_indices=list(range(8)) * self.num_envs
-            )
-            self._visualize_frame_arrows(
-                self._debug_frame_arrows[name], obj.data.root_pos_w, obj.data.root_quat_w
-            )
-        # The goal is published per env by the RL skill executors (``set_goal_visualization``) from the same
-        # cube_corner_points() call on the same block asset, so corner i of the goal is corner i of the block.
-        # Only slots that published a goal this step are drawn, so the marker is absent for envs running an
-        # analytic action rather than showing another env's goal or a leftover one from an earlier skill.
-        self._visualize_goal_markers(
-            self._debug_corner_markers[self._DEBUG_GOAL_KEY],
-            self._debug_frame_arrows[self._DEBUG_GOAL_KEY],
-            consume_fresh=False,
-        )
-
-    def _merge_instance_layout_json_into_cfg(self, cfg: BaseEnvCfg) -> None:
-        """Optional hook before ``camera_overrides_json``; override in generated tasks."""
         pass
 
-    def set_episode_goal(self, env_idx: int, pddl_goal: str) -> None:
-        """Set the active PDDL goal for a single sub-env.
-
-        Called by :func:`~toyblocks.utils.episode_queue.apply_setup` when the
-        queue setup carries a ``pddl_goal`` field. Generated multi-goal envs
-        override this to update ``_per_env_goal_idx``; the base implementation
-        is a no-op (single-goal envs ignore it).
-        """
-        pass
+    def _init_cfg(self, cfg: BaseEnvCfg):
+        self.cfg = cfg
+        self.dr_cfg = self.cfg.domain_randomization
+        self.init_cfg = self.cfg.init_randomization
+        self.obs_cfg = self.cfg.obs
+        self.robot_cfg = self.cfg.robot
 
     def request_episode_end(self, env_ids: Sequence[int]) -> None:
-        """Externally request that the given sub-envs end their episode on the
-        next :meth:`step` call.
+        """Externally request that the given sub-envs end their episode on the next
+        :meth:`step` call (eval harness: oracle plan complete, per-episode timeout).
 
-        The request is treated as a *truncation* (like a timeout), so it
-        survives ``cfg.ignore_terminations`` and the episode finalizes through
-        the normal path: :meth:`evaluate` runs for the final step, success /
-        fail metrics land in ``final_info``, and the env auto-resets.  Used by
-        the eval harness when a client-side oracle reports its plan complete.
+        The request is treated as a *truncation* (like a timeout), so it survives
+        ``cfg.ignore_terminations`` and the episode finalizes through the normal path.
         """
         ids = torch.as_tensor(list(env_ids), device=self.device, dtype=torch.long)
         self._episode_end_requests[ids] = True
 
     def __init__(self, cfg: BaseEnvCfg, config_setup_only=False, **kwargs):
-        self.cfg = cfg
-        # Every entry point (evaluate.py --env-cfg.legacy-ee-pos, replay,
-        # training, an RL checkpoint's recorded config.json) funnels through
-        # here, so this is the one place that can keep the retired convention
-        # from being reintroduced silently.
-        if cfg.legacy_ee_pos:
-            raise ValueError(
-                "BaseEnvCfg.legacy_ee_pos is phased out and can no longer be enabled. "
-                "ee_pos now comes from the robot config's ee_body_name in the env "
-                "frame, matching what toyblocks.vecgen.recording.lerobot_recorder writes."
-            )
+        self._init_cfg(cfg)
         if cfg.scene_preset_id is not None:
-            # SCENE_PRESETS holds module-level instances, so aliasing the dict
-            # here would make every write below (the robot's cameras, the
-            # instance-layout and override merges, the depth data_types) a
-            # permanent edit to the preset that the next env in this process
-            # inherits.
-            cfg.camera_cfgs = copy.deepcopy(SCENE_PRESETS[cfg.scene_preset_id].camera_cfgs)
+            cfg.camera_cfgs = SCENE_PRESETS[cfg.scene_preset_id].camera_cfgs
             self._scene_preset_cfg = SCENE_PRESETS[cfg.scene_preset_id]
-        if cfg.robot_id is not None:
-            self._robot_class = REGISTERED_ROBOTS[cfg.robot_id].robot_class
-            self._robot_cfg = REGISTERED_ROBOTS[cfg.robot_id].cfg_dataclass()
+        if self.robot_cfg.robot_id is not None:
+            self._robot_class = REGISTERED_ROBOTS[self.robot_cfg.robot_id].robot_class
+            self._robot_cfg = REGISTERED_ROBOTS[self.robot_cfg.robot_id].cfg_dataclass()
             self._robot_cfg.articulation = self._robot_cfg.articulation.replace(
                 prim_path="{ENV_REGEX_NS}/Robot"
             )
+            articulation_props = self._robot_cfg.articulation.spawn.articulation_props
+            if articulation_props is None:
+                self._robot_cfg.articulation.spawn.articulation_props = [
+                    PhysxArticulationCfg(enabled_self_collisions=cfg.robot_self_collisions),
+                    NewtonArticulationCfg(self_collision_enabled=cfg.robot_self_collisions),
+                ]
+            else:
+                articulation_props[0].enabled_self_collisions = cfg.robot_self_collisions
+                articulation_props[1].self_collision_enabled = cfg.robot_self_collisions
             for controller in self._robot_cfg.controllers.values():
                 for _k, v in controller.items():
                     v.asset_name = "robot"
@@ -443,11 +108,8 @@ class BaseEnv(DirectRLEnv):
         if not isinstance(cfg.frame_transformers, dict):
             cfg.frame_transformers = self._robot_cfg.frame_transformers
         cfg.camera_cfgs.update(self._robot_cfg.cameras)
-        for name in cfg.drop_cameras:
-            cfg.camera_cfgs.pop(name, None)
-        self._merge_instance_layout_json_into_cfg(cfg)
-        common_utils.apply_camera_overrides_json(cfg)
         # TODO: debatable whether we should stuff robot config into the main env config.
+        # TODO: we should. in fact, everything should be entered at runtime from config
         isaac_utils.replace_env_regex_ns(cfg)
         isaac_utils.replace_env_regex_ns(self._robot_cfg)
         isaac_utils.replace_env_regex_ns(self._scene_preset_cfg)
@@ -456,34 +118,6 @@ class BaseEnv(DirectRLEnv):
         obs_parts = set(cfg.obs_mode.split("+"))
         self._include_state_in_obs = "state" in obs_parts
         self._include_rgb_in_obs = "rgb" in obs_parts
-        # "depth" adds metric depth + intrinsics to the per-camera entries the
-        # "rgb" component already builds, so it is an extension of that group
-        # rather than a standalone one.
-        self._include_depth_in_obs = "depth" in obs_parts
-        if self._include_depth_in_obs and not self._include_rgb_in_obs:
-            raise ValueError(
-                f"obs_mode={cfg.obs_mode!r} requests 'depth' without 'rgb', but depth "
-                "is emitted alongside rgb under observations['images'][cam]; use e.g. "
-                "'rgb+state+depth'."
-            )
-        if self._include_depth_in_obs:
-            # Cameras are built from ``cfg.camera_cfgs`` inside
-            # ``super().__init__()`` below, so the depth request declares the
-            # sensor output it needs here instead of failing in
-            # ``_get_observations`` for a preset that renders rgb only (e.g.
-            # droid_franka's wrist camera).
-            for cam_cfg in cfg.camera_cfgs.values():
-                if "distance_to_image_plane" not in cam_cfg.data_types:
-                    # New list, not append: the scene cfgs are private copies by
-                    # now, but the robot's camera cfgs entered this dict from the
-                    # robot preset above.
-                    cam_cfg.data_types = [*cam_cfg.data_types, "distance_to_image_plane"]
-                # Under "max" a background pixel comes back as the far clipping
-                # plane, which for the front camera's (0.5, 2.4) range is a
-                # plausible-looking 2.4 m surface that survives the policy's
-                # MAX_DEPTH_M cutoff. "none" leaves it +inf so it is zeroed as
-                # invalid, matching the recorded training configs.
-                cam_cfg.depth_clipping_behavior = "none"
 
         if config_setup_only:
             # Pseudo-env for TAMP RL inference: skip Isaac sim setup. Mark closed so
@@ -492,123 +126,223 @@ class BaseEnv(DirectRLEnv):
             return
 
         super().__init__(cfg, **kwargs)
-        # Initialized here (not only in _after_scene_setup) so autogen tasks that
-        # override _after_scene_setup without super() still work with _reset_idx.
-        self.table_height_offset = torch.zeros(self.num_envs, device=self.device)
-        # Per-env sampled friction (static, dynamic), stored for privileged/asymmetric-critic observations.
-        # Populated in _reset_idx when randomize_friction is enabled; otherwise stays 0.
-        self.table_friction = torch.zeros(self.num_envs, 2, device=self.device)
-        self.block_friction = torch.zeros(self.num_envs, 2, device=self.device)
+        self._is_newton = "newton" in self.scene.physics_backend
         ### Setup controllers based on manager style action configs ###
-        self.robot.control_mode = self.cfg.control_mode  # set the initial default control mode
+        self.robot.control_mode = (
+            self.robot_cfg.control_mode
+        )  # set the initial default control mode
 
+        ### Automatically determine observation space ###
+        self.update_action_space()
         ### setup various buffers ###
         self.actions = torch.zeros(size=self.action_space.shape, device=self.device)
         """buffer for raw actions sent to env.step calls"""
         self.prev_actions = torch.zeros(size=self.action_space.shape, device=self.device)
-        """buffer for the previous step's raw actions, useful for action smoothness penalties"""
-        self.joint_pos = self.robot.data.joint_pos
-        self.joint_vel = self.robot.data.joint_vel
-        self.joint_targets = self.robot.data.joint_pos_target
-        self._episode_end_requests = torch.zeros(
-            self.num_envs, device=self.device, dtype=torch.bool,
+        """buffer for the previous step's (t-1) raw actions, useful for action smoothness penalties"""
+        self.prev_prev_actions = torch.zeros(size=self.action_space.shape, device=self.device)
+        """buffer for the actions from two steps ago (t-2), useful for action smoothness penalties"""
+        self.joint_pos = self.robot.data.joint_pos.torch
+        self.joint_vel = self.robot.data.joint_vel.torch
+
+        # per-env ctrl delay of commanded joint targets, newest first; the sim gets the entry at the env's delay
+        self._ctrl_delay_steps = torch.zeros(self.num_envs, device=self.device, dtype=torch.long)
+        self._ctrl_target_hist = (
+            self.robot.articulation.actuators.target_command.position.torch.unsqueeze(1).repeat(
+                1, self.dr_cfg.ctrl_delay_step_range[1] + 1, 1
+            )
         )
-        """per-env external episode-end requests; see :meth:`request_episode_end`."""
-        # Allocated regardless of ``record_metrics``: :meth:`step` updates these
-        # unconditionally, and the success buffers are also control inputs for
-        # eval termination (see toyblocks.eval.run_eval), not just reported
-        # metrics. ``record_metrics`` gates per-episode reporting, not the buffers.
-        self._returns = torch.zeros(
-            size=(self.num_envs,), device=self.device, dtype=torch.float32
+        # last passed joint target from policy (robot.data.joint_pos_target is the true executed)
+        self.joint_target_actions = self._ctrl_target_hist[:, 0]
+
+        # these buffers are for running RL in datagen, not used for RL training
+        self.table_friction = torch.zeros(self.num_envs, 2, device=self.device)
+        self.block_friction = torch.zeros(self.num_envs, 2, device=self.device)
+
+        # torque rfi and actuation offset
+        effort_limits = self.robot.data.joint_effort_limits.torch
+        self._dr_effort_limits = torch.zeros_like(effort_limits)
+        self._dr_effort_limits[:, self.robot.actuated_indices] = effort_limits[
+            :, self.robot.actuated_indices
+        ]
+        self._actuation_offset = torch.zeros_like(effort_limits)
+        self._rfi_lim_scale = torch.ones_like(effort_limits)
+
+        # The robotiq driver joint: the single actuated gripper joint the other 5 mimic,
+        # and the only gripper value the real (rcs) pipeline reads.
+        self._gripper_single_joint_ids: list[int]
+        self._gripper_single_joint_ids, _ = self.robot.articulation.find_joints(["finger_joint"])
+        # per-env external episode-end requests; see request_episode_end
+        self._episode_end_requests = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
+        # The 5 passive robotiq joints that mimic finger_joint (USD mimic coupling)
+        self._gripper_mimic_joint_ids: list[int]
+        self._gripper_mimic_joint_ids, _ = self.robot.articulation.find_joints(
+            [".*_inner_finger_joint", ".*_inner_knuckle_joint", "right_outer_knuckle_joint"]
         )
-        self._success_once = torch.zeros(
-            size=(self.num_envs,), device=self.device, dtype=torch.bool
-        )
-        self._success_streak = torch.zeros(
-            size=(self.num_envs,), device=self.device, dtype=torch.long
-        )
-        self._fail_once = torch.zeros(
-            size=(self.num_envs,), device=self.device, dtype=torch.bool
-        )
-        self._first_success_step = torch.full(
-            (self.num_envs,),
-            -1,
-            device=self.device,
-            dtype=torch.long,
-        )
+        if self.cfg.record_metrics:
+            self._returns = torch.zeros(
+                size=(self.num_envs,), device=self.device, dtype=torch.float32
+            )
+            self._success_once = torch.zeros(
+                size=(self.num_envs,), device=self.device, dtype=torch.bool
+            )
+            # consecutive successful steps (eval's oracle success backstop)
+            self._success_streak = torch.zeros(
+                size=(self.num_envs,), device=self.device, dtype=torch.long
+            )
+            self._fail_once = torch.zeros(
+                size=(self.num_envs,), device=self.device, dtype=torch.bool
+            )
+            self._first_success_step = torch.full(
+                (self.num_envs,),
+                -1,
+                device=self.device,
+                dtype=torch.long,
+            )
+
+        self.table_quat = torch.zeros(size=(self.num_envs, 4), device=self.device)
+        """buffer for the table's world orientation, refreshed by _refresh_table_frame"""
+        self.table_top_pos = torch.zeros(size=(self.num_envs, 3), device=self.device)
+        """buffer for the env-local position of the table's top surface, written alongside table_quat"""
 
         self._after_scene_setup()
         self._setup_visualization_markers()
 
-        ### Setup metrics tracker ###
-        self._metrics_tracker: MetricsTracker | None = None
-        self._tracker_stats: dict[str, torch.Tensor] = {}
-        any_tracking = (
-            self.cfg.track_joint_metrics or self.cfg.track_ee_metrics or self.cfg.track_collisions
-        )
-        if any_tracking:
-            ee_frame = self.scene.sensors.get("frame_transformer:ee")
-            contact_sensor = (
-                self.scene.sensors.get("contact_sensor") if self.cfg.track_collisions else None
-            )
-            contact_filter_sensors: dict[str, ContactSensor] = {}
-            if hasattr(self, "_collision_filter_body_sensors"):
-                for body_name, sensor_key in self._collision_filter_body_sensors.items():
-                    contact_filter_sensors[body_name] = self.scene.sensors[sensor_key]
-
-            self._metrics_tracker = MetricsTracker(
-                robot=self.robot,
-                ee_frame=ee_frame,
-                contact_sensor=contact_sensor,
-                contact_filter_sensors=contact_filter_sensors or None,
-                track_joint_kinematics=self.cfg.track_joint_metrics,
-                track_ee_kinematics=self.cfg.track_ee_metrics,
-                track_collisions=self.cfg.track_collisions,
-                dt=self.step_dt,
-                num_envs=self.num_envs,
-                device=self.device,
-            )
-
-        ### Automatically determine observation and action spaces ###
+        ### Automatically determine observation space ###
         obs, _ = self.reset()
         self.update_observation_space(obs)
-        self.update_action_space()
 
     def set_robot_control_mode(self, control_mode: str):
+        # No-op when already in this mode
+        if self.robot.control_mode == control_mode:
+            return
         self.robot.control_mode = control_mode
         self.update_action_space()
         # NOTE: If someone modifies action space with wrappers, we can't easily track it here, someone needs to manually update action space
         # for each action wrapper
 
+    def _configure_gym_env_spaces(self):
+        self.state_space = None
+
     def update_action_space(self):
+        lows, highs = [], []
+        for controller in self.robot.controller.values():
+            if isinstance(controller, JointPositionAction):
+                # absolute joint targets: bounded by the joint limits
+                limits = self.robot.articulation.data.soft_joint_pos_limits.torch[
+                    0, controller._joint_ids
+                ]
+                low, high = limits[:, 0], limits[:, 1]
+            elif isinstance(controller, JointAction) and controller.cfg.clip is not None:
+                low, high = controller._clip[0, :, 0], controller._clip[0, :, 1]
+            else:
+                low = -torch.ones(controller.action_dim, device=self.device)
+                high = torch.ones(controller.action_dim, device=self.device)
+            lows.append(low)
+            highs.append(high)
         self.single_action_space = gym.spaces.Box(
-            low=-1, high=1, shape=(len(self.robot.actuated_indices),)
+            low=torch.cat(lows).cpu().numpy().astype("float32"),
+            high=torch.cat(highs).cpu().numpy().astype("float32"),
         )
-        self.cfg.action_space = gym.vector.utils.batch_space(
-            self.single_action_space, n=self.num_envs
-        )
-        self.action_space = self.cfg.action_space
+        self.action_space = gym.vector.utils.batch_space(self.single_action_space, n=self.num_envs)
+        self.cfg.single_action_space = self.single_action_space
+        self.cfg.action_space = self.action_space
 
     def update_observation_space(self, obs):
         self._init_raw_obs = common_utils.to_numpy(obs)
         self.single_observation_space = gym_utils.convert_observation_to_space(
             self._init_raw_obs, unbatched=True
         )
-        self.cfg.observation_space = gym.vector.utils.batch_space(
+        self.observation_space = gym.vector.utils.batch_space(
             self.single_observation_space, n=self.num_envs
         )
-        self.observation_space = self.cfg.observation_space
+        self.cfg.single_observation_space = self.single_observation_space
+        self.cfg.observation_space = self.observation_space
+
+    def _init_sim(self, render_mode=None, **kwargs):
+        self._setup_scene_config()
+        return super()._init_sim(render_mode, **kwargs)
+
+    def _setup_scene_config(self):
+        """Declare the robot, scene preset assets, ground, and sensors on ``self.cfg.scene``, then the
+        task objects via :meth:`_setup_scene_objects`. Isaac Lab 3.0 builds and clones everything
+        declared here in ``DirectRLEnv.__init__``, before :meth:`_setup_scene` runs.
+        """
+        scene_cfg = self.cfg.scene
+        scene_cfg.robot = self._robot_cfg.articulation
+        if self.cfg.scene_preset_id is not None:
+            for k, asset_cfg in self._scene_preset_cfg.asset_cfgs.items():
+                setattr(scene_cfg, k, asset_cfg)
+        scene_cfg.ground = AssetBaseCfg(
+            prim_path="/World/ground",
+            spawn=GroundPlaneCfg(),
+            init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, -1.05)),
+        )
+        self._setup_scene_lights()
+
+        if self._include_rgb_in_obs or self.cfg.always_spawn_cameras:
+            only = self.cfg.spawn_only_cameras
+            spawned = {
+                k: v for k, v in self.cfg.camera_cfgs.items() if only is None or k in only
+            }
+            if self.cfg.camera_renderer == "isaac_rtx":
+                from isaaclab_physx.renderers import IsaacRtxRendererCfg, IsaacRtxRendererGlobalSettingsCfg
+
+                carb = {}
+                if self.cfg.rtx_texture_lod_bias is not None:
+                    carb["/rtx/textures/lodBias"] = self.cfg.rtx_texture_lod_bias
+                rtx_global = IsaacRtxRendererGlobalSettingsCfg(carb_settings=carb or None)
+                spawned = {
+                    k: v.replace(renderer_cfg=IsaacRtxRendererCfg(global_settings=rtx_global))
+                    for k, v in spawned.items()
+                }
+            elif self.cfg.camera_renderer is not None:
+                raise ValueError(f"camera_renderer must be None or 'isaac_rtx', got {self.cfg.camera_renderer!r}")
+            for k, v in spawned.items():
+                setattr(scene_cfg, f"camera:{k}", v)
+            if self.cfg.camera_renderer == "isaac_rtx" and IsaacRtxRendererCfg().enable_scene_partitioning:
+                # Per-env RTX scene partitions already keep each camera on its own env, so the envs
+                # need no far-clip spacing; RTX renders cloned envs worse the further they are
+                # from env_0 (washed-out glyph decals), so stack them (default 0 m).
+                scene_cfg.env_spacing = self.cfg.rtx_env_spacing
+            else:
+                # NOTE: widen env spacing to fit cam far
+                # TODO: some cfg thing to set far and compare to env spacing, maybe make it an assert or smth
+                far_clip = max(v.spawn.clipping_range[1] for v in spawned.values())
+                scene_cfg.env_spacing = max(scene_cfg.env_spacing, far_clip)
+        for k, v in self.cfg.frame_transformers.items():
+            setattr(scene_cfg, f"frame_transformer:{k}", v)
+        for name, sensor_cfg in self._robot_cfg.contact_sensors.items():
+            setattr(scene_cfg, f"contact:{name}", sensor_cfg)
+
+        # task envs can set up their own dr and objs
+        self._setup_domain_randomization_values()
+        self._setup_scene_objects()
+
+    def _setup_domain_randomization_values(self):
+        raise NotImplementedError("""_setup_domain_randomization_values needs to be implemented.
+        This should sample any values needed for DR, including those used for _setup_scene_objects (e.g. size).
+        """)
 
     def _setup_scene_objects(self):
         raise NotImplementedError("""_setup_scene_objects needs to be implemented.
-        This should add any objects to the scene that aren't robots.
-        All of these will be cloned to all parallel environments.
+        This should add any objects to the scene config (self.cfg.scene) that aren't robots.
+        All of these will be cloned to all parallel environments by IsaacLab.
         """)
+
+    def _setup_scene_lights(self):
+        """
+        This should add lights to the scene config.
+        """
+        self.cfg.scene.light = AssetBaseCfg(
+            prim_path="/World/Light",
+            spawn=sim_utils.DomeLightCfg(intensity=1000.0, color=(1.0, 1.0, 1.0)),
+        )
 
     def _after_scene_setup(self):
         """
         This hook is called after the scene is setup. This means data for objects can be accessed.
         """
+        self._resolve_robot_material_shape_ids()
         self.kinematics = Kinematics(
             self,
             KinematicsCfg(
@@ -616,191 +350,216 @@ class BaseEnv(DirectRLEnv):
                     name="robot", joint_names=["panda_joint.*"], body_names="panda_link7"
                 ),
                 tcp_offset=(0.0, 0.0, 0.2418),
+                # TODO: centralize config will pick up straggler cases like these
+                max_candidates_per_env=self.init_cfg.ee_ik_candidates,
             ),
         )
+        self._ee_tip_offset = torch.tensor(self.robot_cfg.ee_tip_offset, device=self.device)
 
-    def _resolve_ee_body_idx(self):
-        """Resolve the EE body index used for ``ee_pos`` observations.
+        # NOTE: need to cache nominal values for mass, inertia, com so that we can apply rand wrt nominal
+        assets = {**self.scene.rigid_objects, **self.scene.articulations}
+        self._nominal_mass = {name: a.data.body_mass.torch.clone() for name, a in assets.items()}
+        self._nominal_inertia = {
+            name: a.data.body_inertia.torch.clone() for name, a in assets.items()
+        }
+        self._nominal_com = {
+            name: a.data.body_com_pose_b.torch[:, 0, :3].clone()
+            for name, a in self.scene.rigid_objects.items()
+        }
 
-        Uses ``ee_body_name`` from the robot config so the body matches what
-        was recorded as ``observation.state.ee_position`` during datagen.
-        """
-        names = list(self.robot.articulation.body_names)
-        ee_name = self._robot_cfg.ee_body_name
-        if ee_name not in names:
-            raise ValueError(
-                f"ee_body_name '{ee_name}' not found in articulation body names: {names}"
+        # NOTE: weird ish mimic behavior in newton, best fix i could find. could also apply to usda but controller edits seem better suited for code
+        if self._is_newton:
+            self.robot.articulation.write_joint_viscous_friction_coefficient_to_sim_index(
+                joint_viscous_friction_coeff=0.2, joint_ids=self._gripper_mimic_joint_ids
             )
-        return names.index(ee_name)
-
-    def _setup_scene_lights(self):
-        """
-        This should add lights to the scene.
-        """
-        light_cfg = sim_utils.DomeLightCfg(intensity=1000.0, color=(1.0, 1.0, 1.0))
-        light_cfg.func("/World/Light", light_cfg)
-
-    def _apply_actuator_gain_overrides(self):
-        """Apply the ``BaseEnvCfg`` PD gain overrides to the robot's actuator configs.
-
-        Called from :meth:`_setup_scene` after ``actuator_profile`` selection, in
-        increasing order of precedence: gains recorded in an RL checkpoint's
-        ``config.json`` → ``actuator_gains_json`` → ``actuator_stiffness`` /
-        ``actuator_damping``.
-        """
-        import json
-        from copy import deepcopy
-
-        from toyblocks.robots.actuator_profiles import (
-            apply_gains_to_actuators,
-            apply_scalar_gain_overrides,
-            load_gains_from_checkpoint_config,
-        )
-
-        if not (
-            self.cfg.actuator_gains_ckpt_config
-            or self.cfg.actuator_gains_json
-            or self.cfg.actuator_stiffness
-            or self.cfg.actuator_damping
-        ):
-            return
-        # The actuator cfgs may be shared module-level objects (a named
-        # ``ACTUATOR_PROFILES`` entry or a robot config's class default), so copy
-        # before mutating to avoid leaking gains into other envs in this process.
-        actuators = deepcopy(self._robot_cfg.articulation.actuators)
-        self._robot_cfg.articulation.actuators = actuators
-
-        if self.cfg.actuator_gains_ckpt_config:
-            gains = load_gains_from_checkpoint_config(self.cfg.actuator_gains_ckpt_config)
-            if gains:
-                apply_gains_to_actuators(actuators, gains)
-                print(
-                    "[INFO]: Overrode robot PD gains with those recorded in "
-                    f"{self.cfg.actuator_gains_ckpt_config}"
-                )
-        if self.cfg.actuator_gains_json:
-            apply_gains_to_actuators(actuators, json.loads(self.cfg.actuator_gains_json))
-        if self.cfg.actuator_stiffness:
-            apply_scalar_gain_overrides(actuators, "stiffness", self.cfg.actuator_stiffness)
-        if self.cfg.actuator_damping:
-            apply_scalar_gain_overrides(actuators, "damping", self.cfg.actuator_damping)
+            solver = self.sim.physics_manager._solver
+            is_mimic = wp.to_torch(solver.mjc_eq_to_newton_mimic) >= 0
+            eq_solref = wp.to_torch(solver.mjw_model.eq_solref)
+            eq_solref[..., 0][is_mimic] = 0.005
 
     def _setup_scene(self):
-        if self.cfg.actuator_profile is not None:
-            from toyblocks.robots.actuator_profiles import ACTUATOR_PROFILES
+        # NOTE: previously, scene, objects, robots, etc were added here, but IsaacLab 3.0 prefers everything be put in the scene config, then extra stuff needed is done here.
 
-            profile = ACTUATOR_PROFILES[self.cfg.actuator_profile]
-            self._robot_cfg.articulation.actuators = profile
-        self._apply_actuator_gain_overrides()
-
-        # add robot
         self.robot = self._robot_class(cfg=self._robot_cfg, env=self)
-        self.scene.articulations["robot"] = self.robot.articulation
 
-        if self.cfg.scene_preset_id is not None:
-            # static scene assets don't need to recorded to sim state so we only spawn them here
-            for k, asset_cfg in self._scene_preset_cfg.asset_cfgs.items():
-                if isinstance(asset_cfg, RigidObjectCfg):
-                    self.scene.rigid_objects[k] = asset_cfg.class_type(asset_cfg)
-                elif isinstance(asset_cfg, AssetBaseCfg):
-                    if asset_cfg.spawn is not None:
-                        asset_cfg.spawn.func(
-                            asset_cfg.prim_path,
-                            asset_cfg.spawn,
-                            translation=asset_cfg.init_state.pos,
-                            orientation=asset_cfg.init_state.rot,
-                        )
-                        self.scene._extras[k] = XFormPrim(
-                            asset_cfg.prim_path, reset_xform_properties=False
-                        )
-                else:
-                    asset_cfg.class_type(asset_cfg)
-            # Safety net: some scene-preset RigidObject USDs ship only a collider (e.g. the
-            # toyblocks_real table in some asset versions), and UsdFileCfg + rigid_props only
-            # MODIFIES an existing RigidBodyAPI -- it never applies one -- so RigidObject init would
-            # fail with "Failed to find a rigid body". Apply a kinematic body on the env_0 template
-            # (before cloning) for any such asset that lacks one. Skips assets whose USD already
-            # authors a rigid body (avoids nested-rigid-body errors -> composes with a store-side
-            # fix), and is durable across asset re-download (unlike editing the USD).
-            from pxr import UsdPhysics, PhysxSchema
-            for _k, _acfg in self._scene_preset_cfg.asset_cfgs.items():
-                if not isinstance(_acfg, RigidObjectCfg):
-                    continue
-                _tmpl = sim_utils.find_first_matching_prim(_acfg.prim_path)
-                if _tmpl is None:
-                    continue
-                _existing = sim_utils.get_all_matching_child_prims(
-                    _tmpl.GetPath().pathString,
-                    predicate=lambda p: p.HasAPI(UsdPhysics.RigidBodyAPI),
-                    traverse_instance_prims=False,
-                )
-                if not _existing:
-                    UsdPhysics.RigidBodyAPI.Apply(_tmpl).CreateKinematicEnabledAttr(True)
-                    PhysxSchema.PhysxRigidBodyAPI.Apply(_tmpl)
-                    print(f"[base_env] applied kinematic RigidBodyAPI to scene asset '{_k}' "
-                          f"({_tmpl.GetPath()}) -- USD shipped none")
-        spawn_ground_plane(
-            prim_path="/World/ground", cfg=GroundPlaneCfg(), translation=(0.0, 0.0, -1.05)
-        )
+        # cache friction and restitution randomization obj names and ranges
+        self._cache_material_randomization_objects()
+        # cache density and com randomization obj names and ranges
+        self._cache_mass_randomization_objects()
 
-        # add user defined objects, e.g. blocks
-        self._setup_scene_objects()
-
-        # add all cameras
         if self._include_rgb_in_obs or self.cfg.always_spawn_cameras:
             only = self.cfg.spawn_only_cameras
-            for k, v in self.cfg.camera_cfgs.items():
+            for k in self.cfg.camera_cfgs:
                 if only is not None and k not in only:
                     continue
-                self.scene.sensors[f"camera:{k}"] = v.class_type(v)
                 self.cameras[k] = self.scene.sensors[f"camera:{k}"]
-        # add all frame transformations
-        for k, v in self.cfg.frame_transformers.items():
-            self.scene.sensors[f"frame_transformer:{k}"] = FrameTransformer(v)
 
-        for name, sensor_cfg in self._robot_cfg.contact_sensors.items():
-            self.scene.sensors[f"contact:{name}"] = ContactSensor(sensor_cfg)
-
-        # add contact sensor for collision tracking
-        if self.cfg.track_collisions:
-            env_regex_ns = self.scene.env_regex_ns
-            resolved_filters = [
-                p.format(ENV_REGEX_NS=env_regex_ns) for p in self.cfg.collision_filter_prim_paths
-            ]
-
-            contact_cfg = ContactSensorCfg(
-                prim_path=f"{env_regex_ns}/Robot/.*",
-                track_air_time=False,
-            )
-            self.scene.sensors["contact_sensor"] = ContactSensor(contact_cfg)
-
-            # Per-body filter sensors for contact_pair metrics.
-            # Isaac Lab's filter_prim_paths_expr requires the sensor's
-            # prim_path to match exactly one prim per env, so the multi-body
-            # sensor above cannot use filters.  We create lightweight
-            # single-body sensors for each robot body instead.
-            if resolved_filters:
-                self._collision_filter_body_sensors: dict[str, str] = {}
-                for body_name in self.cfg.collision_filter_body_names:
-                    sensor_key = f"contact_filter:{body_name}"
-                    filter_cfg = ContactSensorCfg(
-                        prim_path=f"{env_regex_ns}/Robot/{body_name}",
-                        filter_prim_paths_expr=resolved_filters,
-                        track_air_time=False,
-                    )
-                    self.scene.sensors[sensor_key] = ContactSensor(filter_cfg)
-                    self._collision_filter_body_sensors[body_name] = sensor_key
-        if self.scene.cfg.replicate_physics:
-            self.scene.clone_environments(copy_from_source=False)
         # we need to explicitly filter collisions for CPU simulation
         if self.device == "cpu":
             self.scene.filter_collisions(global_prim_paths=[])
 
-        self._setup_scene_lights()
+    ### TODO: rewrite the friction body search/cache ###
+
+    def _cache_material_randomization_objects(self):
+        self._material_randomization_objects = dict()
+
+        def friction_key(name: str) -> str | None:
+            # "a+b" keys: any member tag may match; the key selects the ranges and groups the draws
+            for key in self.dr_cfg.static_friction_ranges:
+                if any(tag in name for tag in key.split("+")):
+                    return key
+            return None
+
+        for object_name, asset in self.scene.rigid_objects.items():
+            key = friction_key(object_name)
+            friction_ranges = (
+                None
+                if key is None
+                else (
+                    self.dr_cfg.static_friction_ranges[key],
+                    self.dr_cfg.dynamic_friction_ranges[key],
+                )
+            )
+            group = key if key is not None and "+" in key else None
+            restitution_range = None
+
+            for tag, range_ in self.dr_cfg.restitution_ranges.items():
+                if tag in object_name:
+                    restitution_range = range_
+                    break
+
+            if friction_ranges is None and restitution_range is None:
+                continue
+
+            # shape_ids None -> every shape of the asset; group -> shared draw across "a+b" members
+            self._material_randomization_objects[object_name] = (
+                asset,
+                friction_ranges,
+                restitution_range,
+                None,
+                group,
+            )
+            if (self.dr_cfg.randomize_friction and friction_ranges is not None) or (
+                self.dr_cfg.randomize_restitution and restitution_range is not None
+            ):
+                warnings.warn(
+                    f"Material randomization for '{object_name}': "
+                    f"friction={friction_ranges if self.dr_cfg.randomize_friction else None}, "
+                    f"restitution={restitution_range if self.dr_cfg.randomize_restitution else None}",
+                    stacklevel=2,
+                )
+
+        # "robot::<name>" tags target only the robot links whose body name matches <name>
+        # (re.search, so "inner_finger$" excludes "inner_finger_link"). The shape ids need the
+        # physx view, so they are resolved in _after_scene_setup.
+        robot_tags: dict[str, str] = {}  # robot sub-tag -> the (possibly "a+b") key it came from
+        for key in (*self.dr_cfg.static_friction_ranges, *self.dr_cfg.restitution_ranges):
+            for tag in key.split("+"):
+                if tag.startswith("robot::"):
+                    robot_tags.setdefault(tag, key)
+        for tag in sorted(robot_tags):
+            key = robot_tags[tag]
+            self._material_randomization_objects[tag] = (
+                self.robot.articulation,
+                (self.dr_cfg.static_friction_ranges[key], self.dr_cfg.dynamic_friction_ranges[key])
+                if key in self.dr_cfg.static_friction_ranges
+                else None,
+                self.dr_cfg.restitution_ranges.get(key),
+                tag.split("::", 1)[1],
+                key if "+" in key else None,
+            )
+
+    def _cache_mass_randomization_objects(self):
+        self._mass_randomization_objects = dict()
+        for object_name, asset in self.scene.rigid_objects.items():
+            density_key = next(
+                (
+                    k
+                    for k in self.dr_cfg.density_ranges
+                    if any(t in object_name for t in k.split("+"))
+                ),
+                None,
+            )
+            com_key = next((k for k in self.dr_cfg.com_offset_ranges if k in object_name), None)
+            if density_key is None and com_key is None:
+                continue
+            # group -> shared density draw across "a+b" members
+            self._mass_randomization_objects[object_name] = (
+                asset,
+                None if density_key is None else self.dr_cfg.density_ranges[density_key],
+                None if com_key is None else self.dr_cfg.com_offset_ranges[com_key],
+                density_key if density_key is not None and "+" in density_key else None,
+            )
+
+    def _resolve_robot_material_shape_ids(self):
+        """Replace the body-name substring stored for each ``robot::<name>`` material entry with
+        the view's shape ids of the matching links. PhysX lays shapes out link by link in
+        link_paths order (Isaac Lab's randomize_rigid_body_material); the Newton view orders
+        them by model shape id, so each link's own list is taken from ``body_shapes``."""
+        robot = self.robot.articulation
+        num_shapes_per_body = None
+        for tag, (asset, friction_ranges, restitution_range, body_substr, group) in list(
+            self._material_randomization_objects.items()
+        ):
+            if not isinstance(body_substr, str):
+                continue
+            if num_shapes_per_body is None and not self._is_newton:
+                num_shapes_per_body = [
+                    robot._physics_sim_view.create_rigid_body_view(link_path).max_shapes
+                    for link_path in robot.root_view.link_paths[0]
+                ]
+                assert sum(num_shapes_per_body) == robot.root_view.max_shapes, (
+                    num_shapes_per_body,
+                    robot.root_view.max_shapes,
+                )
+            body_ids = [
+                i for i, name in enumerate(robot.body_names) if re.search(body_substr, name)
+            ]
+            assert body_ids, f"'{tag}': no robot body name contains '{body_substr}'"
+            shape_ids = []
+            if self._is_newton:
+                for body_id in robot.map_body_ids_to_backend(body_ids):
+                    shape_ids.extend(robot.root_view.body_shapes[int(body_id)])
+            else:
+                for body_id in body_ids:
+                    start = sum(num_shapes_per_body[:body_id])
+                    shape_ids.extend(range(start, start + num_shapes_per_body[body_id]))
+            assert shape_ids, f"'{tag}': matched bodies have no collision shapes"
+            self._material_randomization_objects[tag] = (
+                asset,
+                friction_ranges,
+                restitution_range,
+                torch.tensor(
+                    shape_ids, dtype=torch.long, device=self.device if self._is_newton else "cpu"
+                ),
+                group,
+            )
+            warnings.warn(
+                f"Material randomization for '{tag}': bodies="
+                f"{[robot.body_names[i] for i in body_ids]}, shapes={shape_ids}, "
+                f"friction={friction_ranges}, restitution={restitution_range}",
+                stacklevel=2,
+            )
+
+    ### ------------------------------------------------------------- ###
 
     def _pre_physics_step(self, actions: torch.Tensor) -> None:
+        self.prev_prev_actions = self.prev_actions.clone()
         self.prev_actions = self.actions.clone()
         self.actions = actions.clone()
+        # NOTE: process once per env step so controllers compute a single joint target from
+        #       the observed state, then hold it across all sim substeps
+        current_dim = 0
+        for v in self.robot.controller.values():
+            v.process_actions(self.actions[:, current_dim : current_dim + v.action_dim])
+            current_dim += v.action_dim
+        # queue this step's commanded target; _apply_action applies the ctrl-delayed one
+        for v in self.robot.controller.values():
+            v.apply_actions()
+        self._ctrl_target_hist[:, 1:] = self._ctrl_target_hist[:, :-1].clone()
+        self._ctrl_target_hist[:, 0] = (
+            self.robot.articulation.actuators.target_command.position.torch
+        )
 
     def _before_sim_step(self, substep: int) -> None:
         """
@@ -831,20 +590,7 @@ class BaseEnv(DirectRLEnv):
         """
         This hook is called after any call to self._reset_idx and intermediate values are recomputed in BaseEnv.
         """
-        for v in self.robot.controller.values():
-            v.reset(reset_env_ids)
-
-    def _update_sensor_buffers(self, env_ids: Sequence[int]) -> None:
-        """Copy the latest RTX annotator output into ``sensor.data``.
-
-        ``sim.render()`` updates annotators only. ``_get_observations`` reads
-        ``camera.data.output``, which stays leftover from the previous episode
-        until this runs. ``set_state_dict`` already did this; ``reset`` and the
-        auto-reset path in ``step`` did not, so the first post-reset RGB showed
-        the prior episode (robot not at the just-written home pose).
-        """
-        for sensor in self.scene.sensors.values():
-            sensor._update_buffers_impl(env_ids)
+        pass
 
     def _compute_goals(self):
         """
@@ -871,44 +617,52 @@ class BaseEnv(DirectRLEnv):
         pass
 
     def _compute_goals_and_intermediate_values(self):
-        self._compute_goals()
-        self._compute_intermediate_values()
+        # ee tip (env-local) from the ik body pose, ahead of every task hook
+        data = self.robot.articulation.data
+        body_id = self.kinematics.body_id
+        self.ee_tip_quat = data.body_quat_w.torch[:, body_id]
+        self.ee_tip_pos = (
+            data.body_pos_w.torch[:, body_id]
+            + quat_apply(self.ee_tip_quat, self._ee_tip_offset.expand(self.num_envs, -1))
+            - self.scene.env_origins
+        )
+        from toyblocks.tamp.blocks.pddl_goal_tensor_conversions import goal_eval_scope
+
+        # Goal literals shared across envs' goals are evaluated once on the stepped state.
+        with goal_eval_scope(self):
+            self._compute_goals()
+            self._compute_intermediate_values()
 
     def _apply_action(self) -> None:
-        current_dim = 0
-        for v in self.robot.controller.values():
-            v.process_actions(self.actions[:, current_dim : current_dim + v.action_dim])
-            current_dim += v.action_dim
-            v.apply_actions()
+        self.robot.articulation.set_joint_position_target_index(
+            target=self._ctrl_target_hist[self.scene._ALL_INDICES, self._ctrl_delay_steps]
+        )
+        # feed-forward torque added on top of the implicit PD drive; rfi redrawn every physics step
+        # (RFI paper / HumanoidVerse _compute_torques)
+        effort = self._actuation_offset
+        if self.dr_cfg.randomize_torque_rfi:
+            effort = effort + (torch.rand_like(effort) * 2.0 - 1.0) * (
+                self.dr_cfg.rfi_lim * self._rfi_lim_scale * self._dr_effort_limits
+            )
+        self.robot.articulation.set_joint_effort_target_index(target=effort)
 
-    def _run_gripper_settle(self, action: torch.Tensor, is_rendering: bool) -> None:
-        """Run settle steps with the arm frozen and only the gripper actuated.
+    def refresh_cameras(self, env_ids: Sequence[int] | None, rtx_frames: int) -> None:
+        """Render ``rtx_frames`` RTX frames and make the next camera read of ``env_ids`` capture
+        the current scene.
 
-        Constructs a temporary action that holds the arm joints at their current
-        positions and applies only the gripper command from *action*.
+        ``sim.render()`` alone only marks a new frame, and a camera read during reset (e.g. of
+        its intrinsics) would otherwise keep serving the pre-reset image.
         """
-        robot = self.robot.articulation
-        arm_joint_pos = robot.data.joint_pos[:, :7].clone()
-        gripper_dim = action.shape[-1] - 1
-        gripper_cmd = action[:, gripper_dim : gripper_dim + 1]
+        if self.has_rtx_sensors and rtx_frames > 0:
+            from isaaclab_physx.renderers.isaac_rtx_renderer_utils import (
+                ensure_isaac_rtx_render_update,
+            )
 
-        settle_action = torch.cat([arm_joint_pos, gripper_cmd], dim=-1)
-        saved_actions = self.actions.clone()
-        self.actions = settle_action
-
-        settle_substeps = self.cfg.gripper_settle_steps * self.cfg.decimation
-        for substep in range(settle_substeps):
-            self._before_sim_step(substep)
-            self._sim_step_counter += 1
-            self._apply_action()
-            self.scene.write_data_to_sim()
-            self.sim.step(render=False)
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
+            for _ in range(rtx_frames):
                 self.sim.render()
-            self.scene.update(dt=self.physics_dt)
-            self._after_sim_step(substep)
-
-        self.actions = saved_actions
+                ensure_isaac_rtx_render_update(force=True)
+        for camera in self.cameras.values():
+            camera.reset(env_ids)
 
     def reset(
         self, seed: int | None = None, options: dict[str, Any] | None = None
@@ -923,6 +677,10 @@ class BaseEnv(DirectRLEnv):
             seed: The seed to use for randomization. Defaults to None, in which case the seed is not set.
             options: Additional information to specify how the environment is reset. Defaults to None.
 
+                ``reset_to_states`` may contain ``states``, ``sample_dr``,
+                ``is_relative``, and ``replicate_control_history``. The latter three
+                default to ``False``, ``True``, and ``True``, respectively.
+
                 Note:
                     This argument is used for compatibility with Gymnasium environment definition.
 
@@ -935,22 +693,24 @@ class BaseEnv(DirectRLEnv):
             self.seed(seed)
 
         # reset state of scene
-        indices = torch.arange(self.num_envs, dtype=torch.int64, device=self.device)
-        self._reset_idx(indices)
+        indices = None
+        if options is not None and "env_ids" in options:
+            indices = options["env_ids"]
+        if indices is None:
+            indices = self.scene._ALL_INDICES
+        self._reset_idx(indices, options)
 
         # update articulation kinematics
         self.scene.write_data_to_sim()
         self.sim.forward()
 
         # if sensors are added to the scene, make sure we render to reflect changes in reset
-        if self.sim.has_rtx_sensors() and self.cfg.num_renders_on_reset > 0:
-            for _ in range(self.cfg.num_renders_on_reset):
-                self.sim.render()
+        self.refresh_cameras(indices, self.cfg.num_rerenders_on_reset)
 
-        if self.cfg.wait_for_textures and self.sim.has_rtx_sensors():
-            while SimulationManager.assets_loading():
-                self.sim.render()
-        self._update_sensor_buffers(indices)
+        if self.cfg.wait_for_textures and self.has_rtx_sensors:
+            if hasattr(self.sim.physics_manager, "assets_loading"):
+                while self.sim.physics_manager.assets_loading():
+                    self.sim.render()
 
         # return observations
         self._compute_goals_and_intermediate_values()
@@ -982,67 +742,9 @@ class BaseEnv(DirectRLEnv):
         Returns:
             A tuple containing the observations, rewards, resets (terminated and truncated) and extras.
         """
-        if action is not None:
-            action = action.to(self.device)
-            # add action noise
-            if self.cfg.action_noise_model:
-                action = self._action_noise_model(action)
-
-            # process actions
-            self._pre_physics_step(action)
-        # check if we need to do rendering within the physics loop
-        # note: checked here once to avoid multiple checks within the loop
-        is_rendering = self.sim.has_gui() or self.sim.has_rtx_sensors()
-
-        # Gripper settle: freeze arm and only actuate gripper until it fully
-        # opens/closes before allowing normal arm motion.
-        if action is not None and self.cfg.gripper_settle_steps > 0:
-            gripper_dim = action.shape[-1] - 1
-            gripper_val = action[:, gripper_dim]
-            prev_gripper = (
-                self.prev_actions[:, gripper_dim]
-                if self.prev_actions.shape[-1] > gripper_dim
-                else gripper_val
-            )
-            gripper_changed = ((gripper_val < 0) != (prev_gripper < 0)).any()
-            if gripper_changed:
-                self._run_gripper_settle(action, is_rendering)
-
-        # Detect gripper close transition for extra decimation
-        extra_gripper_steps = 0
-        if action is not None and self.cfg.gripper_close_decimation > 0:
-            gripper_dim = action.shape[-1] - 1
-            gripper_now_close = (action[:, gripper_dim] < 0).any()
-            prev_has_gripper = self.prev_actions.shape[-1] > gripper_dim
-            gripper_prev_open = prev_has_gripper and (self.prev_actions[:, gripper_dim] >= 0).any()
-            if gripper_now_close and gripper_prev_open:
-                extra_gripper_steps = self.cfg.gripper_close_decimation
-
-        # perform physics stepping
-        total_substeps = self.cfg.decimation + extra_gripper_steps
-        for substep in range(total_substeps):
-            self._before_sim_step(substep)
-            self._sim_step_counter += 1
-            if action is not None:
-                # set actions into buffers
-                self._apply_action()
-            # set actions into simulator
-            self.scene.write_data_to_sim()
-            # simulate
-            self.sim.step(render=False)
-            # render between steps only if the GUI or an RTX sensor needs it
-            # note: we assume the render interval to be the shortest accepted rendering interval.
-            #    If a camera needs rendering at a faster frequency, this will lead to unexpected behavior.
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render()
-            # update buffers at sim dt
-            self.scene.update(dt=self.physics_dt)
-            self._after_sim_step(substep)
+        self.step_physics(action)
         self._compute_goals_and_intermediate_values()
         self._after_control_step()
-
-        if self._metrics_tracker is not None:
-            self._tracker_stats = self._metrics_tracker.step()
 
         # post-step:
         # -- update env counters (used for curriculum generation)
@@ -1052,10 +754,7 @@ class BaseEnv(DirectRLEnv):
         self.reset_terminated[:], self.reset_time_outs[:] = self._get_dones()
         if self.cfg.ignore_terminations:
             self.reset_terminated[:] = False
-        # Externally requested episode ends (see request_episode_end) count as
-        # truncations so they bypass ignore_terminations and still finalize with
-        # full evaluation/metrics below.
-        if self._episode_end_requests.any():
+        if self._episode_end_requests.any():  # requested ends count as truncations
             self.reset_time_outs |= self._episode_end_requests
             self._episode_end_requests[:] = False
         self.reset_buf = self.reset_terminated | self.reset_time_outs
@@ -1066,10 +765,10 @@ class BaseEnv(DirectRLEnv):
         self.obs_buf = self._get_observations()
         self.extras = self.evaluate()
         if "success" in self.extras:
-            success = self.extras["success"].bool()
-            newly_succeeded = success & ~self._success_once
+            newly_succeeded = self.extras["success"] & ~self._success_once
             self._first_success_step[newly_succeeded] = self.episode_length_buf[newly_succeeded]
-            self._success_once |= success
+            self._success_once = self._success_once | self.extras["success"]
+            success = self.extras["success"].bool()
             self._success_streak[success] += 1
             self._success_streak[~success] = 0
         if "fail" in self.extras:
@@ -1102,17 +801,12 @@ class BaseEnv(DirectRLEnv):
                 self.extras["final_info"]["episode"] = episode_info
             self._before_auto_reset(reset_env_ids)
             self._reset_idx(reset_env_ids)
-            # Commit buffered writes + render RTX sensors *before* sampling
+            # Commit buffered writes + rerender RTX sensors *before* sampling
             # _get_observations. The previous order rendered after, so the
             # policy / recorded video saw stale RGB from the previous episode.
-            # sim.render() only updates RTX annotators; camera.data.output is
-            # filled by _update_sensor_buffers (see set_state_dict).
             self.scene.write_data_to_sim()
             self.sim.forward()
-            if self.sim.has_rtx_sensors() and self.cfg.num_renders_on_reset > 0:
-                for _ in range(self.cfg.num_renders_on_reset):
-                    self.sim.render()  # pyright: ignore[reportCallIssue]
-            self._update_sensor_buffers(reset_env_ids)
+            self.refresh_cameras(reset_env_ids, self.cfg.num_rerenders_on_reset)
             self._compute_goals_and_intermediate_values()
             self.extras.update(self.evaluate())
             self._after_reset_idx(reset_env_ids)
@@ -1137,6 +831,80 @@ class BaseEnv(DirectRLEnv):
             self.extras,
         )
 
+    def step_physics(self, action: torch.Tensor | None) -> None:
+        """Steps 1-2 of :meth:`step`: process ``action`` through the robot's controllers and run
+        the ``decimation`` physics substeps (ctrl delay, actuation offset / RFI, in-loop
+        rendering). It computes no goals, dones, rewards, observations or resets, and does not
+        advance the episode counters: callers that track the task themselves (vecgen) step the
+        physics without that per-step cost.
+
+        Args:
+            action: As for :meth:`step`; None steps physics with the current joint targets.
+        """
+        if action is not None:
+            action = action.detach().to(self.device)
+            # add action noise
+            if self.cfg.action_noise_model:
+                action = self._action_noise_model(action)
+
+            # process actions
+            self._pre_physics_step(action)
+        # check if we need to do rendering within the physics loop
+        # note: checked here once to avoid multiple checks within the loop
+        is_rendering = self.sim.is_rendering
+
+        # perform physics stepping, one physics step per sim.step (sim.use_newton_actuators=False)
+        assert not self._physics_handles_decimation, "decimation must run here for per-step rfi"
+        for substep in range(self.cfg.decimation):
+            self._before_sim_step(substep)
+            self._sim_step_counter += 1
+            # set actions into buffers: the (ctrl-delayed) position target and the actuation
+            # offset are fixed for the step and the target buffers persist across substeps
+            # (actuator compute writes its own output buffers), so they are written once;
+            # only the RFI effort noise is redrawn every substep
+            if action is not None and (substep == 0 or self.dr_cfg.randomize_torque_rfi):
+                self._apply_action()
+            # set actions into simulator
+            self.scene.write_data_to_sim()
+            # simulate
+            self.sim.step(render=False)
+            # render between steps only if the GUI or an RTX sensor needs it
+            # note: we assume the render interval to be the shortest accepted rendering interval.
+            #    If a camera needs rendering at a faster frequency, this will lead to unexpected behavior.
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
+                self.sim.render()
+            # update buffers at sim dt
+            self.scene.update(dt=self.physics_dt)
+            self._after_sim_step(substep)
+
+    ### some additional functions pulled from IsaacLabSimulator ###
+    # TODO: these functions are not batched. They should be, but predicates assume not batched at the moment
+    def get_pose(self, obj_name: str, is_relative: bool = False) -> torch.Tensor:
+        try:
+            obj = self.scene[obj_name]
+        except KeyError as exc:
+            raise ValueError(f"Object '{obj_name}' not found in the simulator.") from exc
+
+        # isaac6: XFormPrim is in the deprecated isaacsim.core.prims extension (enabled in
+        # launch_app); import lazily so base_env import doesn't require the extension.
+        from isaacsim.core.prims.impl.xform_prim import XFormPrim
+
+        if not isinstance(obj, XFormPrim):
+            # Newton root_pose_w is a ProxyArray; .torch yields a real (num_envs, 7) tensor.
+            pose = obj.data.root_pose_w.torch.clone()
+            if is_relative:
+                pose[:, :3] -= self.scene.env_origins
+            return pose
+        else:
+            # NOTE: Is there a better way to access pose data without having to add a new get_pose function...?
+            # why do some assets only have pose data stored like this? this makes it not possible for an object oriented way to access some data
+            pos = obj.get_local_poses()[0]
+            if not is_relative:
+                pos += self.scene.env_origins
+            quat = obj.get_local_poses()[1]
+            pose = torch.cat([pos, quat], dim=-1)
+            return pose
+
     def get_state_dict(
         self, env_ids: Sequence[int] | None = None, is_relative: bool = False
     ) -> dict:
@@ -1148,37 +916,70 @@ class BaseEnv(DirectRLEnv):
         state["articulation"] = dict()
         for asset_name, articulation in self.scene.articulations.items():
             asset_state = dict()
-            asset_state["root_pose"] = articulation.data.root_pose_w[env_ids].clone()
+            asset_state["root_pose"] = articulation.data.root_pose_w.torch[env_ids].clone()
             if is_relative:
                 asset_state["root_pose"][:, :3] -= self.scene.env_origins[env_ids]
-            asset_state["root_velocity"] = articulation.data.root_vel_w[env_ids].clone()
-            asset_state["joint_position"] = articulation.data.joint_pos[env_ids].clone()
-            asset_state["joint_velocity"] = articulation.data.joint_vel[env_ids].clone()
-            asset_state["joint_position_target"] = articulation.data.joint_pos_target[
-                env_ids
-            ].clone()
+            asset_state["root_velocity"] = articulation.data.root_vel_w.torch[env_ids].clone()
+            asset_state["joint_position"] = articulation.data.joint_pos.torch[env_ids].clone()
+            asset_state["joint_velocity"] = articulation.data.joint_vel.torch[env_ids].clone()
+            asset_state["joint_position_target"] = (
+                articulation.actuators.target_command.position.torch[env_ids].clone()
+            )
+            if articulation is self.robot.articulation:
+                asset_state["joint_position_target_history"] = self._ctrl_target_hist[
+                    env_ids
+                ].clone()
             state["articulation"][asset_name] = asset_state
 
         # rigid objects
         state["rigid_object"] = dict()
         for asset_name, rigid_object in self.scene.rigid_objects.items():
             asset_state = dict()
-            asset_state["root_pose"] = rigid_object.data.root_pose_w[env_ids].clone()
+            asset_state["root_pose"] = rigid_object.data.root_pose_w.torch[env_ids].clone()
             if is_relative:
                 asset_state["root_pose"][:, :3] -= self.scene.env_origins[env_ids]
-            asset_state["root_velocity"] = rigid_object.data.root_vel_w[env_ids].clone()
+            asset_state["root_velocity"] = rigid_object.data.root_vel_w.torch[env_ids].clone()
             state["rigid_object"][asset_name] = asset_state
+
+        state["setup_dr_values"] = {
+            "size": self._get_dr_size(env_ids),
+        }
+        state["episodic_dr_values"] = {
+            "rigid_body_material": self._get_dr_rigid_body_material(env_ids),
+            "rigid_body_mass": self._get_dr_rigid_body_mass(env_ids),
+            "rigid_body_com": self._get_dr_rigid_body_com(env_ids),
+            "link_mass": self._get_dr_link_mass(env_ids),
+            "pd_gains": self._get_dr_pd_gains(env_ids),
+            "ctrl_delay": self._get_dr_ctrl_delay(env_ids),
+            "actuation_offset": self._get_dr_actuation_offset(env_ids),
+            "rfi_lim_scale": self._get_dr_rfi_lim_scale(env_ids),
+        }
+
+        # Virtual-target controllers (use_target=True) maintain an internal joint
+        # target (``controller._target``) that is not captured by the articulation
+        # joint state, so snapshot it explicitly for exact restore (see set_state_dict).
+        state["controller_target"] = {
+            name: controller._target[env_ids].clone()
+            for name, controller in self.robot.controller.items()
+            if getattr(controller.cfg, "use_target", False)
+        }
 
         return state
 
     def set_state_dict(
         self,
-        state_dict: dict[str, dict[str, dict[str, torch.Tensor]]],
+        state_dict: dict[str, Any],
         env_ids: Sequence[int] | None = None,
         is_relative: bool = False,
+        update_sim: bool = True,
+        replicate_control_history: bool = True,
     ) -> None:
         if env_ids is None:
             env_ids = self.scene._ALL_INDICES
+
+        # NOTE: setup cannot be altered, but should be asserted to prevent mismatch issues
+        setup_dr_values = state_dict["setup_dr_values"]
+        self._assert_dr_size(env_ids, setup_dr_values["size"])
 
         # articulations
         for asset_name, articulation in self.scene.articulations.items():
@@ -1188,14 +989,70 @@ class BaseEnv(DirectRLEnv):
             if is_relative:
                 root_pose[:, :3] += self.scene.env_origins[env_ids]
             root_velocity = asset_state["root_velocity"].clone()
-            articulation.write_root_pose_to_sim(root_pose, env_ids=env_ids)
-            articulation.write_root_velocity_to_sim(root_velocity, env_ids=env_ids)
+            articulation.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
+            articulation.write_root_velocity_to_sim_index(
+                root_velocity=root_velocity, env_ids=env_ids
+            )
             # joint state
             joint_position = asset_state["joint_position"].clone()
             joint_velocity = asset_state["joint_velocity"].clone()
-            articulation.write_joint_state_to_sim(joint_position, joint_velocity, env_ids=env_ids)
-            articulation.set_joint_position_target(joint_position, env_ids=env_ids)
-            articulation.set_joint_velocity_target(joint_velocity, env_ids=env_ids)
+            if articulation is self.robot.articulation:
+                gripper_joint_ids = {
+                    joint_id
+                    for joint_id, joint_name in enumerate(articulation.joint_names)
+                    if "finger" in joint_name.lower() or "knuckle" in joint_name.lower()
+                }
+                gripper_controller = self.robot.controller.get("gripper")
+                if gripper_controller is not None:
+                    # isaac6 binary (gripper) actions materialize ``_joint_ids`` as a raw warp
+                    # array (``joint_ids.warp``), which does not support python iteration; convert
+                    # to torch to recover the joint-id ints.
+                    gripper_joint_ids.update(
+                        int(joint_id) for joint_id in wp.to_torch(gripper_controller._joint_ids)
+                    )
+                if gripper_joint_ids:
+                    joint_velocity[:, sorted(gripper_joint_ids)] = 0.0
+            articulation.write_joint_state_to_sim_index(
+                position=joint_position, velocity=joint_velocity, env_ids=env_ids
+            )
+            joint_position_target = asset_state.get("joint_position_target", joint_position).clone()
+            if articulation is self.robot.articulation and not replicate_control_history:
+                joint_position_target = joint_position
+            articulation.set_joint_position_target_index(
+                target=joint_position_target, env_ids=env_ids
+            )
+            articulation.set_joint_velocity_target_index(target=joint_velocity, env_ids=env_ids)
+            if articulation is self.robot.articulation:
+                # replicate_control_history is useful for exact replay, but bad for e.g. state reset training methods
+                if replicate_control_history:
+                    history = asset_state["joint_position_target_history"].to(self.device)
+                    if history.shape[1:] != self._ctrl_target_hist.shape[1:]:
+                        raise ValueError(
+                            "joint_position_target_history shape mismatch: state dict "
+                            f"{tuple(history.shape[1:])} vs env {tuple(self._ctrl_target_hist.shape[1:])}"
+                        )
+                    self._ctrl_target_hist[env_ids] = history
+                else:
+                    self._reset_ctrl_target_hist(env_ids)
+
+        # Restore virtual-target controller state (counterpart to get_state_dict). When the
+        # stored target is missing (legacy state dicts), fall back to the restored joint
+        # positions so the controller resumes from the current robot pose rather than a stale
+        # target from a previous episode.
+        controller_target = state_dict.get("controller_target", {})
+        robot_joint_position = None
+        for asset_name, articulation in self.scene.articulations.items():
+            if articulation is self.robot.articulation:
+                robot_joint_position = state_dict["articulation"][asset_name]["joint_position"]
+                break
+        for name, controller in self.robot.controller.items():
+            if not getattr(controller.cfg, "use_target", False):
+                continue
+            stored = controller_target.get(name)
+            if stored is None and robot_joint_position is not None:
+                stored = robot_joint_position[:, controller._joint_ids]
+            if stored is not None:
+                controller._target[env_ids] = stored.to(self.device).clone()
 
         # rigid objects
         for asset_name, rigid_object in self.scene.rigid_objects.items():
@@ -1204,75 +1061,59 @@ class BaseEnv(DirectRLEnv):
             if is_relative:
                 root_pose[:, :3] += self.scene.env_origins[env_ids]
             root_velocity = asset_state["root_velocity"].clone()
-            rigid_object.write_root_pose_to_sim(root_pose, env_ids=env_ids)
-            rigid_object.write_root_velocity_to_sim(root_velocity, env_ids=env_ids)
-        self.scene.write_data_to_sim()
-        self.sim.forward()
-        # if sensors are added to the scene, make sure we render to reflect changes in reset
-        if self.sim.has_rtx_sensors() and self.cfg.num_renders_on_reset > 0:
-            for _ in range(self.cfg.num_renders_on_reset):
-                self.sim.render()
+            rigid_object.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
+            rigid_object.write_root_velocity_to_sim_index(
+                root_velocity=root_velocity, env_ids=env_ids
+            )
 
-        if self.cfg.wait_for_textures and self.sim.has_rtx_sensors():
-            while SimulationManager.assets_loading():
-                self.sim.render()
-        self._update_sensor_buffers(env_ids)
+        episodic_dr_values = state_dict["episodic_dr_values"]
+        self._set_dr_rigid_body_material(env_ids, episodic_dr_values["rigid_body_material"])
+        self._set_dr_rigid_body_mass(env_ids, episodic_dr_values["rigid_body_mass"])
+        self._set_dr_rigid_body_com(env_ids, episodic_dr_values["rigid_body_com"])
+        self._set_dr_link_mass(env_ids, episodic_dr_values["link_mass"])
+        self._set_dr_pd_gains(env_ids, episodic_dr_values["pd_gains"])
 
-        self._compute_goals_and_intermediate_values()
-        self.extras.update(self.evaluate())
-        self._after_reset_idx(env_ids)
+        self._set_dr_ctrl_delay(env_ids, episodic_dr_values["ctrl_delay"])
+        self._set_dr_actuation_offset(env_ids, episodic_dr_values["actuation_offset"])
+        self._set_dr_rfi_lim_scale(env_ids, episodic_dr_values["rfi_lim_scale"])
+
+        # Keep this as a lightweight simulator-state setter. For a full reset,
+        # including episode bookkeeping and optional domain randomization, use
+        # reset(options={"reset_to_states": ...}).
+
+        if update_sim:
+            # update articulation kinematics
+            self.scene.write_data_to_sim()
+            self.sim.forward()
+
+            # # TODO: see if updating these (and maybe computing intermediate values) is important for datagen (and cannot be updated to use e.g. reset)
+            # # NOTE: ; used in reset(), but it's assumed we would reset() or step() before generating obs
+            # # if sensors are added to the scene, make sure we render to reflect changes in reset
+            # if self.sim.has_rtx_sensors() and self.cfg.num_rerenders_on_reset > 0:
+            #     for _ in range(self.cfg.num_rerenders_on_reset):
+            #         self.sim.render()
+            # if self.cfg.wait_for_textures and self.sim.has_rtx_sensors():
+            #     while SimulationManager.assets_loading():
+            #         self.sim.render()
+            # # NOTE: not used in reset(), not sure if needed
+            # # update all sensor data
+            # for sensor in self.scene.sensors.values():
+            #     sensor._update_buffers_impl(env_ids)
+            # # include compute intermediate goals?
 
     def _get_obs_robot(self) -> dict:
-        """Retrieve observations from the robot.
-
-        Emits every key in :attr:`AGENT_OBS_KEYS` unconditionally so dict-observation
-        consumers (the ManiFlow / DROID obs transforms) can read any of them without
-        an env-side flag. The flat RL vector selects a subset via :meth:`rl_agent_obs`.
-        """
-        robot = self.robot.articulation
-        if self.cfg.legacy_ee_pos:
-            # Pre-``ee_body_name`` convention: last body in the chain, robot base frame.
-            # See BaseEnvCfg.legacy_ee_pos -- this is what the recorded
-            # observation.state.ee_position stats were fit against.
-            ee_pose_w = robot.data.body_link_pose_w[:, len(robot.body_names) - 1, :]
-            base_quat_inv = robot.data.root_quat_w.clone()
-            base_quat_inv[:, 1:] = -base_quat_inv[:, 1:]
-            ee_pos = quat_apply(base_quat_inv, ee_pose_w[:, :3] - robot.data.root_pos_w)
-        else:
-            ee_body_idx = self._resolve_ee_body_idx()
-            ee_pos = robot.data.body_link_pose_w[:, ee_body_idx, :3] - self.scene.env_origins
-        if not self._logged_ee_pos_convention:
-            body_name = (
-                robot.body_names[-1] if self.cfg.legacy_ee_pos else self._robot_cfg.ee_body_name
-            )
-            frame = "robot base" if self.cfg.legacy_ee_pos else "env origin"
-            print(
-                f"[INFO]: ee_pos observation from body '{body_name}' in the {frame} frame "
-                f"(legacy_ee_pos={self.cfg.legacy_ee_pos})"
-            )
-            self._logged_ee_pos_convention = True
         return {
-            "joint_pos": self.joint_pos,
-            "joint_targets": self.joint_targets,
-            "joint_vel": self.joint_vel,
-            "ee_pos": ee_pos,
+            "joint_pos_arm": self.joint_pos[:, self.kinematics.joint_ids],
+            "joint_pos_gripper": self.joint_pos[:, self._gripper_single_joint_ids],
+            #
+            "joint_target_action_arm": self.joint_target_actions[:, self.kinematics.joint_ids],
+            "joint_target_action_gripper": self.joint_target_actions[
+                :, self._gripper_single_joint_ids
+            ],
+            #
+            "joint_vel_arm": self.joint_vel[:, self.kinematics.joint_ids],
+            "joint_vel_gripper": self.joint_vel[:, self._gripper_single_joint_ids],
         }
-
-    def rl_agent_obs(self, agent_obs: dict) -> dict:
-        """Subset of the ``agent`` obs group that the flat RL vector consumes.
-
-        Always ordered by :attr:`AGENT_OBS_KEYS`, never by ``cfg.rl_agent_obs_keys``, so
-        the flat width and layout an RL checkpoint was trained against cannot shift
-        under a reordered config.
-        """
-        allowed = set(self.cfg.rl_agent_obs_keys)
-        unknown = allowed - set(self.AGENT_OBS_KEYS)
-        if unknown:
-            raise ValueError(
-                f"rl_agent_obs_keys contains unknown key(s) {sorted(unknown)}; "
-                f"valid keys are {list(self.AGENT_OBS_KEYS)}."
-            )
-        return {k: agent_obs[k] for k in self.AGENT_OBS_KEYS if k in allowed}
 
     def _get_obs_extra(self) -> dict:
         """Retrieve extra observations from the environment. Usually this is ground truth data like object poses."""
@@ -1283,31 +1124,38 @@ class BaseEnv(DirectRLEnv):
         return dict()
 
     def _get_obs_privileged(self) -> dict:
-        """Retrieve privileged observations available only to the critic under asymmetric actor-critic."""
+        """Retrieve task parameters that policies may select as privileged observations."""
         return dict()
 
     def _get_observations(self) -> dict:
-        observations = {"agent": self._get_obs_robot()}
-        if self._include_state_in_obs:
-            observations.update({"state": self._get_obs_extra()})
-            observations.update({"goal": self._get_obs_goal()})
-            # Privileged group MUST be appended last so it lands at the tail of the flat obs vector;
-            # the agent slices off this tail for the actor while the critic consumes the full vector.
-            if self.cfg.asymmetric_critic:
-                observations.update({"privileged": self._get_obs_privileged()})
+        observations = {
+            "agent": self._get_obs_robot(),
+            "state": self._get_obs_extra(),
+            "goal": self._get_obs_goal(),
+            "privileged": self._get_obs_privileged(),
+        }
+
+        # auto make noisy obs from obs noise cfg
+        keyflat_obs = tensordict.TensorDict(observations).flatten_keys(".").to_dict()
+        for okey, okey_noisy_cfg in self.obs_cfg.noise_scales.items():
+            assert okey in keyflat_obs, (
+                f"key {okey} in cfg.obs.noise_scales, but not in (keyflat) obs"
+            )
+            og_obs = keyflat_obs[okey]
+            if okey_noisy_cfg.applicator == "add":
+                noisy_obs = og_obs + torch.empty_like(og_obs).uniform_(*okey_noisy_cfg.range)
+            elif okey_noisy_cfg.applicator == "mul":
+                noisy_obs = og_obs * torch.empty_like(og_obs).uniform_(*okey_noisy_cfg.range)
+            else:
+                raise NotImplementedError(f"{okey_noisy_cfg.applicator=} not supported")
+            keyflat_obs[okey + "_noisy"] = noisy_obs
+        observations = tensordict.TensorDict(keyflat_obs).unflatten_keys(".").to_dict()
+
         if self._include_rgb_in_obs:
             observations["images"] = dict()
             for k, v in self.cameras.items():
-                entry = {"rgb": v.data.output["rgb"]}
-                if self._include_depth_in_obs:
-                    # Raw metric depth (meters) + native-resolution pinhole
-                    # intrinsics, i.e. what a depth policy back-projects with.
-                    # A camera preset that does not render
-                    # ``distance_to_image_plane`` raises here rather than
-                    # handing the policy a plausible-looking zero depth map.
-                    entry["depth"] = v.data.output["distance_to_image_plane"]
-                    entry["intrinsics"] = v.data.intrinsic_matrices
-                observations["images"][k] = entry
+                rgb = v.data.output["rgb"]
+                observations["images"][k] = {"rgb": getattr(rgb, "torch", rgb)}  # ProxyArray -> tensor
         return observations
 
     def _get_rewards(self) -> torch.Tensor:
@@ -1315,7 +1163,7 @@ class BaseEnv(DirectRLEnv):
 
     def _get_dones(self) -> tuple[torch.Tensor, torch.Tensor]:
         time_out = self.episode_length_buf >= self.max_episode_length
-        return time_out, time_out
+        return torch.zeros_like(time_out), time_out
 
     def evaluate(self) -> dict:
         """
@@ -1326,57 +1174,161 @@ class BaseEnv(DirectRLEnv):
         state is a failure and generally irrecoverable.
 
         Subclasses should call ``super().evaluate()`` and merge their own
-        stats into the returned dict so that :class:`~toyblocks.utils.metrics.MetricsTracker`
-        stats are included automatically.
+        stats into the returned dict.
         """
         result: dict = {}
-        if self._tracker_stats:
-            result["stats"] = dict(self._tracker_stats)
         return result
 
     ### Reset functions ###
-    def _reset_robots(self, env_ids: Sequence[int]):
-        joint_pos = self.robot.data.default_joint_pos[env_ids]
-        joint_vel = self.robot.data.default_joint_vel[env_ids]
-        default_root_state = self.robot.data.default_root_state[env_ids]
-        default_root_state[:, :3] += self.scene.env_origins[env_ids]
+    def _prepare_episode_reset(self, env_ids: Sequence[int]):
+        self.actions[env_ids] = 0.0
+        self.prev_actions[env_ids] = 0.0
+        self.prev_prev_actions[env_ids] = 0.0
+        if self.cfg.record_metrics:
+            self._returns[env_ids] = 0.0
+            self._success_once[env_ids] = False
+            self._success_streak[env_ids] = 0
+            self._fail_once[env_ids] = False
+            self._first_success_step[env_ids] = -1
+
+    def _refresh_table_frame(self, env_ids: Sequence[int]):
+        from toyblocks.utils import obs_utils
+
+        table = self.scene.rigid_objects["workspace_table"]
+        table_pos = table.data.root_pos_w.torch[env_ids] - self.scene.env_origins[env_ids]
+        table_top_offset = torch.zeros(len(env_ids), 3, device=self.device)
+        table_top_offset[:, 2] = obs_utils.get_bounding_box(table)[env_ids, 1, 2]
+        table_quat = table.data.root_quat_w.torch[env_ids]
+        # TODO: fix the usd so this patch is not necessary. The sim2real table.usda is
+        # authored long-side along X and placed with a -90 deg yaw in scene.json, so its frame
+        # is yawed relative to the droid_with_box_table one. Undo that yaw so table_quat means
+        # the same thing (identity + tilt) across presets.
+        if self.cfg.scene_preset_id == "sim2real":
+            table_init_rot = torch.tensor(
+                table.cfg.init_state.rot, device=self.device, dtype=torch.float32
+            )
+            table_quat = quat_mul(
+                table_quat, quat_inv(table_init_rot).unsqueeze(0).expand(len(env_ids), -1)
+            )
+        self.table_quat[env_ids] = table_quat
+        self.table_top_pos[env_ids] = table_pos + quat_apply(
+            self.table_quat[env_ids], table_top_offset
+        )
+
+    def _reset_episode_buffers(self, env_ids: Sequence[int]):
+        pass
+
+    def _reset_ctrl_target_hist(self, env_ids: Sequence[int]):
+        # after the controller resets, so every queued target is the one the robot already holds
+        self._ctrl_target_hist[env_ids] = (
+            self.robot.articulation.actuators.target_command.position.torch[env_ids].unsqueeze(1)
+        )
+
+    def _apply_moving_start(self, env_ids: Sequence[int]) -> None:
+        """Start a ``moving_start_prob`` share of ``env_ids`` with the arm in motion.
+
+        Runs after the controllers reset and the episodic gain randomization, so the PD gains
+        are this episode's. Each chosen env gets arm joint velocities ``qd`` and a PD target
+        leading the joint positions by ``(M qdd + kd qd) / kp``: the torque that holds the
+        sampled acceleration ``qdd`` against the damping, i.e. vecgen's plan feed-forward. The
+        arm controller's virtual target takes the same value, so the policy's relative actions
+        continue from it. ``M`` is evaluated at the reset joint positions (Newton refreshes the
+        stale kinematics before ``eval_mass_matrix``).
+        """
+        cfg = self.init_cfg
+        if cfg.moving_start_prob <= 0.0 or len(env_ids) == 0:
+            return
+        ids = torch.as_tensor(env_ids, dtype=torch.long, device=self.device)
+        ids = ids[torch.rand(len(ids), device=self.device) < cfg.moving_start_prob]
+        if ids.numel() == 0:
+            return
+        art = self.robot.articulation
+        arm = torch.as_tensor(self.kinematics.joint_ids, dtype=torch.long, device=self.device)
+        b, n = int(ids.numel()), int(arm.numel())
+        qd = torch.empty(b, n, device=self.device).uniform_(
+            -cfg.moving_start_joint_vel, cfg.moving_start_joint_vel
+        )
+        qdd = torch.empty(b, n, device=self.device).uniform_(
+            -cfg.moving_start_joint_acc, cfg.moving_start_joint_acc
+        )
+        joint_pos = art.data.joint_pos.torch[ids].clone()
+        joint_vel = art.data.joint_vel.torch[ids].clone()
+        joint_vel[:, arm] = qd
+        art.write_joint_state_to_sim_index(position=joint_pos, velocity=joint_vel, env_ids=ids)
+        mass = art.data.mass_matrix.torch[ids].index_select(1, arm).index_select(2, arm)
+        kp = art.data.joint_stiffness.torch[ids][:, arm].clamp_min(1e-6)
+        kd = art.data.joint_damping.torch[ids][:, arm]
+        lead = (torch.bmm(mass, qdd.unsqueeze(-1)).squeeze(-1) + kd * qd) / kp
+        limits = art.data.soft_joint_pos_limits.torch[ids][:, arm]
+        target = torch.clamp(joint_pos[:, arm] + lead, min=limits[..., 0], max=limits[..., 1])
+        arm_ctrl = self.robot.controller.get("arm")
+        if arm_ctrl is not None and hasattr(arm_ctrl, "_target"):
+            arm_ctrl._target[ids] = target
+        art.actuators.target_command.set_position_index(value=target, joint_ids=arm, env_ids=ids)
+
+    def _reset_initialization(self, env_ids: Sequence[int]):
+        b = len(env_ids)
+
+        # reset robot state
+        joint_pos = self.robot.data.default_joint_pos.torch[env_ids].clone()
+        joint_vel = self.robot.data.default_joint_vel.torch[env_ids].clone()
+        default_root_pose = self.robot.data.default_root_pose.torch[env_ids].clone()
+        default_root_pose[:, :3] += self.scene.env_origins[env_ids]
+
+        arm_joint_ids = self.kinematics.joint_ids
+        n_arm_joints = self.kinematics.n_joints
+        if self.init_cfg.robot_init_qpos_noise > 0:
+            joint_pos[:, arm_joint_ids] += torch.empty(
+                b, n_arm_joints, device=self.device
+            ).uniform_(
+                -self.init_cfg.robot_init_qpos_noise,
+                self.init_cfg.robot_init_qpos_noise,
+            )
+        if self.init_cfg.randomize_init_joint_vel > 0:
+            joint_vel[:, arm_joint_ids] += torch.empty(
+                b, n_arm_joints, device=self.device
+            ).uniform_(
+                -self.init_cfg.randomize_init_joint_vel,
+                self.init_cfg.randomize_init_joint_vel,
+            )
+
+        # Start the passive robotiq joints at finger_joint's angle so the mimic coupling doesn't
+        # snap on the first step (kicks panda_joint7, dips finger_joint). Targets keep the default
+        # (unactuated joints; leaves the joint_target_action obs unchanged).
+        joint_pos_target = joint_pos.clone()
+        joint_pos[:, self._gripper_mimic_joint_ids] = joint_pos[:, self._gripper_single_joint_ids]
 
         self.joint_pos[env_ids] = joint_pos
         self.joint_vel[env_ids] = joint_vel
 
-        self.robot.articulation.write_root_pose_to_sim(default_root_state[:, :7], env_ids)
-        self.robot.articulation.write_root_velocity_to_sim(default_root_state[:, 7:], env_ids)
-        self.robot.articulation.write_joint_state_to_sim(joint_pos, joint_vel, None, env_ids)
-        self.robot.articulation.set_joint_position_target(joint_pos, env_ids=env_ids)
-        self.robot.articulation.set_joint_velocity_target(joint_vel, env_ids=env_ids)
+        self.robot.articulation.write_root_pose_to_sim_index(
+            root_pose=default_root_pose, env_ids=env_ids
+        )
+        self.robot.articulation.write_root_velocity_to_sim_index(
+            root_velocity=self.robot.data.default_root_vel.torch[env_ids], env_ids=env_ids
+        )
+        self.robot.articulation.write_joint_state_to_sim_index(
+            position=joint_pos, velocity=joint_vel, env_ids=env_ids
+        )
+        self.robot.articulation.set_joint_position_target_index(
+            target=joint_pos_target, env_ids=env_ids
+        )
+        self.robot.articulation.set_joint_velocity_target_index(target=joint_vel, env_ids=env_ids)
 
-    def _reset_idx(self, env_ids: Sequence[int]):
-        super()._reset_idx(env_ids)
-        b = len(env_ids)
-        self.prev_actions[env_ids] = 0.0
-        # Cleared regardless of ``record_metrics``: step() accumulates into these
-        # every step, and stale success state could end the next episode of this
-        # env immediately.
-        self._returns[env_ids] = 0.0
-        self._success_once[env_ids] = False
-        self._success_streak[env_ids] = 0
-        self._fail_once[env_ids] = False
-        self._first_success_step[env_ids] = -1
-        self._reset_robots(env_ids)
-        if self._metrics_tracker is not None:
-            env_ids_t = (
-                env_ids
-                if isinstance(env_ids, torch.Tensor)
-                else torch.tensor(env_ids, device=self.device)
-            )
-            self._metrics_tracker.reset(env_ids_t)
-
-        # table height randomization, if enabled
+        # table height + tilt (pitch/roll, no yaw) randomization, if enabled
         table_dz = torch.zeros(b, device=self.device)
-        if self.cfg.table_height_range > 0:
-            table_dz = torch.empty(b, device=self.device).uniform_(
-                -self.cfg.table_height_range, self.cfg.table_height_range
+        # NOTE: looks like sim2real scene preset rotates table by default
+        table_quat = (
+            torch.tensor(
+                self.scene.rigid_objects["workspace_table"].cfg.init_state.rot,
+                device=self.device,
+                dtype=torch.float32,
             )
+            .unsqueeze(0)
+            .expand(b, -1)
+            .clone()
+        )
+        if self.init_cfg.randomize_table_height or self.init_cfg.randomize_table_orientation:
             table_default_local = (
                 torch.tensor(
                     self.scene.rigid_objects["workspace_table"].cfg.init_state.pos,
@@ -1388,57 +1340,405 @@ class BaseEnv(DirectRLEnv):
                 .clone()
             )
             table_pos_w = self.scene.env_origins[env_ids] + table_default_local
-            table_pos_w[:, 2] += table_dz
-            table_quat = (
-                torch.tensor([1.0, 0.0, 0.0, 0.0], device=self.device).unsqueeze(0).expand(b, -1)
-            )
+            if self.init_cfg.randomize_table_height:
+                table_dz = torch.empty(b, device=self.device).uniform_(
+                    -self.init_cfg.table_height_range,
+                    self.init_cfg.table_height_range,
+                )
+                table_pos_w[:, 2] += table_dz
+            if self.init_cfg.randomize_table_orientation:
+                table_roll = torch.empty(b, device=self.device).uniform_(
+                    -self.init_cfg.table_roll_range,
+                    self.init_cfg.table_roll_range,
+                )
+                table_pitch = torch.empty(b, device=self.device).uniform_(
+                    -self.init_cfg.table_pitch_range,
+                    self.init_cfg.table_pitch_range,
+                )
+                table_yaw = torch.zeros(b, device=self.device)
+                table_quat = quat_mul(
+                    quat_from_euler_xyz(table_roll, table_pitch, table_yaw), table_quat
+                )
             table_pose_w = torch.cat([table_pos_w, table_quat], dim=-1)
-            self.scene.rigid_objects["workspace_table"].write_root_pose_to_sim(
-                table_pose_w, env_ids=env_ids
+            self.scene.rigid_objects["workspace_table"].write_root_pose_to_sim_index(
+                root_pose=table_pose_w, env_ids=env_ids
             )
-            # TODO I think we can get rid of this, but commenting it out just for now.
-            # self.scene.rigid_objects["table_collider"].write_root_pose_to_sim(table_pose_w, env_ids=env_ids)
-        self.table_height_offset[env_ids] = table_dz
+        self._refresh_table_frame(env_ids)
 
-        # randomize table friction if enabled
-        if self.cfg.randomize_friction:
-            if "workspace_table" not in self.scene.rigid_objects:
-                print(
-                    "workspace_table not found in scene.rigid_objects. continuing without randomizing friction"
+    def _episodic_domain_randomization(self, env_ids: Sequence[int]):
+        self._set_dr_rigid_body_material(env_ids)
+        self._set_dr_rigid_body_mass(env_ids)
+        self._set_dr_rigid_body_com(env_ids)
+        self._set_dr_link_mass(env_ids)
+        self._set_dr_pd_gains(env_ids)
+        self._set_dr_ctrl_delay(env_ids)
+        self._set_dr_actuation_offset(env_ids)
+        self._set_dr_rfi_lim_scale(env_ids)
+
+    ### SETUP DR get/assert ###
+
+    def _get_dr_size(self, env_ids: Sequence[int]) -> dict[str, torch.Tensor]:
+        from toyblocks.utils import obs_utils
+
+        sizes: dict[str, torch.Tensor] = dict()
+        for asset_name, asset in self.scene.rigid_objects.items():
+            bbox = obs_utils.get_bounding_box(asset)
+            sizes[asset_name] = (bbox[:, 1] - bbox[:, 0])[env_ids]
+        return sizes
+
+    def _assert_dr_size(self, env_ids: Sequence[int], values: dict[str, torch.Tensor]) -> None:
+        self._assert_dr_values("size", env_ids, self._get_dr_size(env_ids), values, atol=1e-5)
+
+    def _assert_dr_values(
+        self,
+        value_name: str,
+        env_ids: Sequence[int],
+        expected: dict[str, torch.Tensor],
+        values: dict[str, torch.Tensor],
+        atol: float,
+    ) -> None:
+        missing = sorted(set(expected) - set(values))
+        extra = sorted(set(values) - set(expected))
+        if missing or extra:
+            raise ValueError(
+                f"setup DR '{value_name}' asset mismatch: absent from the state dict {missing}, "
+                f"absent from the scene {extra}"
+            )
+        env_id_list = [int(i) for i in env_ids]
+        for asset_name, expected_value in expected.items():
+            value = values[asset_name]
+            if value.shape != expected_value.shape:
+                raise ValueError(
+                    f"setup DR '{value_name}' shape mismatch for '{asset_name}': state dict "
+                    f"{tuple(value.shape)} vs scene {tuple(expected_value.shape)}"
                 )
+            diff = (value - expected_value).abs()
+            bad_rows = (diff.reshape(diff.shape[0], -1).amax(dim=1) > atol).nonzero().flatten()[:8]
+            if bad_rows.numel() == 0:
+                continue
+            raise ValueError(
+                f"setup DR '{value_name}' mismatch for '{asset_name}' in envs "
+                f"{[env_id_list[i] for i in bad_rows.tolist()]} (first {bad_rows.numel()} shown): "
+                f"state dict {value[bad_rows].tolist()} vs scene {expected_value[bad_rows].tolist()}"
+            )
+
+    ### EPISODIC DR get/set ###
+
+    def _get_dr_rigid_body_material(
+        self, env_ids: Sequence[int]
+    ) -> dict[str, dict[str, torch.Tensor]]:
+        # physx material views live on cpu
+        env_ids = env_ids if self._is_newton else env_ids.cpu()
+        materials: dict[str, dict[str, torch.Tensor]] = dict()
+        for asset_name, (asset, _, _, shape_ids, _) in self._material_randomization_objects.items():
+            # one shape stands in for all targeted shapes, which is what the setter broadcasts back
+            rep_shape = 0 if shape_ids is None else int(shape_ids[0])
+            if self._is_newton:
+                model = self.sim.physics_manager.get_model()
+                mu = wp.to_torch(asset.root_view.get_attribute("shape_material_mu", model))[:, 0]
+                restitution = wp.to_torch(
+                    asset.root_view.get_attribute("shape_material_restitution", model)
+                )[:, 0]
+                # newton has one friction coefficient, set from the static draw
+                materials[asset_name] = {
+                    "static_friction": mu[env_ids, rep_shape],
+                    "restitution": restitution[env_ids, rep_shape],
+                }
+                continue
+            props = wp.to_torch(asset.root_view.get_material_properties())[env_ids, rep_shape].to(
+                self.device
+            )
+            materials[asset_name] = {
+                "static_friction": props[:, 0],
+                "dynamic_friction": props[:, 1],
+                "restitution": props[:, 2],
+            }
+        return materials
+
+    def _set_dr_rigid_body_material(
+        self,
+        env_ids: Sequence[int],
+        values: dict[str, dict[str, torch.Tensor]] | None = None,
+    ) -> None:
+        # physx material views live on cpu
+        env_ids = env_ids if self._is_newton else env_ids.cpu()
+        draws: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}  # one draw per "a+b" group
+        for asset_name, (
+            asset,
+            friction_ranges,
+            restitution_range,
+            shape_ids,
+            group,
+        ) in self._material_randomization_objects.items():
+            asset_values = None if values is None else values.get(asset_name)
+            randomize_friction = self.dr_cfg.randomize_friction and friction_ranges is not None
+            randomize_restitution = (
+                self.dr_cfg.randomize_restitution and restitution_range is not None
+            )
+            if values is None:
+                if not (randomize_friction or randomize_restitution):
+                    continue
+            elif asset_values is None:
+                continue
+
+            if self._is_newton:
+                model = self.sim.physics_manager.get_model()
+                mu = wp.to_torch(asset.root_view.get_attribute("shape_material_mu", model))
+                restitution = wp.to_torch(
+                    asset.root_view.get_attribute("shape_material_restitution", model)
+                )
+                # same (static, dynamic, restitution) layout as physx; dynamic is unused
+                materials = torch.stack((mu[:, 0], mu[:, 0], restitution[:, 0]), dim=-1)
             else:
-                table_friction_samples = randomization_utils.randomize_rigid_body_friction(
-                    asset=self.scene.rigid_objects["workspace_table"],
-                    static_friction_range=self.cfg.table_static_friction_range,
-                    dynamic_friction_range=self.cfg.table_dynamic_friction_range,
-                    restitution_range=self.cfg.table_restitution_range,
-                    env_ids=env_ids,
-                    make_consistent=self.cfg.make_consistent,
+                materials = wp.to_torch(asset.root_view.get_material_properties()).clone()
+            rep_shape = 0 if shape_ids is None else int(shape_ids[0])
+            samples = materials[env_ids, rep_shape].clone()
+            if asset_values is None:
+                if randomize_friction and group in draws:
+                    samples[:, 0], samples[:, 1] = draws[group]
+                elif randomize_friction:
+                    static_range, dynamic_mult_range = friction_ranges
+                    samples[:, 0].uniform_(*static_range)
+                    if not self._is_newton:
+                        samples[:, 1] = samples[:, 0] * torch.empty_like(samples[:, 0]).uniform_(
+                            *dynamic_mult_range
+                        )
+                    if group is not None:
+                        draws[group] = (samples[:, 0].clone(), samples[:, 1].clone())
+                if randomize_restitution:
+                    samples[:, 2].uniform_(*restitution_range)
+            else:
+                # already clamped when sampled, so applied values are written verbatim
+                for col, key in enumerate(("static_friction", "dynamic_friction", "restitution")):
+                    if key in asset_values:
+                        samples[:, col] = asset_values[key].to(samples.device)
+
+            if shape_ids is None:
+                materials[env_ids] = samples.unsqueeze(1).expand(-1, materials.shape[1], -1)
+            else:
+                materials[env_ids.unsqueeze(1), shape_ids.unsqueeze(0)] = samples.unsqueeze(
+                    1
+                ).expand(-1, len(shape_ids), -1)
+            if self._is_newton:
+                mu[:, 0] = materials[..., 0]
+                restitution[:, 0] = materials[..., 2]
+                asset.root_view.set_attribute("shape_material_mu", model, wp.from_torch(mu))
+                asset.root_view.set_attribute(
+                    "shape_material_restitution", model, wp.from_torch(restitution)
                 )
-                # store (static, dynamic) for privileged observations
-                self.table_friction[env_ids] = table_friction_samples[:, :2].to(self.device)
+                self.sim.physics_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
+                continue
+            asset.root_view.set_material_properties(
+                wp.from_torch(materials), wp.from_torch(env_ids.to(torch.int32))
+            )
 
-                if "block" in self.scene.rigid_objects:
-                    block_friction_samples = randomization_utils.randomize_rigid_body_friction(
-                        asset=self.scene.rigid_objects["block"],
-                        static_friction_range=self.cfg.block_static_friction_range,
-                        dynamic_friction_range=self.cfg.block_dynamic_friction_range,
-                        restitution_range=self.cfg.block_restitution_range,
-                        env_ids=env_ids,
-                        make_consistent=self.cfg.make_consistent,
+    def _get_dr_rigid_body_mass(self, env_ids: Sequence[int]) -> dict[str, dict[str, torch.Tensor]]:
+        masses: dict[str, dict[str, torch.Tensor]] = dict()
+        for asset_name, (asset, density_range, _, _) in self._mass_randomization_objects.items():
+            if density_range is None:
+                continue
+            masses[asset_name] = {
+                "mass": asset.data.body_mass.torch[env_ids].clone(),
+                "inertia": asset.data.body_inertia.torch[env_ids].clone(),
+            }
+        return masses
+
+    def _set_dr_rigid_body_mass(
+        self,
+        env_ids: Sequence[int],
+        values: dict[str, dict[str, torch.Tensor]] | None = None,
+    ) -> None:
+        draws: dict[str, torch.Tensor] = {}  # one draw per "a+b" group
+        for asset_name, (
+            asset,
+            density_range,
+            _,
+            group,
+        ) in self._mass_randomization_objects.items():
+            if density_range is None:
+                continue
+            if values is None:
+                if not self.dr_cfg.randomize_density:
+                    continue
+                if group not in draws:
+                    draws[group] = torch.empty(len(env_ids), device=self.device).uniform_(
+                        *density_range
                     )
-                    self.block_friction[env_ids] = block_friction_samples[:, :2].to(self.device)
+                volume = self._get_dr_size(env_ids)[asset_name].prod(dim=-1)
+                masses = (draws[group] * volume).unsqueeze(-1)
+                # uniform density: inertia scales with mass
+                inertias = self._nominal_inertia[asset_name][env_ids] * (
+                    masses / self._nominal_mass[asset_name][env_ids]
+                ).unsqueeze(-1)
+            elif asset_name in values:
+                masses, inertias = values[asset_name]["mass"], values[asset_name]["inertia"]
+            else:
+                continue
+            asset.set_masses_index(masses=masses, env_ids=env_ids)
+            asset.set_inertias_index(inertias=inertias, env_ids=env_ids)
 
-        if self.cfg.randomize_init_joint_vel:
-            arm_joint_vel_noise = 0.2  # rad/s, per-joint uniform half-range
-            arm_joint_ids = self.kinematics.joint_ids
-            n_arm_joints = self.kinematics.n_joints
-            vel_noise = torch.empty(b, n_arm_joints, device=self.device).uniform_(
-                -arm_joint_vel_noise, arm_joint_vel_noise
+    def _get_dr_rigid_body_com(self, env_ids: Sequence[int]) -> dict[str, torch.Tensor]:
+        coms: dict[str, torch.Tensor] = dict()
+        for asset_name, (asset, _, com_range, _) in self._mass_randomization_objects.items():
+            if com_range is None:
+                continue
+            coms[asset_name] = asset.data.body_com_pose_b.torch[env_ids, 0, :3].clone()
+        return coms
+
+    def _set_dr_rigid_body_com(
+        self, env_ids: Sequence[int], values: dict[str, torch.Tensor] | None = None
+    ) -> None:
+        for asset_name, (asset, _, com_range, _) in self._mass_randomization_objects.items():
+            if com_range is None:
+                continue
+            # PhysX takes the full COM pose (pos + quat); Newton also accepts it
+            coms = asset.data.body_com_pose_b.torch[env_ids].clone()
+            if values is None:
+                if not self.dr_cfg.randomize_com:
+                    continue
+                coms[:, 0, :3] = self._nominal_com[asset_name][env_ids] + torch.empty(
+                    len(env_ids), 3, device=self.device
+                ).uniform_(-com_range, com_range)
+            elif asset_name in values:
+                coms[:, 0, :3] = values[asset_name]
+            else:
+                continue
+            asset.set_coms_index(coms=coms, env_ids=env_ids)
+
+    def _get_dr_link_mass(self, env_ids: Sequence[int]) -> dict[str, torch.Tensor]:
+        robot = self.robot.articulation
+        return {
+            "mass": robot.data.body_mass.torch[env_ids].clone(),
+            "inertia": robot.data.body_inertia.torch[env_ids].clone(),
+        }
+
+    def _set_dr_link_mass(
+        self, env_ids: Sequence[int], values: dict[str, torch.Tensor] | None = None
+    ) -> None:
+        robot = self.robot.articulation
+        if values is None:
+            if not self.dr_cfg.randomize_link_mass:
+                return
+            # per-link mass scale of the nominal mass, inertia scales with it
+            mass_scales = torch.empty_like(self._nominal_mass["robot"][env_ids]).uniform_(
+                *self.dr_cfg.link_mass_range
             )
-            self.kinematics.articulation.write_joint_velocity_to_sim(
-                vel_noise, joint_ids=arm_joint_ids, env_ids=env_ids,
+            masses = self._nominal_mass["robot"][env_ids] * mass_scales
+            inertias = self._nominal_inertia["robot"][env_ids] * mass_scales.unsqueeze(-1)
+        else:
+            masses, inertias = values["mass"], values["inertia"]
+        robot.set_masses_index(masses=masses, env_ids=env_ids)
+        robot.set_inertias_index(inertias=inertias, env_ids=env_ids)
+
+    def _get_dr_pd_gains(self, env_ids: Sequence[int]) -> torch.Tensor:
+        robot = self.robot.articulation
+        return torch.stack(
+            [robot.data.joint_stiffness.torch[env_ids], robot.data.joint_damping.torch[env_ids]],
+            dim=1,
+        )
+
+    def _set_dr_pd_gains(self, env_ids: Sequence[int], values: torch.Tensor | None = None) -> None:
+        robot = self.robot.articulation
+        if values is None:
+            if not self.dr_cfg.randomize_pd_gains:
+                return
+            lo, hi = self.dr_cfg.pd_gain_scale_range
+            n = len(env_ids)
+            # scale the default gains, not the current ones, so repeated resets do not compound
+            stiffness = robot.data.default_joint_stiffness.torch[env_ids] * torch.empty(
+                n, robot.num_joints, device=self.device
+            ).uniform_(lo, hi)
+            damping = robot.data.default_joint_damping.torch[env_ids] * torch.empty(
+                n, robot.num_joints, device=self.device
+            ).uniform_(lo, hi)
+        else:
+            stiffness = values[:, 0]
+            damping = values[:, 1]
+        robot.write_joint_stiffness_to_sim_index(stiffness=stiffness, env_ids=env_ids)
+        robot.write_joint_damping_to_sim_index(damping=damping, env_ids=env_ids)
+
+    def _get_dr_ctrl_delay(self, env_ids: Sequence[int]) -> torch.Tensor:
+        return self._ctrl_delay_steps[env_ids].clone()
+
+    def _set_dr_ctrl_delay(
+        self, env_ids: Sequence[int], values: torch.Tensor | None = None
+    ) -> None:
+        hist_len = self._ctrl_target_hist.shape[1]
+        if values is None:
+            lo, hi = (
+                self.dr_cfg.ctrl_delay_step_range if self.dr_cfg.randomize_ctrl_delay else (0, 0)
             )
+            self._ctrl_delay_steps[env_ids] = torch.randint(
+                lo, hi + 1, (len(env_ids),), device=self.device
+            )
+        else:
+            steps = values.to(self.device)
+            if (steps >= hist_len).any():
+                raise ValueError(
+                    f"ctrl delay steps {steps.tolist()} exceed the env's ctrl_delay_step_range "
+                    f"max {hist_len - 1}"
+                )
+            self._ctrl_delay_steps[env_ids] = steps
+
+    def _get_dr_actuation_offset(self, env_ids: Sequence[int]) -> torch.Tensor:
+        return self._actuation_offset[env_ids].clone()
+
+    def _set_dr_actuation_offset(
+        self, env_ids: Sequence[int], values: torch.Tensor | None = None
+    ) -> None:
+        if values is None:
+            lo, hi = (
+                self.dr_cfg.actuation_offset_range
+                if self.dr_cfg.randomize_actuation_offset
+                else (0.0, 0.0)
+            )
+            limits = self._dr_effort_limits[env_ids]
+            values = torch.empty_like(limits).uniform_(lo, hi) * limits
+        self._actuation_offset[env_ids] = values.to(self.device)
+
+    def _get_dr_rfi_lim_scale(self, env_ids: Sequence[int]) -> torch.Tensor:
+        return self._rfi_lim_scale[env_ids].clone()
+
+    def _set_dr_rfi_lim_scale(
+        self, env_ids: Sequence[int], values: torch.Tensor | None = None
+    ) -> None:
+        if values is None:
+            lo, hi = self.dr_cfg.rfi_lim_range if self.dr_cfg.randomize_rfi_lim else (1.0, 1.0)
+            values = torch.empty_like(self._rfi_lim_scale[env_ids]).uniform_(lo, hi)
+        self._rfi_lim_scale[env_ids] = values.to(self.device)
+
+    def _reset_idx(
+        self,
+        env_ids: Sequence[int],
+        options: dict[str, Any] | None = None,
+    ):
+        super()._reset_idx(env_ids)
+        self._prepare_episode_reset(env_ids)
+
+        reset_to_states_cfg = None if options is None else options.get("reset_to_states", None)
+        if reset_to_states_cfg is not None:
+            replicate_control_history = reset_to_states_cfg.get("replicate_control_history", True)
+            self.set_state_dict(
+                reset_to_states_cfg["states"],
+                env_ids=env_ids,
+                is_relative=reset_to_states_cfg.get("is_relative", True),
+                update_sim=False,  # NOTE: update later whenever we reset
+                replicate_control_history=replicate_control_history,
+            )
+            self._refresh_table_frame(env_ids)
+            for v in self.robot.controller.values():
+                v.reset(env_ids)
+            if reset_to_states_cfg.get("sample_dr", False):
+                self._episodic_domain_randomization(env_ids)
+        else:
+            self._reset_initialization(env_ids)
+            for v in self.robot.controller.values():
+                v.reset(env_ids)
+            self._episodic_domain_randomization(env_ids)
+            self._apply_moving_start(env_ids)
+            self._reset_ctrl_target_hist(env_ids)
+
+        self._reset_episode_buffers(env_ids)
 
     ### Actuator parameter control ###
 
@@ -1447,10 +1747,9 @@ class BaseEnv(DirectRLEnv):
         stiffness: torch.Tensor | None = None,
         damping: torch.Tensor | None = None,
         effort_limits: torch.Tensor | None = None,
-        velocity_limits: torch.Tensor | None = None,
         settle_steps: int = 0,
         settle_env_mask: torch.Tensor | None = None,
-        settle_joint_ids: Sequence[int] | torch.Tensor | None = None,
+        settle_joint_ids: Sequence[int] | None = None,
         settle_zero_velocity: bool = True,
     ):
         """Change actuator physics parameters at runtime.
@@ -1464,7 +1763,6 @@ class BaseEnv(DirectRLEnv):
             stiffness: Joint stiffness tensor, shape ``(num_envs, num_joints)``.
             damping: Joint damping tensor, same shape.
             effort_limits: Joint effort-limit tensor, same shape.
-            velocity_limits: Joint velocity-limit tensor, same shape.
             settle_steps: Number of raw sim substeps to run (holding position)
                 after writing the new gains.  0 means no settle period.
             settle_env_mask: Optional boolean tensor of shape ``(num_envs,)``.
@@ -1472,129 +1770,40 @@ class BaseEnv(DirectRLEnv):
                 position/velocity targets frozen during settle steps;
                 other environments keep their existing targets undisturbed.
                 When ``None``, all environments are frozen (legacy behavior).
-            settle_joint_ids: Optional joint indices to freeze while settling.
-                Other joints retain their active targets. When ``None``, all
-                joints are frozen (legacy behavior).
-            settle_zero_velocity: When ``True`` (legacy behavior), the frozen
-                joints' velocities are also zeroed in the sim before settling.
-                ``False`` only retargets them to their current position with a
-                zero velocity target, leaving any residual motion for the new
-                gains to damp out (as TAMP's stiffness-profile switch does).
+            settle_joint_ids: Joints to freeze while settling; the others keep their active
+                targets. ``None`` freezes all joints.
+            settle_zero_velocity: Also zero the frozen joints' velocities in the sim. ``False``
+                only retargets them to their current position with a zero velocity target,
+                leaving residual motion for the new gains to damp out.
         """
         robot = self.robot.articulation
         if stiffness is not None:
-            robot.write_joint_stiffness_to_sim(stiffness)
+            robot.write_joint_stiffness_to_sim_index(stiffness=stiffness)
         if damping is not None:
-            robot.write_joint_damping_to_sim(damping)
+            robot.write_joint_damping_to_sim_index(damping=damping)
         if effort_limits is not None:
-            robot.write_joint_effort_limit_to_sim(effort_limits)
-        if velocity_limits is not None:
-            robot.write_joint_velocity_limit_to_sim(velocity_limits)
+            robot.write_joint_effort_limit_to_sim_index(limits=effort_limits)
 
         if settle_steps > 0:
+            env_ids = None
             if settle_env_mask is not None:
                 env_ids = settle_env_mask.nonzero(as_tuple=False).flatten()
                 if env_ids.numel() == 0:
                     return
-                if settle_joint_ids is None:
-                    cur_pos = robot.data.joint_pos[env_ids].clone()
-                    robot.set_joint_position_target(cur_pos, env_ids=env_ids)
-                    robot.set_joint_velocity_target(
-                        torch.zeros_like(cur_pos), env_ids=env_ids
-                    )
-                    if settle_zero_velocity:
-                        robot.write_joint_velocity_to_sim(
-                            torch.zeros_like(robot.data.joint_vel[env_ids]),
-                            env_ids=env_ids,
-                        )
-                else:
-                    cur_pos = robot.data.joint_pos[env_ids][
-                        :, settle_joint_ids
-                    ].clone()
-                    cur_vel = robot.data.joint_vel[env_ids][:, settle_joint_ids]
-                    robot.set_joint_position_target(
-                        cur_pos, joint_ids=settle_joint_ids, env_ids=env_ids
-                    )
-                    robot.set_joint_velocity_target(
-                        torch.zeros_like(cur_pos),
-                        joint_ids=settle_joint_ids,
-                        env_ids=env_ids,
-                    )
-                    if settle_zero_velocity:
-                        robot.write_joint_velocity_to_sim(
-                            torch.zeros_like(cur_vel),
-                            joint_ids=settle_joint_ids,
-                            env_ids=env_ids,
-                        )
-            else:
-                if settle_joint_ids is None:
-                    cur_pos = robot.data.joint_pos.clone()
-                    robot.set_joint_position_target(cur_pos)
-                    robot.set_joint_velocity_target(torch.zeros_like(cur_pos))
-                    if settle_zero_velocity:
-                        robot.write_joint_velocity_to_sim(
-                            torch.zeros_like(robot.data.joint_vel)
-                        )
-                else:
-                    cur_pos = robot.data.joint_pos[:, settle_joint_ids].clone()
-                    cur_vel = robot.data.joint_vel[:, settle_joint_ids]
-                    robot.set_joint_position_target(
-                        cur_pos, joint_ids=settle_joint_ids
-                    )
-                    robot.set_joint_velocity_target(
-                        torch.zeros_like(cur_pos), joint_ids=settle_joint_ids
-                    )
-                    if settle_zero_velocity:
-                        robot.write_joint_velocity_to_sim(
-                            torch.zeros_like(cur_vel), joint_ids=settle_joint_ids
-                        )
+            joint_ids = list(settle_joint_ids) if settle_joint_ids is not None else None
+            rows = env_ids if env_ids is not None else slice(None)
+            cols = joint_ids if joint_ids is not None else slice(None)
+            cur_pos = robot.data.joint_pos.torch[rows][:, cols].clone()
+            robot.set_joint_position_target_index(target=cur_pos, joint_ids=joint_ids, env_ids=env_ids)
+            robot.set_joint_velocity_target_index(
+                target=torch.zeros_like(cur_pos), joint_ids=joint_ids, env_ids=env_ids
+            )
+            if settle_zero_velocity:
+                robot.write_joint_velocity_to_sim_index(
+                    velocity=torch.zeros_like(cur_pos), joint_ids=joint_ids, env_ids=env_ids
+                )
             robot.write_data_to_sim()
             for _ in range(settle_steps):
                 self.scene.write_data_to_sim()
                 self.sim.step(render=False)
                 self.scene.update(self.physics_dt)
-
-    ### some additional functions pulled from IsaacLabSimulator ###
-    # TODO: these functions are not batched. They should be, but predicates assume not batched at the moment
-    def get_pose(self, obj_name: str, is_relative: bool = False) -> torch.Tensor:
-        try:
-            obj = self.scene[obj_name]
-        except KeyError as exc:
-            raise ValueError(f"Object '{obj_name}' not found in the simulator.") from exc
-
-        if not isinstance(obj, XFormPrim):
-            data = obj.data
-            pose = data.root_state_w[:, :7].clone()
-            if is_relative:
-                pose[:, :3] -= self.scene.env_origins
-            return pose
-        else:
-            # NOTE: Is there a better way to access pose data without having to add a new get_pose function...?
-            # why do some assets only have pose data stored like this? this makes it not possible for an object oriented way to access some data
-            pos = obj.get_local_poses()[0]
-            if not is_relative:
-                pos += self.scene.env_origins
-            quat = obj.get_local_poses()[1]
-            pose = torch.cat([pos, quat], axis=-1)
-            return pose
-
-    def set_pose(self, obj_name: str, pose: torch.Tensor) -> None:
-        if obj_name in self.scene:
-            if isinstance(self.scene[obj_name], RigidObject):
-                obj = self.scene[obj_name]
-                pos = pose[:3]
-                quat = pose[3:]  # [w,x,y,z]
-                self.scene[obj_name].write_root_pose_to_sim(torch.cat([pos, quat], dim=-1))
-            elif isinstance(self.scene[obj_name], XFormPrim):
-                obj = self.scene[obj_name]
-                pos = pose[:3]
-                quat = pose[3:]
-                obj.set_world_poses(position=pos, quaternion=quat)
-        else:
-            raise ValueError(f"Rigid object '{obj_name}' not found in the simulator.")
-
-    def export_scene_config(self):
-        pass
-
-    def import_scene_config(self, scene_config: dict):
-        pass

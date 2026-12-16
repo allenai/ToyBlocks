@@ -56,7 +56,7 @@ class MetricsTracker:
 
         # -- joint acceleration: previous velocity buffer
         if self._track_joint:
-            num_joints = robot.data.joint_pos.shape[-1]
+            num_joints = robot.data.joint_pos.torch.shape[-1]
             self._prev_joint_vel = torch.zeros(
                 num_envs, num_joints, device=self._device
             )
@@ -159,8 +159,8 @@ class MetricsTracker:
     # ------------------------------------------------------------------
 
     def _compute_joint_metrics(self) -> dict[str, torch.Tensor]:
-        joint_pos = self._robot.data.joint_pos
-        joint_vel = self._robot.data.joint_vel
+        joint_pos = self._robot.data.joint_pos.torch
+        joint_vel = self._robot.data.joint_vel.torch
 
         joint_accel = (joint_vel - self._prev_joint_vel) / self._dt
         self._prev_joint_vel = joint_vel.clone()
@@ -171,17 +171,17 @@ class MetricsTracker:
             "joint_accel_norm": torch.linalg.norm(joint_accel, dim=-1),
         }
 
-        if self._robot.data.applied_torque is not None:
+        if self._robot.data.applied_torque.torch is not None:
             stats["joint_effort_norm"] = torch.linalg.norm(
-                self._robot.data.applied_torque, dim=-1
+                self._robot.data.applied_torque.torch, dim=-1
             )
 
         for j, name in enumerate(self._joint_names):
             stats[f"joint_pos/{name}"] = joint_pos[:, j]
             stats[f"joint_vel/{name}"] = joint_vel[:, j]
             stats[f"joint_accel/{name}"] = joint_accel[:, j]
-            if self._robot.data.applied_torque is not None:
-                stats[f"joint_effort/{name}"] = self._robot.data.applied_torque[:, j]
+            if self._robot.data.applied_torque.torch is not None:
+                stats[f"joint_effort/{name}"] = self._robot.data.applied_torque.torch[:, j]
 
         return stats
 

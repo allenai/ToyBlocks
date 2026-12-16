@@ -1,0 +1,38 @@
+{
+    "vlagents_host": "localhost",
+    "vlagents_port": 8090,
+    "vlagents_model": "maniflow",
+    "instruction": "pick up the green cube",
+    "robot_keys": [
+        "right"
+    ],
+    "jpeg_encoding": true,
+    "on_same_machine": true,
+    "show_camera_windows": false,
+    "fps": 25,
+    "policy_checkpoint": "/path/to/maniflow/checkpoint",
+    "record_path": "inference_recordings",
+    "n_action_steps": 25,
+    "temporal_agg": false,
+    "n_steps_per_prediction": 12,
+    "temporal_agg_crossfade_steps": 6,
+    "max_rel_mov_joints": 0.3,
+    "max_rel_mov_cart": [
+        0.5,
+        1.5707963267948966
+    ],
+    "include_heatmap": true,
+    "target_sigma": 0.8,
+    "include_depth": false,
+    "ffstereo_root": "/path/to/ffstereo",
+    "measured_gripper": false,
+    "use_molmo": false,
+    "go_home_after_skill": true,
+    "molmo_use_prev_action": false,
+    "molmo_host": "localhost",
+    "molmo_port": 8082,
+    "molmo_checkpoint": "/path/to/molmo2/checkpoint",
+    "molmo_prompt": "Stack G V L",
+    "molmo_front_crop": null,
+    "molmo_front_view_only": true
+}

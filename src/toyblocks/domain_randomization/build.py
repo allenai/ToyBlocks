@@ -74,49 +74,21 @@ def drop_depth() -> None:
             print(f"[dr.build] --skip_depth: '{name}' renders {kept} (no depth)")
 
 
-def apply_camera_flag_overrides(flags: dict, env_cfg=None) -> None:
-    """Override camera extrinsics / FOV from ``flags["cameras"]``.
+def apply_camera_flag_overrides(flags: dict) -> None:
+    """Override sim2real camera extrinsics / FOV *before* scene creation.
 
     flags["cameras"] maps camera name -> {position:[x,y,z], quaternion:[w,x,y,z],
-    fov_deg: float}.
-
-    Two kinds of camera, two application points. Scene cameras (front/left) live in the scene
-    preset and are mutated here, before gym.make. ROBOT cameras -- the wrist/gripper camera --
-    are not in the preset at all: ``BaseEnv._setup_scene`` merges ``robot_cfg.cameras`` into
-    ``cfg.camera_cfgs`` AFTER this runs, so there is nothing here to override and the old code
-    printed "not in sim2real preset; skipping" and dropped the request on the floor. Measured
-    2026-11-03: render_flags_camtest.yaml asks for gripper position z=0.062 / fov 105 and
-    every dataset it ever produced rendered at the robot default z=0.022 / ~88 while
-    render_params still recorded the request.
-
-    So those are DEFERRED into ``env_cfg.camera_overrides_json``, which BaseEnv applies
-    immediately after that merge (base_env.py, right after ``camera_cfgs.update``). fov_deg is
-    passed through rather than converted here, because the conversion needs the camera's own
-    horizontal_aperture (the gripper's is 6.916, not the 20.955 default) and that cfg does not
-    exist yet at this point.
-
-    Note this is only the DETERMINISTIC ``cameras:`` block. The ``randomize:`` camera block
-    already reaches the gripper correctly: it resolves against the live scene sensors and
-    writes the local USD mount offset, which rides with FK.
+    fov_deg: float}.  Mutates the shared SCENE_PRESETS cfg, which BaseEnv copies
+    into the scene at gym.make time.
     """
     cams = (flags or {}).get("cameras")
     if not cams:
         return
     from toyblocks.scenes import SCENE_PRESETS
-    preset = (SCENE_PRESETS.get(getattr(env_cfg, "scene_preset_id", None))
-              or SCENE_PRESETS["sim2real"])
-    deferred: dict = {}
+    preset = SCENE_PRESETS["sim2real"]
     for name, ov in cams.items():
         if name not in preset.camera_cfgs:
-            body = {}
-            if "position" in ov:
-                body["pos"] = [float(x) for x in ov["position"]]
-            if "quaternion" in ov:
-                body["rot"] = [float(x) for x in ov["quaternion"]]
-            if "fov_deg" in ov:
-                body["fov_deg"] = float(ov["fov_deg"])
-            if body:
-                deferred[name] = body
+            print(f"[render] flags: camera '{name}' not in sim2real preset; skipping")
             continue
         cfg = preset.camera_cfgs[name]
         if "position" in ov:
@@ -127,34 +99,6 @@ def apply_camera_flag_overrides(flags: dict, env_cfg=None) -> None:
             ha = float(getattr(cfg.spawn, "horizontal_aperture", 20.955))
             cfg.spawn.focal_length = ha / (2.0 * math.tan(math.radians(float(ov["fov_deg"])) / 2.0))
         print(f"[render] flags: overrode camera '{name}' -> {ov}")
-    if deferred:
-        _defer_camera_overrides(deferred, env_cfg)
-
-
-def _defer_camera_overrides(deferred: dict, env_cfg) -> None:
-    """Hand robot-owned camera overrides to ``camera_overrides_json`` for BaseEnv to apply.
-
-    Merged key-by-key and never clobbering: an explicit ``camera_overrides_json`` passed by the
-    caller is more specific than the flags YAML, so it wins per field.
-    """
-    if env_cfg is None:
-        print(f"[dr.build] WARNING: cannot apply camera override(s) {sorted(deferred)} -- they "
-              f"are not scene-preset cameras and no env_cfg was given to defer them to")
-        return
-    import json as _json
-    try:
-        existing = _json.loads(getattr(env_cfg, "camera_overrides_json", None) or "{}")
-    except ValueError:
-        print("[dr.build] WARNING: camera_overrides_json is not valid JSON; not merging flags "
-              "camera overrides into it")
-        return
-    for name, body in deferred.items():
-        cur = existing.setdefault(name, {})
-        for k, v in body.items():
-            cur.setdefault(k, v)
-    env_cfg.camera_overrides_json = _json.dumps(existing)
-    print(f"[dr.build] deferred camera override(s) to camera_overrides_json: "
-          f"{ {k: deferred[k] for k in sorted(deferred)} }")
 
 
 def hide_debug_visuals() -> None:
@@ -331,32 +275,26 @@ def apply_build_flags(env_cfg, flags, *, cli_env_spacing=None, antialiasing=None
                 print(f"[dr.build] camera update_period = {period}")
         except Exception as e:
             print(f"[dr.build] could not set camera update_period={period}: {e}")
+    rtx_settings: dict[str, Any] = {}
     aa_mode = antialiasing or ("FXAA" if disable_dlss else None)
     if aa_mode:
-        try:
-            env_cfg.sim.render.antialiasing_mode = aa_mode
-            print(f"[dr.build] antialiasing_mode = {aa_mode}")
-        except Exception as e:
-            print(f"[dr.build] could not set antialiasing_mode: {e}")
+        rtx_settings["antialiasing_mode"] = aa_mode
     rmode = flags.get("render_mode")
     if rmode:
-        try:
-            cs = dict(getattr(env_cfg.sim.render, "carb_settings", None) or {})
-            cs["/rtx/rendermode"] = str(rmode)
-            env_cfg.sim.render.carb_settings = cs
-            print(f"[dr.build] render.carb_settings['/rtx/rendermode'] = {rmode} (applied at launch)")
-        except Exception as e:
-            print(f"[dr.build] could not set render_mode via carb_settings: {e}")
+        rtx_settings["carb_settings"] = {"/rtx/rendermode": str(rmode)}
     if enable_gi or flags.get("skybox"):
-        r = env_cfg.sim.render
-        for attr, val in (("enable_global_illumination", True), ("enable_reflections", True),
-                          ("dome_light_upper_lower_strategy", 0)):
-            try:
-                setattr(r, attr, val)
-            except Exception as e:
-                print(f"[dr.build] could not set render.{attr}: {e}")
-        print("[dr.build] enabled RTX global illumination + reflections (dome IBL sampling)")
-    apply_camera_flag_overrides(flags, env_cfg)
+        # dome IBL sampling for the skybox HDRI
+        rtx_settings.update(enable_global_illumination=True, enable_reflections=True,
+                            dome_light_upper_lower_strategy=0)
+    if rtx_settings:
+        from isaaclab_physx.renderers import IsaacRtxRendererGlobalSettingsCfg
+        from isaaclab_physx.renderers.isaac_rtx_renderer_utils import (
+            apply_isaac_rtx_global_settings,
+        )
+
+        apply_isaac_rtx_global_settings(IsaacRtxRendererGlobalSettingsCfg(**rtx_settings))
+        print(f"[dr.build] rtx global settings = {rtx_settings}")
+    apply_camera_flag_overrides(flags)
     drop_cameras(skip_cameras)
     scale_cameras(render_scale)
     if skip_depth:

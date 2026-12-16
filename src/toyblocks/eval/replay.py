@@ -28,6 +28,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
+from toyblocks.eval.pd_mode_controller import GRIPPER_POSITION_CONTROL_MODE
 from toyblocks.utils.episode_dataset import _episode_data_coords
 from toyblocks.utils.tamp_dataset import (
     _load_merged_info,
@@ -287,6 +288,10 @@ class ReplayPolicy:
         """
         self._base_env = base_env
         self._device: torch.device = device
+        # position gripper term: replay the recorded finger_joint target (action.gripper_raw)
+        self._gripper_raw: bool = (
+            getattr(base_env.robot, "control_mode", None) == GRIPPER_POSITION_CONTROL_MODE
+        )
         self._num_envs: int = int(num_envs)
         self._use_delta_actions: bool = use_delta_actions
         self._shards = _ShardCache()
@@ -423,11 +428,15 @@ class ReplayPolicy:
         A NaN pd_mode lands in the controller's dead zone, so the gains of an
         idle env are left alone.
         """
-        joint_pos = self._base_env.robot.articulation.data.joint_pos[env_idx, :_N_ARM]
+        joint_pos = self._base_env.robot.articulation.data.joint_pos.torch[env_idx, :_N_ARM]
         return torch.cat(
             [
                 joint_pos.to(dtype=torch.float32),
-                torch.tensor([1.0, float("nan")], device=self._device, dtype=torch.float32),
+                torch.tensor(
+                    [0.0 if self._gripper_raw else 1.0, float("nan")],
+                    device=self._device,
+                    dtype=torch.float32,
+                ),
             ]
         )
 
@@ -453,13 +462,14 @@ class ReplayPolicy:
             t = min(self._step[i], self._n_actions[i] - 1)
             current_joint_pos = None
             if self._use_delta_actions:
-                current_joint_pos = self._base_env.robot.articulation.data.joint_pos[i, :_N_ARM]
+                current_joint_pos = self._base_env.robot.articulation.data.joint_pos.torch[i, :_N_ARM]
             action8 = tamp_action_to_env_action(
                 data,
                 t,
                 self._device,
                 use_delta_actions=self._use_delta_actions,
                 current_joint_pos=current_joint_pos,
+                gripper_raw=self._gripper_raw,
             )[0]
             if self._clip_bounds is not None:
                 lo, hi = self._clip_bounds
@@ -615,7 +625,7 @@ class ReplayPolicy:
         gt_joint_pos = np.asarray(data["observation.state.joint_position"][row], dtype=np.float32)[
             :_N_ARM
         ]
-        sim_joint_pos = robot.data.joint_pos[i, :_N_ARM].cpu().numpy()
+        sim_joint_pos = robot.data.joint_pos.torch[i, :_N_ARM].cpu().numpy()
         self._joint_pos_errors[i].append(float(np.linalg.norm(sim_joint_pos - gt_joint_pos)))
 
         base_pos, base_quat = robot_base_pose_np(robot, env_idx=i)
@@ -625,8 +635,9 @@ class ReplayPolicy:
                 continue
             sim_world = np.concatenate(
                 [
-                    obj.data.root_pos_w[i].cpu().numpy(),
-                    obj.data.root_quat_w[i].cpu().numpy(),
+                    obj.data.root_pos_w.torch[i].cpu().numpy(),
+                    # Isaac Lab 3 quaternions are xyzw; the recording is wxyz
+                    obj.data.root_quat_w.torch[i, [3, 0, 1, 2]].cpu().numpy(),
                 ]
             ).astype(np.float32)
             sim_pose = world_pose_to_local(sim_world, base_pos, base_quat)

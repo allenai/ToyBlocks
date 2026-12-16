@@ -22,6 +22,7 @@ from torch import Tensor
 
 from toyblocks.vecgen.math import quat_apply, quat_inverse
 from toyblocks.vecgen.planner import CuroboPlannerPool
+from toyblocks.vecgen.planner.robot_config import MotionLimits
 
 ATTACH_MARGIN = 0.004  # cuRobo-side shrink of the held cuboid (CuroboRobot.ATTACHED_OBJECT_MARGIN)
 ATTACH_Z_OFFSET = 0.015  # held spheres lifted along world z (robot.py attach pose_offset)
@@ -149,6 +150,7 @@ class Geometry:
         ik_seeds: int | None = None,
         trajopt_seeds: int | None = None,
         build_ik_seeds: int | None = None,
+        motion_limits: MotionLimits | None = None,
     ) -> None:
         self.num_envs = num_envs
         self.block_names = block_names
@@ -174,6 +176,7 @@ class Geometry:
                 single_fallback=True,
                 warmup=True,
                 random_seed=random_seed,
+                motion_limits=motion_limits,
             )
 
         # the main pool serves the tick thread (IK, batched requests) and the planner

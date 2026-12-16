@@ -1,4 +1,4 @@
-"""Render specific episodes from a recorded dataset's render_params.json -- NO yaml.
+"""Re-render specific episodes from a recorded dataset's render_params.json -- NO yaml.
 
 Reads the per-episode DR values recorded in render_params.json and re-applies them EXACTLY (the
 domain randomizer just PICKS the stored values and passes them to the tools -- no sampling, no rng),
@@ -15,7 +15,7 @@ per-episode DR values) and data/ (the trajectories to replay). Reuses:
   * domain_randomization.interpreter.setup_prims  -- environment creation from flags (no rng)
   * domain_randomization.interpreter.apply_record -- pick recorded {x,..} values -> apply tools
   * render.{build_simulator, load_episodes, _resolve_joint_ids, _set_table_height,
-    load_env_and_task, _resolve_env_file} + the same purender replay loop.
+    load_env_and_task, _resolve_env_file} + the same pure-render replay loop.
 """
 from __future__ import annotations
 
@@ -26,13 +26,15 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+_WARNED_MISSING_OBJECTS: set[str] = set()
+
 # ---- args parsed BEFORE the Isaac app launch (json read is pure Python) -------------------------
 parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("source", type=str, help="recorded dataset dir (meta/render_params.json + data/)")
 parser.add_argument("--output", type=str, required=True, help="output dataset dir")
 parser.add_argument("--episodes", type=str, default=None,
-                    help="comma-separated src_episode_index list to render (default: all recorded)")
+                    help="comma-separated src_episode_index list to re-render (default: all recorded)")
 parser.add_argument("--envs_dir", type=str, default=None, help="per-problem env packages dir")
 parser.add_argument("--env_file", type=str, default=None, help="explicit env.py (else discovered)")
 parser.add_argument("--rtx_warmup_frames", type=int, default=16,
@@ -165,7 +167,10 @@ def plan_waves(pending: List[Tuple[int, Dict[str, Any], Dict[str, Any]]], env_fi
              if not u.get("_placeholder")] for w in waves], ne
 
 
-from isaaclab.app import AppLauncher  # noqa: E402
+# isaac 6: RTX cameras (+ the 570-driver check off), launched like toyblocks.cli.isaac_app
+os.environ.setdefault("TOYBLOCKS_CAMERA_RENDERER", "isaac_rtx")
+from toyblocks.cli import isaac_app as _isaac_app  # noqa: E402
+from toyblocks.cli.isaac_app import AppLauncher  # noqa: E402
 
 if __name__ == "__main__":
     AppLauncher.add_app_launcher_args(parser)
@@ -173,7 +178,7 @@ if __name__ == "__main__":
     args.headless = True
     args.enable_cameras = True
     # Defaults for the trim build/render helpers we reuse (they read these off the CLI namespace).
-    # env_spacing/enable_gi left unset so the RECORDED flags decide (faithful render).
+    # env_spacing/enable_gi left unset so the RECORDED flags decide (faithful re-render).
     # Every flag the reused render/build helpers read off the CLI namespace must be present here,
     # even when this script does not expose it: they do a bare args_cli.<name> and a missing entry
     # is an AttributeError at build time, not a graceful default. skip_cameras was added to
@@ -200,8 +205,9 @@ if __name__ == "__main__":
     render_params = json.load(open(rp_path))
     flags = render_params.get("flags") or {}
 
-    # kit_args from the recorded carb_settings (launch-time RTX settings), same as render.
-    _cs = flags.get("carb_settings")
+    # kit_args from the recorded rtx_preset + carb_settings (launch-time RTX settings), as render.
+    from toyblocks.domain_randomization.rtx_presets import merged_carb_settings
+    _cs = merged_carb_settings(flags, (render_params.get("args") or {}).get("rtx_preset"))
     if isinstance(_cs, dict) and _cs:
         def _kv(k, v):
             v = ("true" if v else "false") if isinstance(v, bool) else v
@@ -210,8 +216,11 @@ if __name__ == "__main__":
                          + " ".join(_kv(k, v) for k, v in _cs.items())).strip()
         print(f"[from_params] kit_args: {args.kit_args}")
 
+    import warp  # noqa: F401  (the venv's warp before Kit's omni.warp.core)
+    args.kit_args = _isaac_app._with_rtx_kit_args(getattr(args, "kit_args", "") or "")
     app_launcher = AppLauncher(args)
     simulation_app = app_launcher.app
+    _isaac_app._enable_legacy_isaac_extensions()
 
     # Isaac-dependent imports AFTER launch, then reuse trim's machinery by injecting them into it
     # (trim reads these off its module scope, populated only inside its own __main__).
@@ -254,7 +263,7 @@ if __name__ == "__main__":
         raise SystemExit("could not resolve an env.py (pass --env_file or --envs_dir)")
     task_id = T.load_env_and_task(str(env_file))
 
-    # --- which episodes to render (by src_episode_index) ---
+    # --- which episodes to re-render (by src_episode_index) ---
     # Selected BEFORE the sim is built: --reproduce_placement reads the recorded num_envs off these
     # records to size the scene.
     want = None
@@ -264,7 +273,7 @@ if __name__ == "__main__":
             if want is None or int(e.get("src_episode_index", e["episode_index"])) in want]
     if not recs:
         raise SystemExit(f"no matching episodes in {rp_path} (--episodes={args.episodes})")
-    print(f"[from_params] rendering {len(recs)} episode(s) from {rp_path}")
+    print(f"[from_params] re-rendering {len(recs)} episode(s) from {rp_path}")
 
     # --- load the trajectories to replay from the SOURCE dataset (pure Python, before the sim) ---
     src_eps = T.load_episodes(src_dir, default_success=None, max_episodes=None)
@@ -314,25 +323,20 @@ if __name__ == "__main__":
     # The recorded ABSOLUTE target per (episode, camera), kept for --verify_cam_pose.
     ep_cam_abs = {int(e.get("src_episode_index", e.get("episode_index"))): (e.get("cameras") or {})
                   for e in recs}
-    # A camera counts as RANDOMIZED only if it actually moved. render.py records
-    # episodes[].cameras for a deterministic `cameras:` block too (so the dataset says what was
-    # applied, not what was asked for), and offsets_from_absolute then recovers an all-ZERO
-    # offset for those. Classifying them as randomized would replay them as cfg.offset (x)
-    # identity -- correct only when the render itself was based on cfg.offset, i.e.
-    # camera_base=scene. Under the default camera_base=data the static cams were re-based onto
-    # the DATASET's recorded extrinsics, so cfg.offset is not where they were rendered and the
-    # source-pose path (override_cams) is the right one.
+    # A camera counts as randomized only if it moved: render.py also records episodes[].cameras for
+    # a fixed `cameras:` block, which recovers an all-zero offset. Under camera_base=data those
+    # static cameras were rendered from the dataset's extrinsics, so they keep the source-pose path.
     _cam_base = ((render_params.get("initial") or {}).get("camera_base") or "data")
 
     def _moved(off: dict) -> bool:
         if _cam_base == "scene":
-            return True  # cfg.offset IS the render base, so a zero delta replays exactly
-        q = off.get("quat_delta") or (1.0, 0.0, 0.0, 0.0)
+            return True  # cfg.offset is the render base, so a zero delta replays exactly
+        q = off.get("quat_delta") or (1.0, 0.0, 0.0, 0.0)  # wxyz
         return (any(abs(float(x)) > 1e-9 for x in (off.get("position_offset_cm") or ()))
                 or abs(1.0 - abs(float(q[0]))) > 1e-9
                 or abs(float(off.get("vertical_fov_deg") or 0.0)) > 1e-9)
 
-    # Union over episodes: a camera that happens to sample zero on ONE episode is still randomized.
+    # union over episodes: a camera that samples zero on one episode is still randomized
     dr_cam_keys = {k for off in ep_cam_off.values()
                    for k, v in off.items() if _moved(v)} - flag_cam_keys
     dr_cams = {k: sim.scene.sensors[k] for k in sorted(dr_cam_keys) if k in sim.scene.keys()}
@@ -426,14 +430,14 @@ if __name__ == "__main__":
                 # the RTX warmup passes. scene.update() re-authors camera transforms, so an offset
                 # written before it gets partly clobbered -- that ordering alone left a ~1 px
                 # residual against the original render even once the offsets themselves were right.
-                sim.sim.render()
-                sim.scene.update(dt)
+                sim.render_frame(dt)
                 if dr_cams:
-                    DRCAM._apply_camera_local_offsets(dr_cams, wave, active, ep_cam_off, device)
+                    DRCAM._apply_camera_local_offsets(dr_cams, wave, active, ep_cam_off, device,
+                                                      env_origins=sim.scene.env_origins)
                     DRCAM._apply_episode_camera_fov(dr_cams, wave, active, ep_cam_off, device,
                                                     base_K=cam_base_K)
                     if args.verify_cam_pose:
-                        sim.sim.render(); sim.scene.update(dt)
+                        sim.render_frame(dt)
                         for _ck in sorted(dr_cams):
                             _cam = dr_cams[_ck]
                             _oc = getattr(getattr(_cam, "cfg", None), "offset", None)
@@ -476,10 +480,8 @@ if __name__ == "__main__":
                                 print(f"[verify] {_ck} slot{_i} vfov live={_vf:.5f} want="
                                       f"{float(_want.get('vertical_fov_deg', 0)):.5f}")
                 for _ in range(max(1, args.rtx_warmup_frames)):
-                    sim.sim.render()
-                    sim.scene.update(dt)
-            sim.sim.render()
-            sim.scene.update(dt)
+                    sim.render_frame(dt, force=True)
+            sim.render_frame(dt)
             recorder.record_step_batched(active)
         for k, (sidx, ep, rec) in enumerate(chunk):
             slot = slots[k]

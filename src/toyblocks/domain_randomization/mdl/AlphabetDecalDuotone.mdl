@@ -1,0 +1,69 @@
+mdl 1.6;
+
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+import ::anno::*;
+
+// duotone decal material for the procedural alphabet blocks.
+//
+//  OmniPBR diffuse_tint` + `albedo_add` path remove
+//
+//  Duotone: keep the texture's luminance (its light/dark structure) as
+//  shading, and drive the hue toward `diffuse_tint`  to keep detail,
+//  The glyph ink is dark, so a straight `tint * lum` puts it
+//  toward black. `shade_lift` raises the dark end of that ramp so the tint shows 
+//  at full chroma while detail remains.
+
+//  Saturation gate: texels that are already colorful (the printed art) are
+//  protected; only flat / low-saturation background takes the full tint.
+//
+// `blend_factor` is the overall tint strength (replaces the additive blend in defailt PBR)
+// `saturation_gate` is how strongly printed detail resists the tint. Opacity is
+// a hard cutout from the texture alpha, matching the template's OmniPBR setup.
+export material AlphabetDecalDuotone(
+    uniform texture_2d diffuse_texture = texture_2d()
+    [[ anno::display_name("Diffuse Texture") ]],
+    uniform color diffuse_tint = color(1.0, 1.0, 1.0)
+    [[ anno::display_name("Diffuse Tint") ]],
+    uniform float blend_factor = 1.0
+    [[ anno::display_name("Blend Factor"), anno::hard_range(0.0, 1.0) ]],
+    uniform float shade_lift = 0.5
+    [[ anno::display_name("Shade Lift"), anno::hard_range(0.0, 1.0) ]],
+    uniform float saturation_gate = 0.0
+    [[ anno::display_name("Saturation Gate"), anno::hard_range(0.0, 1.0) ]],
+    uniform bool enable_opacity = true
+    [[ anno::display_name("Enable Opacity") ]],
+    uniform float opacity_threshold = 0.5
+    [[ anno::display_name("Opacity Threshold"), anno::hard_range(0.0, 1.0) ]]
+)
+= let {
+    float3 uvw = state::texture_coordinate(0);
+    float4 texel = tex::lookup_float4(diffuse_texture, float2(uvw.x, uvw.y));
+    color tex_rgb = color(texel.x, texel.y, texel.z);
+
+    // Duotone tint shaded by the texel's luminance preserves details.
+    // `shade_lift` lifts the dark end of the luminance ramp toward 1 so dark
+    // glyph ink still carries the tint's color instead of collapsing to black.
+    float lum = math::luminance(tex_rgb);
+    float shade = math::lerp(lum, 1.0, math::clamp(shade_lift, 0.0, 1.0));
+    color duotone = diffuse_tint * shade;
+
+    // Saturation gate: 0 for flat background, ->1 for default color in texture.
+    float mx = math::max(texel.x, math::max(texel.y, texel.z));
+    float mn = math::min(texel.x, math::min(texel.y, texel.z));
+    float sat = mx > 0.0 ? (mx - mn) / mx : 0.0;
+
+    float w = math::clamp((1.0 - sat * saturation_gate) * blend_factor, 0.0, 1.0);
+    color albedo = math::lerp(tex_rgb, duotone, w);
+
+    float cutout = enable_opacity ? (texel.w < opacity_threshold ? 0.0 : 1.0) : 1.0;
+} in material(
+    surface: material_surface(
+        scattering: df::diffuse_reflection_bsdf(tint: albedo)
+    ),
+    geometry: material_geometry(
+        cutout_opacity: cutout
+    )
+);

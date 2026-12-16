@@ -143,5 +143,5 @@ class ReachEnvCfg(BaseEnvCfg):
     """End the episode on contact. A collided episode teaches nothing further, and
     letting it run dilutes the collision signal across the remaining steps."""
 
-    robot_id: str = "fr3_robotiq_gripper_sysid"
+    robot_id: str = "fr3_robotiq_gripper_softer"
     control_mode: str = "arm_relative_joint_no_gripper"

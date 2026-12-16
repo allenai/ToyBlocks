@@ -1,7 +1,7 @@
 """randomize_task_letters spans BOTH repos; the pairing must fail loudly, not per-fragment.
 
 TAMP is pinned by toyblocks's submodule pointer, so the two halves of the glyph feature can land
-at different times. On 2026-10-06 ToyBlocks main pinned a TAMP whose render.py calls
+at different times. On 2026-10-06 main pinned a TAMP whose render.py calls
 interpreter.sample_wave_task_letters, while main's own interpreter had no such function and no
 glyphs.py at all. Result: EVERY fragment of EVERY run -- glyph or not, because the applier is
 called at t == 0 before the use_physics/randomize_cams branch -- died with

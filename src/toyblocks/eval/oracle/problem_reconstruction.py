@@ -223,6 +223,31 @@ def _assert_init_objects_declared(
         )
 
 
+_BLOCK_FLUENTS = frozenset({"on_table", "clear", "handempty", "holding"})
+
+
+def _complete_block_fluents(
+    init_exprs: list[str], blocks: Sequence[str], table_name: str, gripper_name: str
+) -> list[str]:
+    """``init_exprs`` plus ``on_table`` / ``clear`` / ``handempty`` when the recording has none.
+
+    vecgen push_align recordings (e.g. dec09_i6_pushalign) leave these fluents out of
+    ``high_level_state``; without them no action is applicable and FF reports the goal
+    unreachable. They follow from the recorded ``on`` facts: a block on no block is on the
+    table, a block under no block is clear, and the gripper is empty at the first frame.
+    """
+    facts: list[list[str]] = [e.strip("()").split() for e in init_exprs]
+    if any(f and f[0] in _BLOCK_FLUENTS for f in facts):
+        return init_exprs
+    on_pairs: list[tuple[str, str]] = [(f[1], f[2]) for f in facts if len(f) == 3 and f[0] == "on"]
+    supported: set[str] = {top for top, _ in on_pairs}
+    covered: set[str] = {below for _, below in on_pairs}
+    extra: list[str] = [f"(on_table {b} {table_name})" for b in blocks if b not in supported]
+    extra += [f"(clear {b})" for b in blocks if b not in covered]
+    extra.append(f"(handempty {gripper_name})")
+    return init_exprs + extra
+
+
 def build_problem_from_recorded_state(
     *,
     blocks: Sequence[str],
@@ -253,7 +278,7 @@ def build_problem_from_recorded_state(
         raise ProblemReconstructionError(
             "high_level_state is empty; cannot build :init from the recording"
         )
-    init_exprs = _split_sexprs(state)
+    init_exprs = _complete_block_fluents(_split_sexprs(state), block_objs, table_name, gripper_name)
     init_lines = [f"        {expr}" for expr in init_exprs]
 
     _assert_init_objects_declared(init_exprs, block_objs, table_name, gripper_name)
@@ -279,6 +304,45 @@ def build_problem_from_recorded_state(
         f"    (:goal {goal_body})\n"
         f")\n"
     )
+
+
+def refresh_rotate_obstructs(
+    high_level_state: str,
+    positions: dict[str, Sequence[float]],
+) -> tuple[str, bool]:
+    """Recompute the recorded ``rotate_obstructs`` facts with today's rotate clearance.
+
+    Datasets recorded before the radial rule (Nov 2026) carry ``rotate_obstructs`` from
+    the old ``|dx| < 7 cm, |dy| < 4 cm`` box, so FF would not clear the room the RL rotate
+    needs and the eval would knock neighbours the training planner moved first. The facts
+    are recomputed from ``positions`` (each episode block's recorded start centre, robot
+    base frame) with :func:`~toyblocks.vecgen.symbolic.derived.rotate_blocked`, the rule
+    vecgen datagen plans with. Every other literal is kept verbatim.
+
+    Returns the new state (literals sorted one per line, as datagen records them) and
+    whether the ``rotate_obstructs`` set changed.
+    """
+    import torch
+
+    from toyblocks.vecgen.symbolic.derived import ROTATE_DIRS, rotate_blocked
+
+    exprs = _split_sexprs((high_level_state or "").strip())
+    kept = [e for e in exprs if e.strip("() ").split()[0] != "rotate_obstructs"]
+    old = {" ".join(e.strip("() ").split()) for e in exprs} - {
+        " ".join(e.strip("() ").split()) for e in kept
+    }
+    names = sorted(positions)
+    new: set[str] = set()
+    if len(names) > 1:
+        pos = torch.tensor([list(positions[n])[:3] for n in names], dtype=torch.float32)
+        # [neighbour X, block b]: X is too close for a rotate of b
+        blocked = rotate_blocked(pos[:, None, :], pos[None, :, :])
+        blocked.fill_diagonal_(False)
+        for x, j in blocked.nonzero().tolist():
+            for d in ROTATE_DIRS:
+                new.add(f"rotate_obstructs {names[x]} {names[j]} {d}")
+    state = "\n".join(sorted(kept + [f"({lit})" for lit in new]))
+    return state, new != old
 
 
 # ``act`` is the oracle's generic stand-in for an HL action it can't map to a

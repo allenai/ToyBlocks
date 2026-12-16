@@ -8,13 +8,13 @@ sample.
 
 The expert is the vecgen engine (`scripts/vecgen/run.py`, the same one datagen
 runs): FF over the blocks domain from the captured scene, cuRobo v2 motion plans,
-scripted skills with verified effects. No step needs the TAMP submodule.
+scripted skills with verified effects.
 
 Related docs:
 
-- Evaluation: [evaluations.md](source/user_guide/workflows/evaluations.md) and [`evaluate.py` reference](source/user_guide/workflows/evals/evaluate.md)
+- Evaluation entry point: [docs/evaluation.md](evaluation.md)
 - Dataset recording: [docs/lerobot_recording.md](lerobot_recording.md)
-- Datagen pipeline: the **Datagen Pipeline** section in `CLAUDE.md`
+- Datagen: [Data generation](source/user_guide/workflows/isaac6/data_generation.md) in the user guide
 
 ## How it works
 
@@ -53,11 +53,11 @@ Where a state's goal comes from:
 
 ## Prerequisites
 
-You need an eval env package and an episode queue: what `launch_eval.py` builds
-from a LeRobot dataset. To build them by hand:
+You need an eval env package and an episode queue, which `launch_eval.py` builds from a
+LeRobot dataset. To build them by hand:
 
 ```bash
-DS=/path/to/lerobot_dataset            # any datagen output (vecgen or merged)
+DS=/path/to/lerobot_dataset            # a datagen output (vecgen or merged)
 
 # eval env package from the dataset -> src/toyblocks/tasks/autogen/tamper_src (gym id tamper_src-v0)
 python scripts/generate_task_from_dataset.py --dataset-path $DS --task-name tamper_src --headless
@@ -65,6 +65,18 @@ python scripts/generate_task_from_dataset.py --dataset-path $DS --task-name tamp
 # episode queue (one setup per dataset episode)
 python scripts/serve_episode_queue.py --dataset-path $DS --port 8011 &
 ```
+
+The queue serves each episode once. Restart it before running Step 1 again; against
+a drained queue the eval prints `Queue is empty; nothing to evaluate.` and captures
+nothing.
+
+> **One block size per package.** Every captured state is tagged with spawn slot 0, so
+> on a package with more than one slot, vecgen (steps 3–5) stops at its first reset with
+> `no reset state was sampled under the profile of spawn slot 1`. The package has one
+> slot per recorded block size: `generate_task_from_dataset.py` prints the count in its
+> `[cube scale] ... -> N spawn slot(s): [...]` line. For a dataset with several sizes, pass
+> the same `--episode-indices` to both commands above, listing episodes of one size;
+> `python scripts/eval/episode_groups.py --dataset-path $DS` prints them, one size per line.
 
 ## Step 1 — Evaluate with capture enabled
 
@@ -74,7 +86,7 @@ python scripts/evaluate.py \
     --random_actions \
     --queue_url http://localhost:8011/next \
     --obs_mode rgb --enable_cameras \
-    --num_envs 4 --num_eval_steps 600 \
+    --num_envs 4 \
     --env-cfg.episode-length-s 4.0 \
     --tamper_output_dir outputs/tamper/round1 \
     --output_dir runs/tamper_eval_round1 \
@@ -82,14 +94,15 @@ python scripts/evaluate.py \
 ```
 
 `--random_actions` is the cheapest way to exercise the loop. For a real policy,
-point it at a policy server with `--policy_host` / `--policy_port`, or pass `--tamper_output_dir` through
-your usual eval. Capture is off unless `--tamper_output_dir` is set, so existing
-eval runs are unaffected.
+swap it for a served policy (`--policy_host` / `--policy_port`). `launch_eval.py` does
+not forward `--tamper_output_dir`, so run `evaluate.py` directly as above. Capture is
+off unless `--tamper_output_dir` is set, so existing eval runs are unaffected.
 
 > **Episodes must end.** Autogen env packages ship `episode_length_s = 99999`. An
 > episode that never succeeds never terminates, never auto-resets, and is
-> therefore never captured. Pass `--env-cfg.episode-length-s`, or use the queue's
-> expert-timeout scaling, to give the policy a fair attempt with a finite end.
+> therefore never captured. A queue eval runs until every queued episode has ended
+> (`--num_eval_steps` does not apply), so it never finishes either. Pass
+> `--env-cfg.episode-length-s` to give the policy a fair attempt with a finite end.
 
 ### Capture flags
 
@@ -183,9 +196,12 @@ instances, and runs `scripts/vecgen/run.py` once per problem dir. Episodes go to
 | `--pddl-problem-file` | recorded | Plan every state toward this one problem; required when eval ran without `--queue_url` |
 | `--skip-execution` / `--skip-annotate` / `--skip-merge` | off | Step toggles |
 | `--exec-num-envs` | `32` | vecgen envs. Capped at the selected states and rounded up to a multiple of the scene-profile count. |
-| `--record-videos` | off | Record the scene cameras. Annotation needs them; without, render the episodes, then annotate. |
+| `--record-videos` | off | Record the scene cameras. Annotation needs them; without, re-render the episodes, then annotate. |
 | `--vecgen-args` | `""` | Extra `run.py` flags, as one quoted string, e.g. `'--max-attempts 2 --pool-slots 16'` |
 | `--data-dir` / `--merge-output-dir` | under `--tamper-dir` | Output overrides |
+| `--domain-path` | `src/toyblocks/tamp/blocks` | Folder holding the `domain.pddl` vecgen plans with |
+| `--seed` | `0` | vecgen seed |
+| `--annotate-workers` / `--merge-workers` | `8` / `8` | Worker processes for annotation and merge |
 
 The pipeline continues past a failed problem dir and exits non-zero with a summary
 of which steps failed.
@@ -207,6 +223,10 @@ python scripts/vecgen/run.py \
     --headless            # + --record-videos --enable_cameras for camera streams
 ```
 
+`--num-envs` must be a multiple of the package's spawn-slot count (the `N spawn slot(s)`
+of the `[cube scale]` line `generate_task_from_dataset.py` prints), or the env refuses to
+build.
+
 `--reset-state-ids` index `reset_states.pkl`: instance *i* is the *i*-th entry in
 that dir's `failures` list. Expect some states to fail. A failure state can be
 genuinely unrecoverable for the scripted expert: a block shoved out of reach or
@@ -217,7 +237,7 @@ far off-distribution the policy has wandered.
 ### Step 4 — Annotate
 
 Pixel goals project into the front camera, so the annotator needs recorded
-cameras: `--record-videos`, or rendered episodes.
+cameras: `--record-videos`, or re-rendered episodes.
 
 ```bash
 python src/toyblocks/data_annotation/annotate_target_xy.py \
@@ -229,7 +249,7 @@ python src/toyblocks/data_annotation/annotate_target_xy.py \
 ```bash
 python scripts/datagen/merge_datasets.py \
     --input_dirs outputs/tamper/round1/datasets \
-    --output_dir datasets/merged/train/tamper_round1 \
+    --output_dir data/datasets/merged/train/tamper_round1 \
     --cameras all --num_workers 8
 ```
 
@@ -244,8 +264,8 @@ the failure count dropping and the remaining failures moving to harder states.
 
 ## Worked example
 
-Run end to end on one RTX 5090 (Nov 2026). The source was a
-16-episode vecgen stack-3 dataset with 10 blocks per scene.
+Run end to end on one RTX 5090 (Nov 2026, on Isaac Lab 2; not re-measured on Isaac Lab
+3.0). The source was a 16-episode vecgen stack-3 dataset with 10 blocks per scene.
 
 | Step | Command | Result |
 |---|---|---|
@@ -260,21 +280,23 @@ behind, re-planning from the live scene when a pick's effect check failed.
 
 ## Troubleshooting
 
-**Nothing was captured.** Almost always `episode_length_s = 99999`: failing
-episodes never end. Pass `--env-cfg.episode-length-s`. Also confirm the policy is
-actually failing: successes are skipped unless `--tamper_capture_successes` is set.
+**Nothing was captured, or a queue eval never finishes.** Almost always
+`episode_length_s = 99999`: failing episodes never end. Pass `--env-cfg.episode-length-s`.
+Also confirm the policy is actually failing: successes are skipped unless
+`--tamper_capture_successes` is set.
 
 **`no problems.json … and no --pddl-problem-file given`.** Eval ran without a
 queue (no goal recorded), or the directory was captured before the vecgen port.
 Pass the problem with `--pddl-problem-file`.
 
-**`IndexError` in `flatten_state_dict` at env creation.** Autogen envs return an
-empty `goal` observation group, which `--obs_mode state` cannot flatten. Use
-`--obs_mode rgb --enable_cameras`.
+**`AttributeError: … object has no attribute 'rl_agent_obs'` at env creation.**
+`--obs_mode state`, `evaluate.py`'s default, cannot build the env. Pass `--obs_mode rgb
+--enable_cameras`.
 
 **`the deferred PD-switch settle (enabled by --dataset_path) … needs control_mode
-'arm_joint_gripper_binary'`.** `--dataset_path` with `--random_actions` (relative
-control). Drop `--dataset_path` for random-action smoke tests.
+one of ('arm_joint_gripper_binary', 'arm_joint_gripper_position')`.** `--dataset_path`
+with a relative control mode, such as the env default that `--random_actions` runs
+with. Pass `--control_mode arm_joint_gripper_position`, or drop `--dataset_path`.
 
 **vecgen cannot load the directory.** The source env package was not found, so
 nothing was cloned. The collector warns about this at capture time; pass

@@ -20,7 +20,13 @@ import torch
 from torch import Tensor
 
 from toyblocks.vecgen.math import quat_apply
+from toyblocks.vecgen.segments import limit_timed_steps, min_jerk_rows
+from toyblocks.vecgen.skills.base import SkillTiming
 from toyblocks.vecgen.skills.reorient_trajectory import ReOrientTrajectory as Ex
+
+# gripper rotation cap for limit-timed free sub-segments (min-jerk peak 1.875 * angle / T);
+# the stock segments cap it at Ex.FLIP_MAX_GRIPPER_ANGULAR_SPEED (1 rad/s), FR3 allows 2.5
+FREE_MAX_GRIPPER_ANGULAR_SPEED = 2.0
 
 log = logging.getLogger("vecgen.flip")
 
@@ -40,22 +46,43 @@ def _ik_rows(
     return ok, Ex._clamp_franka_joints(q)
 
 
-def _segment_steps(
-    geo: Any, q0: Tensor, q1: Tensor, duration_s: float, min_time_s: Tensor
-) -> Tensor:
-    """Per-env step count for ``q0 -> q1`` (``[B, 7]``): the executor's duration-to-steps,
-    stretched so the gripper rotation stays under FLIP_MAX_GRIPPER_ANGULAR_SPEED."""
+def _rotation_rate(geo: Any, q0: Tensor, q1: Tensor) -> Tensor:
+    """Peak gripper rotation per unit interpolation fraction ``[B]`` along ``q0 -> q1``."""
     b = q0.shape[0]
     n = Ex.FLIP_ROTATION_SAMPLES
     alphas = torch.linspace(0.0, 1.0, n, device=q0.device).view(1, n, 1)
     path = (1.0 - alphas) * q0[:, None, :] + alphas * q1[:, None, :]  # [B, n, 7]
     quats = geo.fk(path.reshape(-1, q0.shape[1]))[:, 3:7].view(b, n, 4)
     dots = (quats[:, 1:] * quats[:, :-1]).sum(-1).abs().clamp(max=1.0)
-    rate = (2.0 * torch.acos(dots)).max(dim=1).values * (n - 1)  # rad per unit alpha
+    return (2.0 * torch.acos(dots)).max(dim=1).values * (n - 1)
+
+
+def _segment_steps(
+    geo: Any, q0: Tensor, q1: Tensor, duration_s: float, min_time_s: Tensor
+) -> Tensor:
+    """Per-env step count for ``q0 -> q1`` (``[B, 7]``): the executor's duration-to-steps,
+    stretched so the gripper rotation stays under FLIP_MAX_GRIPPER_ANGULAR_SPEED."""
+    rate = _rotation_rate(geo, q0, q1)
     min_time = torch.maximum(min_time_s, rate / Ex.FLIP_MAX_GRIPPER_ANGULAR_SPEED)
     intervals = torch.clamp(torch.ceil(min_time / Ex.FLIP_TARGET_PERIOD - 1e-6), min=1)
     base = max(2, int(round(duration_s / Ex.FLIP_ACTION_DT)))
     return torch.maximum(torch.full_like(intervals, base), intervals + 1).long()
+
+
+def _timed(
+    q0: Tensor, q1: Tensor, stock_steps: int, rate: float, min_time: float, timing: SkillTiming,
+    skip_first: bool,
+) -> tuple[list[Tensor], Tensor, Tensor]:
+    """Limit-timed minimum-jerk rows ``q0 -> q1`` (never more rows than ``stock_steps``) and
+    their velocity / acceleration ``[T, 7]`` for target feed-forward."""
+    assert timing.free_max_accel is not None
+    steps = limit_timed_steps(
+        q0, q1, stock_steps, timing.free_max_accel, timing.free_max_vel, Ex.FLIP_TARGET_PERIOD,
+        min_time=max(min_time, 1.875 * rate / FREE_MAX_GRIPPER_ANGULAR_SPEED),
+    )
+    pos, vel, acc = (x[0] for x in min_jerk_rows(q0[None], q1[None], steps, Ex.FLIP_TARGET_PERIOD))
+    k = 1 if skip_first else 0
+    return list(pos[k:]), vel[k:], acc[k:]
 
 
 def _interp(q0: Tensor, q1: Tensor, steps: int, skip_first: bool) -> list[Tensor]:
@@ -77,8 +104,14 @@ def build_flip_rows_batched(
     directions: list[str],
     attempts: list[int],
     tip_offsets: list[Tensor],
-) -> tuple[list[Tensor | None], list[int | None]]:
-    """Joint-target rows per env (``None`` when no reachable flip) and the retreat start index."""
+    timing: SkillTiming | None = None,
+) -> tuple[list[Tensor | None], list[int | None], list[tuple[Tensor, Tensor] | None]]:
+    """Joint-target rows per env (``None`` when no reachable flip), the retreat start index,
+    and per-env feed-forward ``(vel, acc)`` rows (``None`` with stock timing).
+
+    With ``timing.free_max_accel`` the contact-free sub-segments (start -> edge, retreat) are
+    limit-timed minimum-jerk moves carrying their analytic velocity / acceleration; the
+    hover, descent, press, drag and pull hold keep the stock timing and zero feed-forward."""
     geo = ctx.geo
     dev = ctx.device
     b = int(env_ids.numel())
@@ -88,9 +121,9 @@ def build_flip_rows_batched(
     obj_pose = torch.stack(
         [poses_all[e, ctx.block_index[o]] for e, o in zip(envs, objs, strict=True)]
     )
-    yaw_select = Ex.FLIP_YAW_SELECT_DEFAULT
-    no_blind = Ex.FLIP_NO_BLIND_FALLBACK_DEFAULT
-    cartesian = Ex.FLIP_CARTESIAN_DRAG_DEFAULT
+    yaw_select = Ex._env_flag("TMP3_FLIP_YAW_SELECT", Ex.FLIP_YAW_SELECT_DEFAULT)
+    no_blind = Ex._env_flag("TMP3_FLIP_NO_BLIND_FALLBACK", Ex.FLIP_NO_BLIND_FALLBACK_DEFAULT)
+    cartesian = Ex._env_flag("TMP3_FLIP_CARTESIAN_DRAG", Ex.FLIP_CARTESIAN_DRAG_DEFAULT)
     pull_scales = Ex.FLIP_PULL_SCALES if no_blind else (1.0,)
     edge_seeds: list[Tensor | None] = [None]
     if cartesian:
@@ -280,8 +313,9 @@ def build_flip_rows_batched(
     solved = [i for i in range(b) if best[i] is not None]
     rows: list[Tensor | None] = [None] * b
     retreat_start: list[int | None] = [None] * b
+    ffs: list[tuple[Tensor, Tensor] | None] = [None] * b
     if not solved:
-        return rows, retreat_start
+        return rows, retreat_start, ffs
     anc = [
         torch.stack([best[i]["anchors"][k] for i in solved]) for k in range(5)
     ]  # start, edge, contact, pull, retreat
@@ -303,11 +337,15 @@ def build_flip_rows_batched(
     n_desc = _segment_steps(geo, anc[1], anc[2], Ex.FLIP_CONTACT_DESCENT_DURATION, zero)
     n_pull = _segment_steps(geo, anc[2], anc[3], Ex.FLIP_PULL_DURATION, zero)
     n_ret = _segment_steps(geo, anc[3], anc[4], Ex.FLIP_RETREAT_DURATION, zero)
+    fast = timing is not None and timing.free_max_accel is not None
+    if fast:
+        rate_free = _rotation_rate(geo, anc[0], anc[1]).tolist()
+        rate_ret = _rotation_rate(geo, anc[3], anc[4]).tolist()
     hover = max(
         2,
         int(
             round(
-                Ex.FLIP_HOVER_SETTLE_DURATION
+                Ex._env_float("TMP3_FLIP_HOVER_SETTLE", Ex.FLIP_HOVER_SETTLE_DURATION)
                 / Ex.FLIP_ACTION_DT
             )
         ),
@@ -324,7 +362,16 @@ def build_flip_rows_batched(
         )
         n_settle = max(2, int(round(settle / Ex.FLIP_ACTION_DT)))
         targets: list[Tensor] = []
-        targets += _interp(q_start, q_edge, int(n_free[r]), skip_first=False)
+        free_ff = ret_ff = None
+        if fast:
+            assert timing is not None
+            free_rows, fv, fa = _timed(
+                q_start, q_edge, int(n_free[r]), rate_free[r], float(side[r]), timing, False
+            )
+            targets += free_rows
+            free_ff = (fv, fa)
+        else:
+            targets += _interp(q_start, q_edge, int(n_free[r]), skip_first=False)
         targets += [q_edge] * hover
         targets += _interp(q_edge, q_contact, int(n_desc[r]), skip_first=True)
         targets += [q_contact] * n_settle
@@ -339,6 +386,28 @@ def build_flip_rows_batched(
             targets += _interp(q_contact, q_pull, int(n_pull[r]), skip_first=True)
         targets += [q_pull] * pull_hold
         retreat_start[i] = len(targets)
-        targets += _interp(q_pull, q_ret, int(n_ret[r]), skip_first=True)
+        if fast:
+            assert timing is not None
+            # the finger is still pressed into the block at q_pull: leave it at the stock rate
+            # for the first release_fraction of the retreat, then the limit-timed free move
+            f = max(0.0, min(0.9, timing.release_fraction))
+            q_mid = q_pull + f * (q_ret - q_pull)
+            rel = _interp(q_pull, q_mid, max(2, round(f * int(n_ret[r])) + 1), skip_first=True) if f > 0 else []
+            start = q_mid if rel else q_pull
+            fast_rows, rv, ra = _timed(
+                start, q_ret, max(3, int(n_ret[r]) - len(rel)), rate_ret[r] * (1.0 - f), 0.0, timing, True
+            )
+            targets += rel + fast_rows
+            z = torch.zeros(len(rel), rv.shape[1], device=rv.device, dtype=rv.dtype)
+            ret_ff = (torch.cat([z, rv]), torch.cat([z, ra]))
+        else:
+            targets += _interp(q_pull, q_ret, int(n_ret[r]), skip_first=True)
         rows[i] = torch.stack(targets)
-    return rows, retreat_start
+        if free_ff is not None and ret_ff is not None:
+            vel = torch.zeros_like(rows[i])
+            acc = torch.zeros_like(rows[i])
+            nf, rs = free_ff[0].shape[0], int(retreat_start[i] or 0)
+            vel[:nf], acc[:nf] = free_ff
+            vel[rs:], acc[rs:] = ret_ff
+            ffs[i] = (vel, acc)
+    return rows, retreat_start, ffs

@@ -58,19 +58,21 @@ def test_side_relations():
 
     size = torch.full((3,), 0.04)
     b = _pose(0.5, 0.0, 0.02)
-    # on_right: |dy| = 0.02 + 0.02 + 0.005 (+-0.03), x within 0.04, z within 0.02
+    # flush on a side: |d| along the side's normal = 0.02 + 0.02 + 0.005 (+-1 cm), across
+    # within 1 cm, bottoms level within 1 cm; front +x, back -x, right +y, left -y
     assert bool(on_right(_pose(0.5, 0.045, 0.02), b, size, size))
-    assert bool(on_right(_pose(0.5, -0.045, 0.02), b, size, size))  # side not checked
-    assert bool(on_right(_pose(0.53, 0.07, 0.035), b, size, size))
-    assert not bool(on_right(_pose(0.5, 0.08, 0.02), b, size, size))  # 3.5 cm too far
-    assert not bool(on_right(_pose(0.55, 0.045, 0.02), b, size, size))  # x off by 5 cm
-    assert not bool(on_right(_pose(0.5, 0.045, 0.05), b, size, size))  # z off by 3 cm
-    # on_left / on_back: 6.5 cm (+-1 cm) along y / x; on_front: 5 cm along x
-    assert bool(on_left(_pose(0.5, -0.065, 0.02), b)) and bool(on_left(_pose(0.5, 0.072, 0.02), b))
-    assert not bool(on_left(_pose(0.5, -0.045, 0.02), b))
-    assert not bool(on_left(_pose(0.5, -0.065, 0.035), b))  # z tolerance is 1 cm here
-    assert bool(on_back(_pose(0.435, 0.0, 0.02), b)) and not bool(on_back(_pose(0.45, 0.0, 0.02), b))
-    assert bool(on_front(_pose(0.55, 0.03, 0.02), b)) and not bool(on_front(_pose(0.57, 0.0, 0.02), b))
+    assert not bool(on_right(_pose(0.5, -0.045, 0.02), b, size, size))  # the side is checked
+    assert bool(on_left(_pose(0.5, -0.045, 0.02), b, size, size))
+    assert bool(on_front(_pose(0.545, 0.0, 0.02), b, size, size))
+    assert bool(on_back(_pose(0.455, 0.0, 0.02), b, size, size))
+    assert not bool(on_back(_pose(0.545, 0.0, 0.02), b, size, size))
+    assert bool(on_right(_pose(0.509, 0.054, 0.02), b, size, size))  # 9 mm off both ways
+    assert not bool(on_right(_pose(0.5, 0.06, 0.02), b, size, size))  # 1.5 cm too far
+    assert not bool(on_right(_pose(0.515, 0.045, 0.02), b, size, size))  # 1.5 cm across
+    assert not bool(on_right(_pose(0.5, 0.045, 0.035), b, size, size))  # 1.5 cm higher
+    # a smaller block on the table: centres 5 mm apart in z, bottoms level
+    small = torch.full((3,), 0.03)
+    assert bool(on_right(_pose(0.5, 0.04, 0.015), b, small, size))
     # pick_obstructs: xy within 10 cm at the same height
     assert bool(pick_obstructs(_pose(0.57, 0.07, 0.02), b))
     assert not bool(pick_obstructs(_pose(0.58, 0.07, 0.02), b))
@@ -95,10 +97,11 @@ def test_goal_facts_side_relations_and_unknown_predicate_raises():
         Fact("pick_obstructs", ("block_a", "block_c")),
         Not(Fact("next_to", ("block_t", "block_a"))),
         Fact("on_left", ("block_t", "block_a")),
+        Fact("on_left", ("block_c", "block_a")),
     ]
     assert_goal_supported(goals)
     ok = goal_facts_satisfied(goals, index, poses, sizes, table)
-    assert [bool(t[0]) for t in ok] == [True, True, True, True, False]
+    assert [bool(t[0]) for t in ok] == [True, True, True, True, False, False]
     bad = [Fact("holding", ("robot", "block_a"))]
     with pytest.raises(ValueError, match="holding"):
         assert_goal_supported(bad)

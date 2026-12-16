@@ -1,4 +1,8 @@
-"""Batched quaternion / pose helpers (wxyz, torch)."""
+"""Batched quaternion / pose helpers (wxyz, torch).
+
+Isaac Lab 3 is xyzw; convert at the sim boundary with :func:`pose_from_sim` /
+:func:`pose_to_sim` so everything inside vecgen (and cuRobo) stays wxyz.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +10,26 @@ import math
 
 import torch
 from torch import Tensor
+
+
+def xyzw_to_wxyz(q: Tensor) -> Tensor:
+    """Isaac Lab 3 / Newton quaternion order (x, y, z, w) -> vecgen / cuRobo (w, x, y, z)."""
+    return q[..., [3, 0, 1, 2]]
+
+
+def wxyz_to_xyzw(q: Tensor) -> Tensor:
+    """vecgen / cuRobo (w, x, y, z) -> Isaac Lab 3 / Newton (x, y, z, w)."""
+    return q[..., [1, 2, 3, 0]]
+
+
+def pose_from_sim(pose: Tensor) -> Tensor:
+    """``[.., 7]`` (xyz, xyzw) Isaac Lab pose -> (xyz, wxyz)."""
+    return torch.cat([pose[..., :3], xyzw_to_wxyz(pose[..., 3:7])], dim=-1)
+
+
+def pose_to_sim(pose: Tensor) -> Tensor:
+    """``[.., 7]`` (xyz, wxyz) -> (xyz, xyzw) Isaac Lab pose."""
+    return torch.cat([pose[..., :3], wxyz_to_xyzw(pose[..., 3:7])], dim=-1)
 
 
 def quat_normalize(q: Tensor) -> Tensor:

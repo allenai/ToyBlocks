@@ -27,7 +27,7 @@ import torch
 
 # Local frame = the robot base frame, as tmp3's simulator defined it (so projected
 # pixels line up with the env-local camera extrinsics the oracle reads).
-from toyblocks.vecgen.math import quat_apply, quat_inverse, quat_mul
+from toyblocks.vecgen.math import pose_from_sim, quat_apply, quat_inverse, quat_mul
 
 # The canonical TCP (grasp point) is the ``ee`` frame transformer every task env
 # uses: panda_link7 + a local +0.2418 m offset. Measured ground truth: during a
@@ -62,13 +62,13 @@ class _EEDataProxy:
     def body_link_pose_w(self) -> torch.Tensor:
         # Clone: the raw slice is a view into the live sim buffer, so overwriting
         # the EE row in place would corrupt the physics state every step.
-        pose = self._art.data.body_link_pose_w[self._i : self._i + 1].clone()
+        pose = self._art.data.body_link_pose_w.torch[self._i : self._i + 1].clone()
         pose[0, self._ee_index, :3] = self._tcp_getter()
         return pose
 
 
 class _RobotProxy:
-    """Minimal stand-in exposing ``.data.body_link_pose_w`` for env-0 indexing."""
+    """Minimal stand-in exposing ``.data.body_link_pose_w.torch`` for env-0 indexing."""
 
     def __init__(
         self,
@@ -104,7 +104,8 @@ class _RobotAdapter:
         )
         # The row's xyz is overwritten with the TCP in the proxy, so this only needs
         # to name the right link: the same one tmp3's real wrapper resolves.
-        self._ee_idx = base_env._resolve_ee_body_idx()
+        # the robot config's ee_body_name (Isaac Lab 3 BaseEnv has no _resolve_ee_body_idx)
+        self._ee_idx = int(self._art.find_bodies([base_env._robot_cfg.ee_body_name])[0][0])
         # The canonical TCP source. Fail loudly if absent -- the grasp gate
         # cannot work without it (no silent fallback to a wrist body).
         self._ee_frame = base_env.scene.sensors.get(_EE_TCP_SENSOR)
@@ -117,12 +118,13 @@ class _RobotAdapter:
 
     def _tcp_world(self) -> torch.Tensor:
         """Canonical TCP (grasp point) world xyz for the bound env, ``(3,)``."""
-        return self._ee_frame.data.target_pos_w[self._i, 0]
+        pos = self._ee_frame.data.target_pos_w
+        return getattr(pos, "torch", pos)[self._i, 0]
 
     # -- attributes named to match what the oracle accesses --------------------
     @property
     def _robot(self) -> Any:
-        """Proxy whose ``.data.body_link_pose_w[0]`` is the bound real env."""
+        """Proxy whose ``.data.body_link_pose_w.torch[0]`` is the bound real env."""
         return _RobotProxy(
             self._art, self._i, ee_index=self._ee_idx, tcp_getter=self._tcp_world
         )
@@ -144,7 +146,7 @@ class _RobotAdapter:
         uses this as one gate of grasp detection (alongside object lift + EE
         distance), so a physical readout is equivalent in practice.
         """
-        jp = self._art.data.joint_pos[self._i : self._i + 1, self._gripper_idx]
+        jp = self._art.data.joint_pos.torch[self._i : self._i + 1, self._gripper_idx]
         return jp < self._gripper_open_below
 
 
@@ -317,7 +319,7 @@ class BaseEnvOracleSimAdapter:
         ``env_idx`` and ``local`` are ignored (the oracle is single-env, bound to
         ``env_index``, and only reads velocity *magnitudes* for the settle check).
         """
-        return self._get_asset(obj_name).data.root_state_w[self._i, 7:13]
+        return self._get_asset(obj_name).data.root_state_w.torch[self._i, 7:13]
 
     def get_pose(self, obj_name: str, env_idx: Optional[int] = 0, local: bool = True) -> torch.Tensor:
         """Return ``(7,)`` ``[x,y,z, qw,qx,qy,qz]`` for the bound env.
@@ -326,16 +328,28 @@ class BaseEnvOracleSimAdapter:
         World frame mirrors ``root_state_w[i, :7]``; local frame is the full SE(3)
         transform into the robot base frame.
         """
-        i = self._i
+        from toyblocks.tamp.blocks.pddl_goal_tensor_conversions import active_goal_eval_scope
+
         obj = self._get_asset(obj_name)
-        pose_w = obj.data.root_state_w[i, :7]
+        scope = active_goal_eval_scope(self._base_env)
+        if scope is not None:
+            # Frozen state: every env's pose in one pass, one host copy shared by all adapters.
+            poses = scope.memo(
+                ("oracle_pose", obj_name, local), lambda: self._poses(obj, slice(None), local).cpu()
+            )
+            return poses[self._i]
+        return self._poses(obj, self._i, local)
+
+    def _poses(self, obj: Any, i: int | slice, local: bool) -> torch.Tensor:
+        # Isaac Lab 3 sim poses are (xyz, xyzw); the oracle and vecgen math use (xyz, wxyz)
+        pose_w = pose_from_sim(obj.data.root_state_w.torch[i, :7])
         if not local:
             return pose_w
-        base = self._base_env.robot.articulation.data.root_state_w[i, :7]
-        base_quat_inv = quat_inverse(base[3:])
-        local_pos = quat_apply(base_quat_inv, pose_w[:3] - base[:3])
-        local_quat = quat_mul(base_quat_inv, pose_w[3:])
-        return torch.cat([local_pos, local_quat])
+        base = pose_from_sim(self._base_env.robot.articulation.data.root_state_w.torch[i, :7])
+        base_quat_inv = quat_inverse(base[..., 3:])
+        local_pos = quat_apply(base_quat_inv, pose_w[..., :3] - base[..., :3])
+        local_quat = quat_mul(base_quat_inv, pose_w[..., 3:])
+        return torch.cat([local_pos, local_quat], dim=-1)
 
 
 def _resolve_gripper_joint_index(articulation: Any) -> int:

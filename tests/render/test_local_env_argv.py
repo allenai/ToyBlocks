@@ -111,7 +111,8 @@ def test_every_flag_is_one_the_generator_accepts(argv):
 # ------------------------------------------------------- the floor the fix makes reachable
 # Validation runs before any stage; skipping every stage and writing to a throwaway root stops a
 # run that passes validation right there instead of launching a real datagen.
-_STOP = ("--skip-task-gen", "--skip-env", "--skip-execution", "--skip-merge", "--skip-annotate")
+_STOP = ("--skip-task-gen", "--skip-env", "--skip-execution", "--skip-merge", "--skip-annotate",
+         "--local-gpus", "0")
 
 
 def _run_pipeline(*flags: str):
@@ -126,7 +127,7 @@ def _run_pipeline(*flags: str):
     return r.returncode, r.stdout + r.stderr
 
 
-CAMTEST = "src/toyblocks/domain_randomization/flags/render_flags_camtest.yaml"
+CAMTEST = "tests/fixtures/render_flags/render_flags_camtest.yaml"
 
 
 def test_profiles_above_the_render_floor_are_refused():

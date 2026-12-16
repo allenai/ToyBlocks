@@ -1,7 +1,8 @@
 """Pick and place as batched keyframe generators.
 
-Geometry follows the TAMP generators/executors (see the executor spec): top-down grasps with the EE 0.14 m above the top face, a 5 cm post-grasp
-lift by IK interpolation, transport to a 3 cm pre-place standoff with XY-padded obstacles,
+Geometry follows the TAMP generators/executors (see the executor spec): top-down
+grasps with the EE 0.14 m above the top face, a 5 cm post-grasp lift by IK
+interpolation, transport to a 3 cm pre-place standoff with XY-padded obstacles,
 an IK-interpolated descent to 1 mm above the support, release, and a short retreat.
 Block sizes are the spawned colliders' edge lengths (``VecSim.measure_block_dims``); heights
 and footprints are their world extents in the block's current or placed orientation.
@@ -9,6 +10,7 @@ and footprints are their world extents in the block's current or placed orientat
 
 from __future__ import annotations
 
+import logging
 import math
 
 import torch
@@ -26,6 +28,7 @@ from toyblocks.vecgen.math import (
     quat_yaw,
     world_extents,
 )
+from toyblocks.vecgen.sim import GRIPPER_WAIT_TICKS
 from toyblocks.vecgen.skills.base import PhaseRequest, Skill
 from toyblocks.vecgen.symbolic.derived import (
     FLIP_DIRECTION_XY,
@@ -41,13 +44,28 @@ from toyblocks.vecgen.symbolic.predicates import (
     on_table,
     ori_index,
 )
+from toyblocks.vecgen.symbolic.sides import PUSH_CLEAR_MARGIN, path_distance, push_plan
 
+log = logging.getLogger("vecgen.pnp")
 GRASP_CLEARANCE = 0.14  # EE (robotiq base link) above the top face
+# At GRASP_CLEARANCE the Robotiq pads (37.5 mm tall collision boxes) reach this far below the top
+# face; a shorter block leaves the pads' lower edge below its bottom face, where they pinch the
+# block it is stacked on and lift both (3.1 cm cubes: 2-4 mm of overlap). Such blocks are grasped
+# that much higher, so the pads end at their bottom face.
+GRASP_PAD_REACH = 0.037
 GRASP_NEIGHBOR_CLEARANCE = 0.03  # preferred robot-to-neighbour-block gap at the grasp pose
 POST_GRASP_LIFT = 0.05
 PLACE_Z_GAP = 0.001  # release the block 1 mm above the support (block top or table top)
 PRE_PLACE_STANDOFF = 0.03
 PLACE_FINGER_CLEARANCE = 0.03
+# table / side places: the best-ranked spots are checked with IK at the place pose and at the
+# retreat pose; the first (in rank order) whose robot-to-neighbour-block gap is at least
+# PLACE_NEIGHBOR_CLEARANCE wins, else the clearest. The footprint check alone lets the
+# gripper (wider than the block) end up against a tall neighbouring tower, where the next
+# motion plan's start state counts as a collision.
+PLACE_NEIGHBOR_CLEARANCE = 0.03
+PLACE_CLEARANCE_CANDIDATES = 4
+PUSH_PATH_PLACE_BUFFER = 0.01  # beyond the in_push_path rule, for where the placed block settles
 TABLE_PLACE_X = (-0.2, 0.13)
 TABLE_PLACE_Y = (-0.25, 0.25)
 TABLE_PLACE_SAMPLES = 50
@@ -58,10 +76,25 @@ TABLE_HALF_WIDTH_Y = 0.4
 MAX_REACH_RADIUS = 0.65
 IK_ROWS = 20  # 0.8 s descents / lifts
 PLACE_SETTLE = 10
-GRIP_TICKS = 6
+GRIP_TICKS = GRIPPER_WAIT_TICKS
 RETREAT_ROWS = 10
 RETREAT_HEIGHT = 0.05
 LIFT_VERIFY_MIN = 0.02
+
+
+OPEN_FINGERS = 0.05  # finger joint at or below this counts as open (gripper_while_moving)
+
+
+def open_ticks(skill: Skill, ctx: EngineContext, env_ids: Tensor, stock: int = GRIP_TICKS) -> int:
+    """At-rest opening wait before an approach. With ``gripper_while_moving`` the approach
+    itself also commands the opening, so the wait shrinks to one tick when every env's
+    fingers are already open; a gripper left closed (after a flip it is fully shut) still
+    opens at rest, or a short approach arrives with the fingers half open."""
+    if skill.timing.gripper_while_moving and bool(
+        (ctx.sim.gripper_pos()[env_ids] <= OPEN_FINGERS).all()
+    ):
+        return 1
+    return stock
 
 
 def _grasp_heading(q_block: Tensor) -> Tensor:
@@ -76,6 +109,11 @@ def _grasp_heading(q_block: Tensor) -> Tensor:
     hx = torch.atan2(x[:, 1], x[:, 0])
     hy = torch.atan2(y[:, 1], y[:, 0]) - math.pi / 2
     return torch.where(use_x, hx, hy)
+
+
+def grasp_clearance(block_height: Tensor) -> Tensor:
+    """EE height above the top face for a top-down grasp of blocks ``block_height`` tall."""
+    return GRASP_CLEARANCE + (GRASP_PAD_REACH - block_height).clamp(min=0.0)
 
 
 def grasp_candidates(block_pose: Tensor, block_size: Tensor, ee_pose: Tensor) -> Tensor:
@@ -93,7 +131,8 @@ def grasp_candidates(block_pose: Tensor, block_size: Tensor, ee_pose: Tensor) ->
         )
         q = quat_mul(delta, off)
         pos = block_pose[:, :3].clone()
-        pos[:, 2] += world_extents(block_pose[:, 3:7], block_size)[:, 2] / 2 + GRASP_CLEARANCE
+        height = world_extents(block_pose[:, 3:7], block_size)[:, 2]
+        pos[:, 2] += height / 2 + grasp_clearance(height)
         cands.append(torch.cat([pos, q], dim=1))
     c = torch.stack(cands, dim=1)  # [B, 4, 7]
     dot = (c[:, :, 3:7] * ee_pose[:, None, 3:7]).sum(-1).abs().clamp(max=1.0)
@@ -103,7 +142,12 @@ def grasp_candidates(block_pose: Tensor, block_size: Tensor, ee_pose: Tensor) ->
 
 class Pick(Skill):
     name = "pick"
-    phases = ["open", "grasp", "close", "lift"]
+
+    @property  # type: ignore[override]
+    def phases(self) -> list[str]:
+        if self.timing.pregrasp_height > 0:  # fast plan to the pre-grasp, cautious descent
+            return ["open", "grasp", "descend", "close", "lift"]
+        return ["open", "grasp", "close", "lift"]
 
     def begin(self, ctx: EngineContext, env_ids: Tensor, args: list[tuple[str, ...]]) -> Tensor:
         b = int(env_ids.numel())
@@ -147,13 +191,47 @@ class Pick(Skill):
         envs = env_ids.tolist()
         k = len(ctx.block_names)
         if phase == "open":
-            return PhaseRequest("gripper", "init_gripper_open_traj", closed=False, ticks=GRIP_TICKS)
+            return PhaseRequest(
+                "gripper", "init_gripper_open_traj", closed=False, ticks=open_ticks(self, ctx, env_ids)
+            )
+        t = self.timing
         if phase == "grasp":
             goals = torch.stack([ctx.params[e]["grasp_pose"] for e in envs])
-            return PhaseRequest("plan", "grasp_traj", goals=goals)
+            pre = t.pregrasp_height > 0
+            if pre:  # back off along the gripper's approach (tool z) axis
+                approach = quat_apply(
+                    goals[:, 3:7], torch.tensor([0.0, 0.0, 1.0], device=goals.device).expand_as(goals[:, :3])
+                )
+                goals = goals.clone()
+                goals[:, :3] -= t.pregrasp_height * approach
+            return PhaseRequest(
+                "plan",
+                "grasp_traj",
+                goals=goals,
+                closed=False if t.gripper_while_moving else None,
+                gripper_lead=0 if pre else t.grasp_close_lead,
+                lead_closed=True if t.grasp_close_lead > 0 and not pre else None,
+            )
+        if phase == "descend":  # cautious straight descent onto the grasp (ik_interp limits)
+            goals = torch.stack([ctx.params[e]["grasp_pose"] for e in envs])
+            excl = torch.zeros(len(envs), k, dtype=torch.bool, device=ctx.device)
+            for i, e in enumerate(envs):
+                excl[i, ctx.params[e]["block"]] = True
+            return PhaseRequest(
+                "ik_interp",
+                "grasp_traj",
+                goals=goals,
+                ticks=IK_ROWS,
+                exclude=excl,
+                gripper_lead=t.grasp_close_lead,
+                lead_closed=True if t.grasp_close_lead > 0 else None,
+            )
         if phase == "close":
-            return PhaseRequest("gripper", "gripper_close_traj", closed=True, ticks=GRIP_TICKS)
+            ticks = GRIP_TICKS if self.timing.grasp_close_ticks is None else self.timing.grasp_close_ticks
+            return PhaseRequest("gripper", "gripper_close_traj", closed=True, ticks=max(1, ticks))
         if phase == "lift":
+            if log.isEnabledFor(logging.DEBUG):
+                self._log_grip(ctx, env_ids)
             goals = torch.stack([ctx.params[e]["grasp_pose"] for e in envs]).clone()
             goals[:, 2] += POST_GRASP_LIFT
             excl = torch.zeros(len(envs), k, dtype=torch.bool, device=ctx.device)
@@ -176,6 +254,39 @@ class Pick(Skill):
             ctx.geo.attach(env_ids, j, ee, blk)
             ctx.held[env_ids] = j
 
+    def _log_grip(self, ctx: EngineContext, env_ids: Tensor) -> None:
+        """Debug: finger angle and inner-finger pad heights relative to the grasped block."""
+        from toyblocks.vecgen.math import pose_from_sim
+
+        art = ctx.sim.art
+        ids, _ = art.find_bodies(["left_inner_finger", "right_inner_finger"])
+        bodies = pose_from_sim(art.data.body_link_pose_w.torch[env_ids][:, list(ids)])
+        bodies[..., :3] -= ctx.sim.env_origins[env_ids].unsqueeze(1)
+        poses = ctx.block_poses()[env_ids]
+        grip = ctx.sim.gripper_pos()[env_ids]
+        ee = ctx.sim.ee_pose()[env_ids]
+        from toyblocks.vecgen.math import quat_angle, quat_inverse, quat_mul
+
+        base_ids, _ = art.find_bodies(["robotiq_arg2f_base_link"])
+        base_q = pose_from_sim(art.data.body_link_pose_w.torch[env_ids][:, list(base_ids)[0]])[:, 3:]
+        tilt = [
+            torch.rad2deg(quat_angle(quat_mul(quat_inverse(base_q), bodies[:, k, 3:])))
+            for k in range(2)
+        ]
+        for i, e in enumerate(env_ids.tolist()):
+            log.debug(
+                "pick pad tilt env %d: left %.1f deg, right %.1f deg (vs gripper base)",
+                e, float(tilt[0][i]), float(tilt[1][i]),
+            )
+            b = poses[i, ctx.params[e]["block"]]
+            lf, rf = bodies[i, 0, :3] - b[:3], bodies[i, 1, :3] - b[:3]
+            log.debug(
+                "pick grip env %d: finger %.3f, ee-block z %.3f, left finger - block (%.3f, %.3f, "
+                "%.3f), right (%.3f, %.3f, %.3f), finger gap %.3f",
+                e, float(grip[i]), float(ee[i, 2] - b[2]), *[float(v) for v in lf],
+                *[float(v) for v in rf], float((bodies[i, 0, :3] - bodies[i, 1, :3]).norm()),
+            )
+
     def verify(self, ctx: EngineContext, env_ids: Tensor) -> Tensor:
         envs = env_ids.tolist()
         j = torch.tensor(
@@ -187,6 +298,18 @@ class Pick(Skill):
         z0 = torch.tensor([ctx.params[e]["z0"] for e in envs], device=ctx.device)
         lifted = blk[:, 2] - z0 >= LIFT_VERIFY_MIN
         near = (blk[:, :2] - ee[:, :2]).norm(dim=1) <= 0.04
+        if log.isEnabledFor(logging.DEBUG):
+            self._log_grip(ctx, env_ids)
+            grip = ctx.sim.gripper_pos()[env_ids]
+            for i, e in enumerate(envs):
+                log.debug(
+                    "pick verify env %d: block z %.3f (z0 %.3f), block-ee xy %.3f, ee z %.3f, "
+                    "finger %.3f, arm kp1 %.0f -> lifted=%s near=%s",
+                    e, float(blk[i, 2]), float(z0[i]), float((blk[i, :2] - ee[i, :2]).norm()),
+                    float(ee[i, 2]), float(grip[i]),
+                    float(ctx.sim.art.data.joint_stiffness.torch[e, ctx.sim.arm_ids[0]]),
+                    bool(lifted[i]), bool(near[i]),
+                )
         return lifted & near
 
 
@@ -304,6 +427,7 @@ class Place(Skill):
             # envs with nothing pending keep the plain sampler (first feasible of 50)
             feasible[~ranked, TABLE_PLACE_SAMPLES:] = False
             score = torch.zeros(b, n_c, device=dev)
+            keep = feasible  # spots the ranking may choose from
             if bool(ranked.any()):
                 score = relocation_scores(
                     pos,
@@ -319,10 +443,16 @@ class Place(Skill):
                     pending["oth_rot_valid"],
                 )
                 score = torch.where(ranked[:, None], score, torch.zeros_like(score))
-            # highest score first, sample order breaks ties (ranked, never filtered)
+                path_hits = self._push_path_hits(ctx, env_ids, pending["pushes"], pos, r_held)
+                score -= path_hits
+                # a block moved for a push must not land in that push's path (or another
+                # upcoming one) again: in-path spots only when no feasible spot is off every path
+                off_path = feasible & (path_hits == 0)
+                keep = torch.where(off_path.any(dim=1, keepdim=True), off_path, feasible)
+            # highest score first, sample order breaks ties
             idx = torch.arange(n_c, device=dev, dtype=score.dtype)
-            key = torch.where(feasible, score * (n_c + 1) - idx, torch.full_like(score, -1e9))
-            best = key.argmax(dim=1)
+            key = torch.where(keep, score * (n_c + 1) - idx, torch.full_like(score, -1e9))
+            best = self._clearest_spot(ctx, env_ids, j, key, pos, q_put, in_hand)
             ok = feasible.any(dim=1)
             put[ok, :3] = pos[ar, best][ok]
             # what the plain sampler would have taken: the first feasible of the first 50
@@ -338,6 +468,73 @@ class Place(Skill):
             )
         return ok
 
+    def _clearest_spot(
+        self,
+        ctx: EngineContext,
+        env_ids: Tensor,
+        j: Tensor,
+        key: Tensor,
+        pos: Tensor,
+        q_put: Tensor,
+        in_hand: Tensor,
+    ) -> Tensor:
+        """Index ``[B]`` into the candidate spots: of the ``PLACE_CLEARANCE_CANDIDATES``
+        best-ranked feasible ones (``key`` ``[B, C]``, infeasible ``-1e9``), the first whose
+        robot-to-neighbour gap at the place and retreat poses is ``PLACE_NEIGHBOR_CLEARANCE``,
+        else the clearest; the best-ranked one when IK reaches none."""
+        b = int(env_ids.numel())
+        dev = ctx.device
+        ar = torch.arange(b, device=dev)
+        m = min(PLACE_CLEARANCE_CANDIDATES, int(key.shape[1]))
+        top_key, top_idx = torch.topk(key, m, dim=1)  # rank order
+        ctx.geo.update_worlds(ctx.block_poses(), ctx.table_pose(), env_ids=env_ids)
+        k = len(ctx.block_names)
+        ignore = torch.zeros(b, k, dtype=torch.bool, device=dev)
+        ignore[ar, j] = True  # the held block
+        q_now = ctx.sim.joint_pos()[env_ids]
+        clear = torch.full((b, m), float("-inf"), device=dev)
+        for c in range(m):
+            put = torch.cat([pos[ar, top_idx[:, c]], q_put], dim=1)
+            ee_place = pose_compose(put, in_hand)
+            ee_up = ee_place.clone()
+            ee_up[:, 2] += RETREAT_HEIGHT
+            gap = torch.full((b,), float("inf"), device=dev)
+            reached = top_key[:, c] > -1e8
+            for goal in (ee_place, ee_up):
+                ok_c, q_c, perr, rerr = ctx.geo.ik(env_ids, goal, seeds=q_now)
+                reached &= ok_c | ((perr <= 0.005) & (rerr <= 0.05))
+                gap = torch.minimum(gap, ctx.geo.block_clearance(env_ids, q_c, ignore))
+            clear[:, c] = torch.where(reached, gap, clear[:, c])
+        enough = clear >= PLACE_NEIGHBOR_CLEARANCE
+        first_enough = torch.argmax(enough.int(), dim=1)  # first True in rank order
+        pick = torch.where(enough.any(dim=1), first_enough, clear.argmax(dim=1))
+        pick = torch.where((clear > float("-inf")).any(dim=1), pick, torch.zeros_like(pick))
+        return top_idx[ar, pick]
+
+    @staticmethod
+    def _push_path_hits(
+        ctx: EngineContext,
+        env_ids: Tensor,
+        pushes: list[list[tuple[int, int, str]]],
+        pos: Tensor,
+        r_held: Tensor,
+    ) -> Tensor:
+        """How many upcoming push + align paths each candidate spot ``pos`` ``[B, C, 3]`` lies in
+        (``[B, C]``): the rule that makes the planner clear them (derived ``in_push_path``)."""
+        hits = torch.zeros(pos.shape[:2], device=pos.device)
+        if not any(pushes):
+            return hits
+        poses = ctx.block_poses()[env_ids]
+        sizes = ctx.geo.sizes[env_ids]
+        for i, rels in enumerate(pushes):
+            for ia, ib, side in rels:
+                pa, pb = poses[i, ia], poses[i, ib]
+                path = push_plan(pa, pb, sizes[i, ia], sizes[i, ib], side)["path"]
+                half_a = 0.5 * world_extents(pa[3:7], sizes[i, ia])[:2].max()
+                dist = path_distance(pos[i, :, :2], path)
+                hits[i] += (dist < r_held[i] + half_a + PUSH_CLEAR_MARGIN + PUSH_PATH_PLACE_BUFFER).float()
+        return hits
+
     def _pending_skills(
         self,
         ctx: EngineContext,
@@ -349,9 +546,8 @@ class Place(Skill):
         """What the rest of each env's program needs from this placement.
 
         Scans the skills after this place until the held block is picked again: its own
-        flips (by direction) and rotate, which the new spot should allow (the TAMP place-pose
-        generator read the same requirement from the HL facts that made FF move the
-        block), and the flips and rotates of other blocks that have not moved by then,
+        flips (by direction) and rotate, which the new spot should allow (the TAMP placer read the same requirement
+        from the HL facts that made FF move the block), and the flips and rotates of other blocks that have not moved by then,
         which the new spot should not obstruct.
         """
         b, k = int(env_ids.numel()), len(ctx.block_names)
@@ -360,6 +556,7 @@ class Place(Skill):
         own_rotate = torch.zeros(b, dtype=torch.bool, device=dev)
         oth_flips: list[list[tuple[int, int]]] = [[] for _ in range(b)]
         oth_rots: list[list[int]] = [[] for _ in range(b)]
+        pushes: list[list[tuple[int, int, str]]] = [[] for _ in range(b)]
         enabled = bool(ctx.states)
         for i, e in enumerate(env_ids.tolist()):
             if not enabled:
@@ -386,6 +583,16 @@ class Place(Skill):
                         own_rotate[i] = True
                     elif obj not in moved and obj in ctx.block_index:
                         oth_rots[i].append(ctx.block_index[obj])
+                elif sc.name == "push_align" and len(sc.args) == 3:
+                    target = sc.args[1]
+                    if (
+                        held not in (obj, target)
+                        and obj not in moved
+                        and target not in moved
+                        and obj in ctx.block_index
+                        and target in ctx.block_index
+                    ):
+                        pushes[i].append((ctx.block_index[obj], ctx.block_index[target], sc.args[2]))
         m = max([1] + [len(x) for x in oth_flips])
         r = max([1] + [len(x) for x in oth_rots])
         oth_flip_landing = torch.zeros(b, m, 3, device=dev)
@@ -406,8 +613,13 @@ class Place(Skill):
                 oth_rot_valid[i, n] = True
         others = torch.ones(b, k, dtype=torch.bool, device=dev)
         others[torch.arange(b, device=dev), j] = False
+        has_push = torch.tensor([bool(x) for x in pushes], dtype=torch.bool, device=dev)
         ranked = (
-            own_flip.any(dim=1) | own_rotate | oth_flip_valid.any(dim=1) | oth_rot_valid.any(dim=1)
+            own_flip.any(dim=1)
+            | own_rotate
+            | oth_flip_valid.any(dim=1)
+            | oth_rot_valid.any(dim=1)
+            | has_push
         )
         return {
             "ranked": ranked,
@@ -419,6 +631,7 @@ class Place(Skill):
             "oth_flip_valid": oth_flip_valid,
             "oth_rot_pos": oth_rot_pos,
             "oth_rot_valid": oth_rot_valid,
+            "pushes": pushes,
         }
 
     def _record_stats(
@@ -442,7 +655,9 @@ class Place(Skill):
             excl = torch.zeros(len(envs), k, dtype=torch.bool, device=ctx.device)
             for i, e in enumerate(envs):
                 excl[i, ctx.params[e]["block"]] = True
-            return PhaseRequest("plan", "place_traj", goals=goals, exclude=excl, pad_fraction=0.2)
+            return PhaseRequest(
+                "plan", "place_traj", goals=goals, exclude=excl, pad_fraction=0.2, carry=True
+            )
         if phase == "lower":
             goals = torch.stack([ctx.params[e]["ee_place"] for e in envs])
             excl = torch.ones(len(envs), k, dtype=torch.bool, device=ctx.device)
@@ -479,5 +694,13 @@ class Place(Skill):
         blk = poses[ar, j]
         if self.mode == "on":
             k = torch.tensor([ctx.params[e]["target"] for e in envs], dtype=torch.long, device=dev)
-            return on(blk, poses[ar, k])
+            ok = on(blk, poses[ar, k])
+            if log.isEnabledFor(logging.DEBUG):
+                d = blk[:, :3] - poses[ar, k, :3]
+                for i, e in enumerate(envs):
+                    log.debug(
+                        "place_on verify env %d: block - target = (%.3f, %.3f, %.3f) -> %s",
+                        e, float(d[i, 0]), float(d[i, 1]), float(d[i, 2]), bool(ok[i]),
+                    )
+            return ok
         return on_table(blk, ctx.sizes[env_ids, j], ctx.table_pose()[env_ids])

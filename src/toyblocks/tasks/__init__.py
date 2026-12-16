@@ -2,7 +2,7 @@ from . import lift
 from . import rotate
 from . import flip
 from . import align
-from . import push_stacked
+from . import push
 from . import reach
 from . import isolate
 from . import r_on_red

@@ -100,9 +100,7 @@ class _StubPolicy:
         if self.next_action is not None:
             return {"action": self.next_action}
         batch = int(obs["agent_pos"].shape[0])
-        return {
-            "action": torch.zeros(batch, self._horizon, self._action_dim, dtype=torch.float32)
-        }
+        return {"action": torch.zeros(batch, self._horizon, self._action_dim, dtype=torch.float32)}
 
 
 class _StubHLPolicy:
@@ -264,12 +262,8 @@ def test_metadata_rederives_the_client_transform_layout(state_dim: int, depth: b
     rebuilt = ManiflowBlocksTableObsTransform(
         prompt="pick up the red block", image_interpolate_device="cpu", **kwargs
     )
-    assert rebuilt.depth_keys == sorted(
-        k for k in spec["obs_shapes"] if k.endswith("_depth")
-    )
-    assert rebuilt.include_ptmap == any(
-        k.endswith("_ptmap") for k in spec["obs_shapes"]
-    )
+    assert rebuilt.depth_keys == sorted(k for k in spec["obs_shapes"] if k.endswith("_depth"))
+    assert rebuilt.include_ptmap == any(k.endswith("_ptmap") for k in spec["obs_shapes"])
 
     torch_obs = {
         k: torch.from_numpy(v) if isinstance(v, np.ndarray) else v
@@ -355,7 +349,13 @@ def test_control_keys_are_popped_and_never_reach_the_model():
         __episode_seed__=np.array(7, dtype=np.int64),
     )
     adapter.infer(request)
-    for key in ("hl_sim_time_ms", "hl_episode_id", "hl_env_index", "__episode_seed__", "__ll_input_trace__"):
+    for key in (
+        "hl_sim_time_ms",
+        "hl_episode_id",
+        "hl_env_index",
+        "__episode_seed__",
+        "__ll_input_trace__",
+    ):
         assert key not in stub.seen_obs
 
 
@@ -605,7 +605,13 @@ def test_hlll_batches_every_env_into_one_hl_and_one_ll_call():
     assert len(ll_stub.seen_obs["task_name"]) == batch
     steps = out["actions"].shape[0]
     assert out["actions"].shape == (steps, batch, 9)
-    for key in ("hl_model_heatmap", "hl_model_text", "hl_done", "hl_prev_action", "hl_input_prompt"):
+    for key in (
+        "hl_model_heatmap",
+        "hl_model_text",
+        "hl_done",
+        "hl_prev_action",
+        "hl_input_prompt",
+    ):
         assert out[key].shape[:2] == (steps, batch), key
     # The next call prepends each env's own previous output.
     adapter.infer(request())
@@ -657,18 +663,50 @@ def test_stack_label_matches_the_hl_training_prompt():
 
 
 def test_hl_contract_is_read_from_either_training_config_layout():
-    kwargs_layout = {"data": {"kwargs_mixture": [{"datasets": [{
-        "dataset_name": "robot_train/blocks",
-        "kwargs": {"front_view_only": True, "front_crop": None, "hl_prompt_mode": "stack_extract",
-                   "image_size": [640, 360]},
-    }]}]}}
-    multi_layout = {"data": {"multi_level_mixture": [{"datasets": [{
-        "dataset": {"_name": "dataset/RobotTrain", "front_view_only": True,
-                    "front_crop": [30, 90, 610, 360], "hl_prompt_mode": "stack_extract"},
-    }]}]}}
+    kwargs_layout = {
+        "data": {
+            "kwargs_mixture": [
+                {
+                    "datasets": [
+                        {
+                            "dataset_name": "robot_train/blocks",
+                            "kwargs": {
+                                "front_view_only": True,
+                                "front_crop": None,
+                                "hl_prompt_mode": "stack_extract",
+                                "image_size": [640, 360],
+                            },
+                        }
+                    ]
+                }
+            ]
+        }
+    }
+    multi_layout = {
+        "data": {
+            "multi_level_mixture": [
+                {
+                    "datasets": [
+                        {
+                            "dataset": {
+                                "_name": "dataset/RobotTrain",
+                                "front_view_only": True,
+                                "front_crop": [30, 90, 610, 360],
+                                "hl_prompt_mode": "stack_extract",
+                            },
+                        }
+                    ]
+                }
+            ]
+        }
+    }
     a = hl_contract_from_config(kwargs_layout)
     assert (a.front_view_only, a.front_crop, a.image_size, a.prompt_mode) == (
-        True, None, (640, 360), "stack_extract")
+        True,
+        None,
+        (640, 360),
+        "stack_extract",
+    )
     b = hl_contract_from_config(multi_layout)
     assert b.front_crop == (30, 90, 610, 360)
 
@@ -678,16 +716,24 @@ def test_hl_contract_html_v2_question_matches_training():
     molmo_flow ``RobotTrainDataset`` phrases it."""
 
     def contract(**kwargs: Any) -> HLContract:
-        return hl_contract_from_config({"data": {"dataset_kwargs": {"target_format": "html-v2", **kwargs}}})
+        return hl_contract_from_config(
+            {"data": {"dataset_kwargs": {"target_format": "html-v2", **kwargs}}}
+        )
 
     tail = "point to target. predict action."
     cases = {
         (): f"stack Q Y. {tail}",
         (("plan_prob", 1.0),): f"stack Q Y. plan. {tail}",
         (("stack_point_prob", 1.0),): f"stack Q Y. point to stack blocks. {tail}",
-        (("stack_point_prob", 1.0), ("point_blocks", "all")): f"stack Q Y. point to all blocks. {tail}",
-        (("stack_point_prob", 1.0), ("point_blocks", "all"), ("plan_prob", 1.0)):
-            f"stack Q Y. point to all blocks. plan. {tail}",
+        (
+            ("stack_point_prob", 1.0),
+            ("point_blocks", "all"),
+        ): f"stack Q Y. point to all blocks. {tail}",
+        (
+            ("stack_point_prob", 1.0),
+            ("point_blocks", "all"),
+            ("plan_prob", 1.0),
+        ): f"stack Q Y. point to all blocks. plan. {tail}",
     }
     for kwargs, question in cases.items():
         assert contract(**dict(kwargs)).question("stack Q Y", "") == question
@@ -702,6 +748,17 @@ def test_play_mode_keeps_the_stop_signal():
     play = postprocess_actions(raw.copy(), "absolute", None, "play_mode")
     assert sorted(set(pd[..., 8].ravel().tolist())) == [0.0, 1.0]
     assert sorted(set(play[..., 8].ravel().tolist())) == [-1.0, 0.0, 1.0]
+
+
+
+def test_raw_gripper_checkpoint_keeps_the_finger_target():
+    """A gripper_raw checkpoint's dim 7 is the finger_joint target (rad), not a close flag."""
+    raw = np.zeros((1, 4, 9), dtype=np.float32)
+    raw[..., 7] = [-0.02, 0.0, 0.64, 0.72]
+    binary = postprocess_actions(raw.copy(), "absolute", None, "pd_mode")
+    kept = postprocess_actions(raw.copy(), "absolute", None, "pd_mode", "raw")
+    assert binary[..., 7].ravel().tolist() == [1.0, 1.0, -1.0, -1.0]
+    assert np.allclose(kept[..., 7].ravel(), [0.0, 0.0, 0.64, 0.72])
 
 
 def test_hlll_async_refresh_runs_the_hl_only_where_asked():

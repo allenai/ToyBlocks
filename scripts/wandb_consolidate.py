@@ -133,8 +133,12 @@ _OFFLINE_DIAGNOSTICS_SUBDIR = "control_diagnostics_offline"
 # One rollout only, still rendered online and flat under the worker's
 # output_dir root -- unaffected by the offline-diagnostics move.
 # hl_conditioning_staleness.png comes from toyblocks.eval.hl_staleness under
-# --save_diagnostic_plots.
+# --save_diagnostic_plots. t0_visual_comparison.png comes from
+# save_t0_comparison, which run_eval.py only calls under
+# `args.debug and args.reset_from_dataset`, so a queue eval never writes it and
+# it is expected to stay missing here.
 _DIAGNOSTIC_PLOT_NAMES = [
+    "t0_visual_comparison.png",
     "hl_conditioning_staleness.png",
 ]
 
@@ -468,7 +472,7 @@ def _build_episodes_table(
             sample,
         )
 
-    leading = ["video"]
+    leading: list[str] = []
     if any(ep.get("source_episode_video_path") for ep in all_episodes):
         leading.append("source_episode")
     if any(ep.get("hl_overlay_prev_action_video_path") for ep in all_episodes):
@@ -508,13 +512,7 @@ def _build_episodes_table(
     for ep in all_episodes:
         row: list = []
         for col in columns:
-            if col == "video":
-                vpath = ep.get("video_path")
-                if vpath and Path(vpath).exists():
-                    row.append(wandb.Video(vpath, fps=video_fps, format="mp4"))
-                else:
-                    row.append(None)
-            elif col == "source_episode":
+            if col == "source_episode":
                 spath = ep.get("source_episode_video_path")
                 if spath and Path(spath).exists():
                     ep_idx = ep.get("source_dataset_episode_idx", "?")

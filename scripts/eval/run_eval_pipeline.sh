@@ -44,6 +44,7 @@ HL_MODEL_PATH="${HL_MODEL_PATH:-}"
 HL_PROMPT="${HL_PROMPT:-}"
 CONFIG_PATH="${CONFIG_PATH:-}"
 STATS_PATH="${STATS_PATH:-}"
+UV_GROUP="${UV_GROUP:-}"
 ACTION_MODE="${ACTION_MODE:-}"
 POLICY_SEED="${POLICY_SEED:-}"
 DETERMINISTIC_CUDA="${DETERMINISTIC_CUDA:-}"
@@ -54,11 +55,11 @@ TRAIN_CONFIG_PATH="${TRAIN_CONFIG_PATH:-$H_VLA_PATH/examples/Franka/train_manifl
 # `git submodule update` locally); a job's `git checkout` does not move submodules. Serving a
 # maniflow-tb other than the one this ToyBlocks commit pins would be silent, so refuse it.
 if [ "$POLICY_NAME" != "replay" ]; then
-  _MTB_PIN="$(git -C "$REPO_ROOT" rev-parse "HEAD:maniflow-tb" 2>/dev/null || true)"
+  _MTB_PIN="$(git -C "$REPO_ROOT" rev-parse --verify -q "HEAD:maniflow-tb" 2>/dev/null || true)"
   _MTB_HEAD="$(git -C "$H_VLA_PATH" rev-parse HEAD 2>/dev/null || true)"
   if [ -n "$_MTB_PIN" ] && [ "$_MTB_HEAD" != "$_MTB_PIN" ]; then
     echo "maniflow-tb at ${H_VLA_PATH} is ${_MTB_HEAD:-missing}, but this ToyBlocks commit pins ${_MTB_PIN}." >&2
-    echo "Run: git submodule update --init maniflow-tb (in a docker image: rebuild it, docker/build_eval_image.sh)." >&2
+    echo "Run: git submodule update --init maniflow-tb (in a docker image: rebuild it, docker/build_isaac6_image.sh)." >&2
     exit 1
   fi
 fi
@@ -121,21 +122,28 @@ CENTER_CROP_RATIO="${CENTER_CROP_RATIO:-}"
 # Maniflow crop-trained checkpoints: client target_front_crop_rgb (evaluate.py --enable_crop).
 ENABLE_CROP="${ENABLE_CROP:-}"
 USE_CALIBRATED_CAMERAS="${USE_CALIBRATED_CAMERAS-1}"   # "" -> dataset camera K (--no-use-calibrated-cameras)
-# Replay a rendered dataset's recorded camera pose and look (evaluate.py --use_render_params).
+# Replay a rerendered dataset's recorded camera pose and look (evaluate.py --use_render_params).
 USE_RENDER_PARAMS="${USE_RENDER_PARAMS:-}"
-# Paint a glyph/colour render's recorded block identities and prompt with its goal (evaluate.py --replay_block_identity).
+# Paint a glyph/colour rerender's recorded block identities and prompt with its goal (evaluate.py --replay_block_identity).
 REPLAY_BLOCK_IDENTITY="${REPLAY_BLOCK_IDENTITY-1}"   # "" -> authored look, source-name prompts (--no-replay_block_identity)
 # Start episodes in waves sharing the dataset's recorded lighting (evaluate.py --wave_resets).
 WAVE_RESETS="${WAVE_RESETS:-}"
+# Unrecorded steps each env holds its reset pose before the policy acts (evaluate.py --reset_settle_steps).
+RESET_SETTLE_STEPS="${RESET_SETTLE_STEPS:-}"
 REPLAY_GRIPPER_CLOSE_TARGET="${REPLAY_GRIPPER_CLOSE_TARGET:-}"
 # Extra world Z offset (m) for workspace_table + blocks after queue setup (e.g. -0.02).
 EVAL_TABLE_Z_OFFSET="${EVAL_TABLE_Z_OFFSET:-}"
+# evaluate.py --env-cfg.camera-renderer: "isaac_rtx" renders cameras with Isaac RTX; empty = each camera's own renderer.
+CAMERA_RENDERER="${CAMERA_RENDERER:-}"
+# isaac_app (RTX driver-check override) and vecgen configure_physics read the env var.
+if [ -n "$CAMERA_RENDERER" ]; then export TOYBLOCKS_CAMERA_RENDERER="$CAMERA_RENDERER"; fi
+# evaluate.py --control_mode; empty lets evaluate.py pick it from the checkpoint (or the replayed dataset)
+CONTROL_MODE="${CONTROL_MODE:-}"
 
 # -- Recording / diagnostics --
 FIRST_BATCH_ARG="${FIRST_BATCH_ARG:-}"
 DIAGNOSTIC_PLOTS_ARG="${DIAGNOSTIC_PLOTS_ARG:-}"
 DIAGNOSTIC_PLOT_WORKERS="${DIAGNOSTIC_PLOT_WORKERS:-8}"   # processes for the end-of-run offline diagnostics render
-SENSOR_OBS_VIDEO_ARG="${SENSOR_OBS_VIDEO_ARG:-}"
 HL_OVERLAY_VIDEO_ARG="${HL_OVERLAY_VIDEO_ARG:-}"   # --save_hl_overlay_video: HL overlay stream in the LeRobot dataset
 STEP_METRICS_ARG="${STEP_METRICS_ARG:-}"    # --save_step_metrics: per-step stats CSVs (debugging)
 TERMINATE_ON_SUCCESS_ARG="${TERMINATE_ON_SUCCESS_ARG:-}"
@@ -182,6 +190,17 @@ echo "===> shared pipeline log (temporary): ${_SHARED_LOG}"
 # =============================================================================
 # 1. Policy server on GPU 0
 # =============================================================================
+# A server already listening on POLICY_PORT (another eval, a debug server) would pass the port
+# wait below while ours fails to start, and the workers would evaluate the wrong model.
+if [ "$POLICY_NAME" != "replay" ] && (exec 3<>"/dev/tcp/127.0.0.1/${POLICY_PORT}") 2>/dev/null; then
+  echo "POLICY_PORT ${POLICY_PORT} is already in use; stop that server or set POLICY_PORT." >&2
+  exit 1
+fi
+# The same for the episode queue (section 3): workers would pull another run's episodes.
+if [ -n "$DATASET_PATH" ] && (exec 3<>"/dev/tcp/127.0.0.1/${QUEUE_PORT}") 2>/dev/null; then
+  echo "QUEUE_PORT ${QUEUE_PORT} is already in use; stop that server or set QUEUE_PORT." >&2
+  exit 1
+fi
 if [ "$POLICY_NAME" = "replay" ]; then
   # Dataset replay: the eval workers play back each queue episode's recorded
   # actions (evaluate.py --replay), so there is no policy server to start or
@@ -365,7 +384,7 @@ else
     ${ORACLE_COMPARISON:+--oracle_comparison}
   )
 fi
-# Path of a seed's run directory relative to RUNS_ROOT; the merge step below reuses it.
+# Path of a seed's run directory relative to RUNS_ROOT (section 7 reuses it).
 run_rel() { echo "${TASK}/${POLICY_NAME}/${OUT_SUBDIR}/${PROBLEM_ID}/seed_$1/${RUN_ID}"; }
 for EVAL_GPU in $(seq 1 "$NUM_EVAL_GPUS"); do
   SEED=${EVAL_GPU}
@@ -397,11 +416,12 @@ for EVAL_GPU in $(seq 1 "$NUM_EVAL_GPUS"); do
     ${SCENE_PRESET:+--env-cfg.scene-preset-id "${SCENE_PRESET}"} \
     ${REPLAY_GRIPPER_CLOSE_TARGET:+--env-cfg.replay-gripper-close-target "${REPLAY_GRIPPER_CLOSE_TARGET}"} \
     ${EVAL_TABLE_Z_OFFSET:+--env-cfg.eval-table-z-offset "${EVAL_TABLE_Z_OFFSET}"} \
+    ${CAMERA_RENDERER:+--env-cfg.camera-renderer "${CAMERA_RENDERER}"} \
     --env-cfg.episode-length-s "${EPISODE_LENGTH_S}" \
     --expert_timeout_scale "${EXPERT_TIMEOUT_SCALE}" \
-    --env-cfg.num-renders-on-reset 4 \
+    --env-cfg.num-rerenders-on-reset 4 \
     ${LEGACY_EE_POS:+--env-cfg.legacy-ee-pos} \
-    --control_mode arm_joint_gripper_binary \
+    ${CONTROL_MODE:+--control_mode "${CONTROL_MODE}"} \
     --obs_mode rgb+state \
     --num_envs "${NUM_ENVS}" \
     --track_metrics \
@@ -410,8 +430,6 @@ for EVAL_GPU in $(seq 1 "$NUM_EVAL_GPUS"); do
     ${ASYNC_HL_CALL_SCALE:+--async_hl_call_scale "$ASYNC_HL_CALL_SCALE"} \
     ${GO_HOME:+--go_home} \
     ${LL_ORACLE:+--ll_oracle --ll_oracle_hl_call_scale "$LL_ORACLE"} \
-    $SENSOR_OBS_VIDEO_ARG \
-    ${SENSOR_OBS_VIDEO_ARG:+--save_video_all_envs} \
     $HL_OVERLAY_VIDEO_ARG \
     $STEP_METRICS_ARG \
     ${SAVE_EXPERT_VIDEO:+--save_expert_video} \
@@ -424,6 +442,7 @@ for EVAL_GPU in $(seq 1 "$NUM_EVAL_GPUS"); do
     ${USE_RENDER_PARAMS:+--use_render_params} \
     $([ -n "$REPLAY_BLOCK_IDENTITY" ] || echo --no-replay_block_identity) \
     ${WAVE_RESETS:+--wave_resets} \
+    ${RESET_SETTLE_STEPS:+--reset_settle_steps "${RESET_SETTLE_STEPS}"} \
     ${SAVE_LEROBOT:+--save_lerobot --num_shards "${LEROBOT_NUM_SHARDS}" --video_codec "${LEROBOT_VIDEO_CODEC}"} \
     ${LEROBOT_DATASET_NAME:+--lerobot_dataset_name "${LEROBOT_DATASET_NAME}"} \
     --device cuda:0 > >(tee -a "${_SEED_LOG}") 2>&1 &

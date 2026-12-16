@@ -77,9 +77,8 @@ class SlotArena:
         """Copy ``images`` into a free slot; returns its descriptor, or None (no slot / too big)."""
         if frame_image_bytes(images) > self.slot_bytes:
             return None
-        # Scan a snapshot: the encoder process frees slots concurrently, and np.flatnonzero on
-        # the live buffer raises if the count changes mid-scan. Only this side clears flags, so
-        # a stale snapshot can at worst miss a just-freed slot, never offer a taken one.
+        # Snapshot first: the encoder sets flags while we scan, and numpy's nonzero raises if the
+        # count changes mid-call. A stale snapshot only misses a just-freed slot.
         free = np.flatnonzero(self.flags.copy())
         if free.size == 0:
             return None

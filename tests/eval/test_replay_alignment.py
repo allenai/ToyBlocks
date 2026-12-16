@@ -19,16 +19,28 @@ from toyblocks.eval.replay import ReplayPolicy, _detect_unrecorded_ticks, _phase
 from toyblocks.utils.episode_queue import apply_setup, park_placed_blocks, restore_placed_blocks
 
 
+class _ProxyTensor(torch.Tensor):
+    """A tensor that also answers ``.torch``, like Isaac Lab 3's warp-backed asset data fields."""
+
+    @property
+    def torch(self) -> torch.Tensor:
+        return self
+
+
+def _proxy(t: torch.Tensor) -> _ProxyTensor:
+    return t.as_subclass(_ProxyTensor)
+
+
 class _StubBaseEnv:
     def __init__(self) -> None:
         data = SimpleNamespace(
-            joint_pos=torch.tensor([[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 0.4]]),
-            joint_vel=torch.zeros(1, 8),
-            joint_stiffness=torch.ones(1, 8),
-            joint_damping=torch.ones(1, 8),
-            joint_effort_limits=torch.ones(1, 8),
-            joint_vel_limits=torch.ones(1, 8),
-            root_pose_w=torch.tensor([[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]]),
+            joint_pos=_proxy(torch.tensor([[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 0.4]])),
+            joint_vel=_proxy(torch.zeros(1, 8)),
+            joint_stiffness=_proxy(torch.ones(1, 8)),
+            joint_damping=_proxy(torch.ones(1, 8)),
+            joint_effort_limits=_proxy(torch.ones(1, 8)),
+            joint_vel_limits=_proxy(torch.ones(1, 8)),
+            root_pose_w=_proxy(torch.tensor([[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]])),
         )
         self.robot = SimpleNamespace(articulation=SimpleNamespace(data=data))
         self.scene = SimpleNamespace(rigid_objects={})
@@ -370,7 +382,7 @@ def test_delta_replays_leave_unrecorded_ticks_unfilled() -> None:
 
 class _FakeRigidData:
     def __init__(self, num_envs: int) -> None:
-        self.root_pose_w = torch.tensor([[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]]).repeat(num_envs, 1)
+        self.root_pose_w = _proxy(torch.tensor([[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]]).repeat(num_envs, 1))
 
     @property
     def root_pos_w(self) -> torch.Tensor:
@@ -386,28 +398,28 @@ class _FakeRigidObject:
         self.data = _FakeRigidData(num_envs)
         self.velocity_writes: list[torch.Tensor] = []
 
-    def write_root_pose_to_sim(self, root_pose: torch.Tensor, env_ids: torch.Tensor) -> None:
+    def write_root_pose_to_sim_index(self, *, root_pose: torch.Tensor, env_ids: torch.Tensor) -> None:
         self.data.root_pose_w[env_ids] = root_pose
 
-    def write_root_velocity_to_sim(
-        self, root_velocity: torch.Tensor, env_ids: torch.Tensor
+    def write_root_velocity_to_sim_index(
+        self, *, root_velocity: torch.Tensor, env_ids: torch.Tensor
     ) -> None:
         self.velocity_writes.append(root_velocity.clone())
 
 
 class _FakeArticulation:
     def __init__(self, num_envs: int) -> None:
-        self.data = SimpleNamespace(joint_pos=torch.zeros(num_envs, 8))
+        self.data = SimpleNamespace(joint_pos=_proxy(torch.zeros(num_envs, 8)))
 
-    def write_joint_state_to_sim(
-        self, joint_pos: torch.Tensor, joint_vel: torch.Tensor, env_ids: torch.Tensor
+    def write_joint_state_to_sim_index(
+        self, *, position: torch.Tensor, velocity: torch.Tensor, env_ids: torch.Tensor
     ) -> None:
-        self.data.joint_pos[env_ids] = joint_pos
+        self.data.joint_pos[env_ids] = position
 
-    def set_joint_position_target(self, target: torch.Tensor, env_ids: torch.Tensor) -> None:
+    def set_joint_position_target_index(self, *, target: torch.Tensor, env_ids: torch.Tensor) -> None:
         pass
 
-    def set_joint_velocity_target(self, target: torch.Tensor, env_ids: torch.Tensor) -> None:
+    def set_joint_velocity_target_index(self, *, target: torch.Tensor, env_ids: torch.Tensor) -> None:
         pass
 
 

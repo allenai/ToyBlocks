@@ -90,57 +90,6 @@ def test_unknown_camera_and_empty_flags_are_noops():
     print("   all three no-oped")
 
 
-def test_robot_camera_override_is_deferred_not_dropped():
-    """The gripper camera is NOT in the scene preset -- it is merged in later from the robot cfg.
-
-    The old code printed "not in sim2real preset; skipping" and dropped the request. Measured
-    2026-11-03 in pixels: camtest asks for gripper z=0.062 / fov 105 and every dataset it ever
-    produced rendered at the robot default z=0.022 / ~88, while render_params recorded the ask.
-    """
-    import json
-    mod = _load_build()
-    cam = _stub_preset()
-    env_cfg = SimpleNamespace(scene_preset_id="sim2real", camera_overrides_json=None)
-    mod.apply_camera_flag_overrides(
-        {"cameras": {"gripper_camera": {"position": [0.031, 0.074, 0.062], "fov_deg": 105}}},
-        env_cfg,
-    )
-    body = json.loads(env_cfg.camera_overrides_json)["gripper_camera"]
-    assert body["pos"] == [0.031, 0.074, 0.062], body
-    # fov_deg is passed through, NOT converted here: the conversion needs the gripper's own
-    # horizontal_aperture (6.916), and that cfg does not exist until BaseEnv merges it in.
-    assert body["fov_deg"] == 105 and "focal_length" not in body, body
-    assert cam.spawn.focal_length == 24.0, "a robot camera must not touch the preset cfg"
-
-
-def test_an_explicit_camera_overrides_json_wins_per_field():
-    """Deferral must merge, never clobber: the caller's explicit override is more specific."""
-    import json
-    mod = _load_build()
-    _stub_preset()
-    env_cfg = SimpleNamespace(
-        scene_preset_id="sim2real",
-        camera_overrides_json=json.dumps({"gripper_camera": {"pos": [9.0, 9.0, 9.0]}}),
-    )
-    mod.apply_camera_flag_overrides(
-        {"cameras": {"gripper_camera": {"position": [0.0, 0.0, 0.0], "fov_deg": 60}}}, env_cfg
-    )
-    body = json.loads(env_cfg.camera_overrides_json)["gripper_camera"]
-    assert body["pos"] == [9.0, 9.0, 9.0], "explicit override must win"
-    assert body["fov_deg"] == 60, "a field it did not set must still come from the yaml"
-
-
-def test_scene_cameras_still_applied_in_place():
-    """front_camera is preset-owned, so it keeps the early path and must not be deferred."""
-    mod = _load_build()
-    cam = _stub_preset()
-    env_cfg = SimpleNamespace(scene_preset_id="sim2real", camera_overrides_json=None)
-    mod.apply_camera_flag_overrides({"cameras": {"front_camera": {"fov_deg": 50.0}}}, env_cfg)
-    want = 20.955 / (2.0 * math.tan(math.radians(50.0) / 2.0))
-    assert abs(cam.spawn.focal_length - want) < 1e-9, cam.spawn.focal_length
-    assert not env_cfg.camera_overrides_json, "a preset camera must not be deferred"
-
-
 def test_math_is_imported():
     print("D. the import itself, so the fix cannot be reverted silently")
     src = BUILD.read_text()

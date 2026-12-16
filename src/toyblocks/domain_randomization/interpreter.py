@@ -259,7 +259,7 @@ def setup(sim, flags, job=None, units=None, episodes=(), override_cams=None, *,
     # camera that was never rendered (and made a fixed run indistinguishable from a broken one).
     if camera_base == "scene":
         # Keys come from the SCENE, not from the dataset. Taking them from episodes[0]["cam_pose"]
-        # asked the SOURCE which cameras to record -- but a camera-less source records none, so the
+        # asked the SOURCE which cameras to record -- but a --no-video source records none, so the
         # list was empty on exactly the runs --camera_base scene exists to serve, and
         # `initial.cameras` came out {}. That emptied every episodes[].cameras too, because the
         # per-episode record composes offsets only for keys present here, leaving render_params
@@ -385,9 +385,17 @@ def setup(sim, flags, job=None, units=None, episodes=(), override_cams=None, *,
         from . import block_colors as _bc
         block_palette = _bc.parse_palette(_rbc)
 
+    # Per-face block randomization. Resolved here too, so a malformed spec fails at startup.
+    from . import block_faces as _bfaces
+    block_faces_spec = _bfaces.parse_spec(flags.get("randomize_block_faces"))
+
     return SimpleNamespace(
         task_letters=task_letters,
         glyph_sets=glyph_sets,
+        block_faces=block_faces_spec is not None,
+        block_faces_spec=block_faces_spec,
+        block_faces_sampled={},
+        block_faces_applied={},
         block_colors=block_colors,
         block_palette=block_palette,
         block_colors_applied={},
@@ -632,6 +640,12 @@ def _apply_wave_task_letters(ir, wave, active):
         asg = sample_wave_task_letters(ir, wave, active)
     if not asg:
         return {}
+    if getattr(ir, "block_faces", False):
+        # randomize_block_faces owns the decal: it writes each letter into the front and back
+        # quads' st and holds texture_translate at zero. Writing the translate here as well would
+        # shift every face, and this runs a second time inside the camera arm AFTER the face
+        # applier -- so it must stand down rather than rely on call order.
+        return asg
     applied = _glyphs.apply_wave_glyphs(asg)
     # The episode record and the rewritten pddl_goal/task come from the SAMPLED map, so any block
     # that failed to apply leaves the dataset claiming a glyph it never rendered. Surface it here
@@ -640,6 +654,62 @@ def _apply_wave_task_letters(ir, wave, active):
     if gap:
         print(f"[render] randomize_task_letters: text/pixel MISMATCH in {len(gap)} env(s): {gap}")
     return applied
+
+def sample_wave_block_faces(ir, wave, active=None):
+    """PURE: {env_slot: {block: record}} for this wave's block faces; cached on ``ir``.
+
+    Runs AFTER sample_wave_task_letters, because the front and back quads show each block's
+    letter as randomize_task_letters chose it. The eligible blocks are exactly the glyph swap's:
+    an authored glyph that resolves and an asset from the one library whose atlas this describes.
+    """
+    ir.block_faces_sampled = {}
+    if not getattr(ir, "block_faces", False):
+        return {}
+    from . import block_faces as _bf
+    from . import glyphs as _glyphs
+
+    active = list(range(len(wave))) if active is None else list(active)
+    assets = getattr(ir, "glyph_assets", None)
+    if assets is None:
+        assets = ir.glyph_assets = _glyph_asset_paths(getattr(ir, "job", None))
+    swapped = getattr(ir, "glyphs_sampled", None) or {}
+    names_by_slot, letters_by_slot = {}, {}
+    for i in active:
+        names = sorted(n for n in {str(k) for k in (wave[i].get("objects") or {})}
+                       if _glyphs.authored_glyph(n) is not None
+                       and _glyphs.library_supported(assets.get(n)))
+        names_by_slot[i] = names
+        letters_by_slot[i] = {n: (swapped.get(i) or {}).get(n) or _glyphs.authored_glyph(n)
+                              for n in names}
+    seed = int(getattr(ir, "rseed", ir.rseed_base))     # rseed includes prob_salt
+    ir.block_faces_sampled, fell_back = _bf.sample_wave_faces(
+        wave, active, names_by_slot, letters_by_slot, seed, ir.block_faces_spec)
+    if fell_back and not getattr(ir, "_logged_faces_fallback", False):
+        ir._logged_faces_fallback = True
+        print(f"[render] randomize_block_faces: a scene needs more symbol faces than the "
+              f"{len(_bf.SYMBOLS)} symbols, so symbols.exclusive fell back to drawing with "
+              f"replacement in env slot(s) {fell_back}")
+    return ir.block_faces_sampled
+
+
+def apply_wave_block_faces(ir, wave, active=None):
+    """PUBLIC: write this wave's faces onto the scene, before the RTX warm-up.
+
+    Idempotent, like the glyph applier: ``st`` is rebuilt from the AUTHORED value every time, so
+    a second call in the same wave rewrites the same values and rotations never compound.
+    """
+    ir.block_faces_applied = {}
+    if not getattr(ir, "block_faces", False):
+        return {}
+    from . import block_faces as _bf
+
+    asg = getattr(ir, "block_faces_sampled", None)
+    if not asg:
+        asg = sample_wave_block_faces(ir, wave, active)
+    if asg:
+        ir.block_faces_applied = _bf.apply_wave_faces(asg, ir.block_faces_spec)
+    return ir.block_faces_applied
+
 
 def sample_wave_block_colors(ir, wave, active=None):
     """PUBLIC: draw this wave's cuboid colours; cache on `ir`. Pure -- touches no prims.
@@ -701,7 +771,7 @@ def apply_wave_block_colors(ir, wave, active=None):
 
 def apply_wave_cameras(ir, sim, wave, active, *, dt, camera_base="scene",
                        cam_base_pose=None, cam_base_K=None, rtx_warmup_frames=1):
-    """Seat this wave's cameras: prender, optional re-base onto the recorded pose, per-episode
+    """Seat this wave's cameras: pre-render, optional re-base onto the recorded pose, per-episode
     offsets + FOV, then RTX warm-up. Moved verbatim out of render's frame loop at t==0.
 
     apply_wave() deliberately does NOT touch cameras, so this is the other half of "randomize this
@@ -719,15 +789,14 @@ def apply_wave_cameras(ir, sim, wave, active, *, dt, camera_base="scene",
     """
     if not ir.randomize_cams:
         return None
-    sim.sim.render()
-    sim.scene.update(dt)
+    _cam.render_frame(sim, dt)
 
     data_bases = None
     if camera_base == "data" and ir.rand_static:
         arts = getattr(sim.scene, "articulations", None) or {}
         rob = next(iter(arts.values()), None)
         try:
-            root = rob.data.root_state_w[:, :7] if rob is not None else None
+            root = rob.data.root_pose_w.torch if rob is not None else None
         except Exception:                                     # noqa: BLE001
             root = None
         if root is None:
@@ -752,15 +821,14 @@ def apply_wave_cameras(ir, sim, wave, active, *, dt, camera_base="scene",
                           f"recorded pose ({d * 1000:.2f} mm from cfg.offset)")
 
     _apply_camera_local_offsets(ir.randomize_cams, wave, active, ir.ep_offsets, ir.device,
-                                data_bases=data_bases)
+                                data_bases=data_bases, env_origins=sim.scene.env_origins)
     _apply_episode_camera_fov(ir.randomize_cams, wave, active, ir.ep_offsets, ir.device,
                               base_K=cam_base_K, camera_base=camera_base)
-    # Same prender window as the camera DR: the RTX warm-up below must see the final
+    # Same pre-render window as the camera DR: the RTX warm-up below must see the final
     # framing AND the final glyphs, or the first frames carry the previous wave's letters.
     apply_wave_task_letters(ir, wave, active)
     for _ in range(max(1, rtx_warmup_frames)):
-        sim.sim.render()
-        sim.scene.update(dt)
+        _cam.render_frame(sim, dt, force=True)
     return data_bases
 
 def apply_wave(ir, sim, wave, active=None):

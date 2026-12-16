@@ -33,10 +33,10 @@ class ColorOnlyBlocksTableSceneConfig(BaseSceneConfig):
     camera_cfgs = dict(
         front_camera=TiledCameraCfg(
             prim_path="{ENV_REGEX_NS}/FrontCamera",
-            update_period=0.04,
+            update_period=0.0,  # every render; 0.04 skipped every other frame (float32 clock)
             height=360,
             width=640,
-            data_types=["rgb", "distance_to_image_plane", "instance_segmentation_fast", "semantic_segmentation"],
+            data_types=["rgb", "distance_to_image_plane", "instance_id_segmentation_fast", "semantic_segmentation"],
             spawn=sim_utils.PinholeCameraCfg(
                 focal_length=30.0,
                 focus_distance=400.0,
@@ -51,10 +51,10 @@ class ColorOnlyBlocksTableSceneConfig(BaseSceneConfig):
         ),
         left_camera=TiledCameraCfg(
             prim_path="{ENV_REGEX_NS}/LeftCamera",
-            update_period=0.04,
+            update_period=0.0,  # every render; 0.04 skipped every other frame (float32 clock)
             height=360,
             width=640,
-            data_types=["rgb", "distance_to_image_plane", "instance_segmentation_fast", "semantic_segmentation"],
+            data_types=["rgb", "distance_to_image_plane", "instance_id_segmentation_fast", "semantic_segmentation"],
             spawn=sim_utils.PinholeCameraCfg(
                 focal_length=2.12,
                 focus_distance=0.6,

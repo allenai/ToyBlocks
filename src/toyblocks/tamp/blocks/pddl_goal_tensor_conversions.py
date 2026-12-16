@@ -14,9 +14,11 @@ they are intentionally omitted from :data:`SUPPORTED_GOAL_PREDICATES`.
 
 from __future__ import annotations
 
+import contextlib
 import re
-from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterator, NamedTuple, Sequence
 
+import numpy as np
 import torch
 
 from toyblocks.tamp.blocks.goal_predicates import SUPPORTED_GOAL_PREDICATES
@@ -51,9 +53,7 @@ def filter_goal_atoms(goal_preds: list[dict]) -> list[dict]:
 # --- Constants aligned with src/toyblocks/tamp/blocks/predicates/*.py (cube width 0.045) ---
 _CUBE = 0.045
 _ON_XY_TOL = 0.02
-_ON_DZ_MAX = 0.06
-_ON_LRFB_OFFSET = 0.02  # on_left, on_right, on_back
-_ON_FRONT_OFFSET = 0.005
+_ON_DZ_MAX = 0.09  # vecgen datagen on() (symbolic/predicates.py ON_DZ_MAX)
 _ADJACENCY_GAP = 0.005  # predicates/next_to.py ADJACENCY_GAP, on_right's gap
 _ON_TABLE_TOL = 0.02  # tolerance only; table/block extents are read from spawned geometry
 # predicates/ori_of.py check_face_up → check_quat(..., yaw_tol_deg=..., axis_tol_deg=...)
@@ -105,6 +105,12 @@ ORI_QUATERNIONS: dict[str, tuple[float, float, float, float]] = {
 }
 
 
+def _sim_quat_wxyz(q_xyzw: torch.Tensor) -> torch.Tensor:
+    """A sim (Isaac Lab 3, xyzw) quaternion reordered to the wxyz of :data:`ORI_QUATERNIONS`."""
+    # Slices, not a list index: a list index is copied to the device on every call.
+    return torch.cat((q_xyzw[..., 3:4], q_xyzw[..., 0:3]), dim=-1)
+
+
 def _expand_pose_to_envs(env: BaseEnv, pose: torch.Tensor) -> torch.Tensor:
     """Ensure pose is (num_envs, 7)."""
     if pose.ndim == 1:
@@ -119,6 +125,13 @@ def resolve_root_pose_w(env: BaseEnv, name: str) -> torch.Tensor:
     World-frame root pose (pos + quat), shape ``(num_envs, 7)``.
     Table PDDL names (``table1``, …) fall back to scene entity ``table`` when present.
     """
+    scope = active_goal_eval_scope(env)
+    if scope is not None:
+        return scope.memo(("root_pose", name), lambda: _resolve_root_pose_w(env, name))
+    return _resolve_root_pose_w(env, name)
+
+
+def _resolve_root_pose_w(env: BaseEnv, name: str) -> torch.Tensor:
     candidates = [name]
     if name.lower().startswith("table") and name != "table":
         candidates.append("table")
@@ -167,7 +180,7 @@ def resolve_root_vel_w(env: BaseEnv, name: str) -> torch.Tensor:
     Mirrors :func:`resolve_root_pose_w` but reads ``root_state_w[:, 7:13]``. Only
     magnitudes are used downstream, so the world frame is sufficient.
     """
-    return env.scene[name].data.root_state_w[:, 7:13]
+    return env.scene[name].data.root_state_w.torch[:, 7:13]
 
 
 def set_success_gate_skip_gripper_open(env: Any, skip: bool = True) -> None:
@@ -216,7 +229,7 @@ def _goal_ori_of_upside_down(
     obj_n, face = args[0], args[1]
     if face not in ORI_QUATERNIONS:
         return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
-    q_cur = resolve_root_pose_w(env, obj_n)[:, 3:7]
+    q_cur = _sim_quat_wxyz(resolve_root_pose_w(env, obj_n)[:, 3:7])
     w, x, y, z = ORI_QUATERNIONS[face]
     # (0, 1, 0, 0) * (w, x, y, z): R_x(180) applied in the world frame.
     exp = torch.tensor((-x, w, -z, y), device=env.device, dtype=q_cur.dtype).expand_as(q_cur)
@@ -235,8 +248,10 @@ def front_camera_pixels(env: BaseEnv, points_w: torch.Tensor) -> torch.Tensor:
     from isaaclab.utils import math as math_utils
 
     cam = env.scene.sensors[_FRONT_CAMERA_SENSOR].data
-    p = math_utils.quat_apply_inverse(cam.quat_w_world, points_w - cam.pos_w)
-    k = cam.intrinsic_matrices
+    # Isaac Lab 3 camera data may be ProxyArray (RTX renderer) or tensors; both sim-convention
+    # (x, y, z, w) quaternions, as isaaclab.utils.math expects.
+    quat_w, pos_w, k = (getattr(x, "torch", x) for x in (cam.quat_w_world, cam.pos_w, cam.intrinsic_matrices))
+    p = math_utils.quat_apply_inverse(quat_w, points_w - pos_w)
     u = k[:, 0, 0] * (-p[:, 1]) / p[:, 0] + k[:, 0, 2]
     v = k[:, 1, 1] * (-p[:, 2]) / p[:, 0] + k[:, 1, 2]
     return torch.stack([u, v], dim=-1)
@@ -286,7 +301,7 @@ def goal_settle_terms(env: BaseEnv, object_names: Sequence[str]) -> GoalSettleTe
     else:
         art = env.robot.articulation
         ids, _ = art.find_joints([_GRIPPER_JOINT_NAME])
-        finger = art.data.joint_pos[:, ids[0]]
+        finger = art.data.joint_pos.torch[:, ids[0]]
         gripper_open = finger < _GRIPPER_OPEN_BELOW
     return GoalSettleTerms(lin=lin, ang=ang, finger=finger, settled=settled, gripper_open=gripper_open)
 
@@ -322,11 +337,15 @@ def _quat_close_batched(
     axis_tol_deg: float = _ORI_OF_AXIS_TOL_DEG,
     eps: float = 1e-8,
 ) -> torch.Tensor:
-    """Same geometry as tmp3.quat_utils.check_quat; batched (N, 4) quaternions wxyz."""
+    """Same geometry as tmp3.quat_utils.check_quat; batched (N, 4) quaternions wxyz.
+
+    Isaac Lab 3's ``isaaclab.utils.math`` takes xyzw, so both are reordered before use."""
     from isaaclab.utils import math as math_utils
 
     q_cur = q_cur / (q_cur.norm(dim=-1, keepdim=True) + eps)
     q_tgt = q_tgt / (q_tgt.norm(dim=-1, keepdim=True) + eps)
+    q_cur = torch.cat((q_cur[..., 1:4], q_cur[..., 0:1]), dim=-1)
+    q_tgt = torch.cat((q_tgt[..., 1:4], q_tgt[..., 0:1]), dim=-1)
     q_err = math_utils.quat_mul(q_cur, math_utils.quat_inv(q_tgt))
     q_err = math_utils.quat_unique(q_err)
     aa = math_utils.axis_angle_from_quat(q_err)
@@ -367,8 +386,13 @@ def goal_on_table(env: BaseEnv, args: tuple[str, ...]) -> torch.Tensor:
     block = resolve_asset(env, block_n)
     table = resolve_asset(env, table_n)
 
-    tc = cube_corner_points(table)  # (num_envs, 8, 3) world frame
-    bc = cube_corner_points(block)
+    scope = active_goal_eval_scope(env)
+    if scope is not None:
+        tc = scope.memo(("corners", table_n), lambda: cube_corner_points(table))
+        bc = scope.memo(("corners", block_n), lambda: cube_corner_points(block))
+    else:
+        tc = cube_corner_points(table)  # (num_envs, 8, 3) world frame
+        bc = cube_corner_points(block)
     table_top_z = tc[..., 2].amax(dim=1)
     block_bottom_z = bc[..., 2].amin(dim=1)
     tmin = tc.amin(dim=1)  # world x/y/z lower corner
@@ -413,28 +437,32 @@ def _bbox_extents(env: BaseEnv, name: str) -> torch.Tensor:
     return (bbox[:, 1] - bbox[:, 0]).to(device=env.device, dtype=torch.float32)
 
 
+def _goal_on_side(env: BaseEnv, args: tuple[str, ...], side: str) -> torch.Tensor:
+    """(on_<side> a b): a flush on that side of b in b's edge frame, half a + half b + 5 mm
+    apart within 1 cm, offset across by at most 1 cm, bottom faces level within 1 cm (spawned
+    bounding boxes); the same rule as vecgen datagen (:mod:`toyblocks.vecgen.symbolic.sides`)."""
+    from toyblocks.vecgen.symbolic.sides import side_satisfied
+
+    pa, pb = resolve_root_pose_w(env, args[0]), resolve_root_pose_w(env, args[1])
+    pa = torch.cat((pa[:, :3], _sim_quat_wxyz(pa[:, 3:7])), dim=-1)
+    pb = torch.cat((pb[:, :3], _sim_quat_wxyz(pb[:, 3:7])), dim=-1)
+    return side_satisfied(pa, pb, _bbox_extents(env, args[0]), _bbox_extents(env, args[1]), side)
+
+
 def goal_on_left(env: BaseEnv, args: tuple[str, ...]) -> torch.Tensor:
-    dist = torch.tensor((_CUBE + _CUBE) / 2.0 + _ON_LRFB_OFFSET, device=env.device, dtype=torch.float32)
-    return _goal_pair_axis_aligned(env, args, axis_sep=1, align_axes=(0, 2), distance=dist, sep_atol=0.01, align_atols=(0.04, 0.01))
+    return _goal_on_side(env, args, "left")
 
 
 def goal_on_right(env: BaseEnv, args: tuple[str, ...]) -> torch.Tensor:
-    """(on_right a b) — mirrors predicates/on_right.py: |dy| = half(a) + half(b) + 5 mm gap
-    (spawned bounding boxes, the spacing on_right is sampled and pushed to) within 0.03,
-    x within 0.04, z within 0.02. A fixed 6.5 cm (+-1 cm) like on_left would reject every
-    on_right a 4 cm block is sampled or pushed into (4.5 cm apart)."""
-    dist = (_bbox_extents(env, args[0])[:, 1] + _bbox_extents(env, args[1])[:, 1]) / 2.0 + _ADJACENCY_GAP
-    return _goal_pair_axis_aligned(env, args, axis_sep=1, align_axes=(0, 2), distance=dist, sep_atol=0.03, align_atols=(0.04, 0.02))
+    return _goal_on_side(env, args, "right")
 
 
 def goal_on_back(env: BaseEnv, args: tuple[str, ...]) -> torch.Tensor:
-    dist = torch.tensor((_CUBE + _CUBE) / 2.0 + _ON_LRFB_OFFSET, device=env.device, dtype=torch.float32)
-    return _goal_pair_axis_aligned(env, args, axis_sep=0, align_axes=(1, 2), distance=dist, sep_atol=0.01, align_atols=(0.04, 0.01))
+    return _goal_on_side(env, args, "back")
 
 
 def goal_on_front(env: BaseEnv, args: tuple[str, ...]) -> torch.Tensor:
-    dist = torch.tensor((_CUBE + _CUBE) / 2.0 + _ON_FRONT_OFFSET, device=env.device, dtype=torch.float32)
-    return _goal_pair_axis_aligned(env, args, axis_sep=0, align_axes=(1, 2), distance=dist, sep_atol=0.01, align_atols=(0.04, 0.01))
+    return _goal_on_side(env, args, "front")
 
 
 def goal_next_to(env: BaseEnv, args: tuple[str, ...]) -> torch.Tensor:
@@ -458,7 +486,7 @@ def goal_ori_of(
     if face not in ORI_QUATERNIONS:
         return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
     pose = resolve_root_pose_w(env, obj_n)
-    q_cur = pose[:, 3:7]
+    q_cur = _sim_quat_wxyz(pose[:, 3:7])
     exp = torch.tensor(ORI_QUATERNIONS[face], device=env.device, dtype=q_cur.dtype).expand_as(q_cur)
     return _quat_close_batched(q_cur, exp, yaw_tol_deg=yaw_tol_deg)
 
@@ -517,7 +545,17 @@ assert frozenset(TENSOR_GOAL_DISPATCH.keys()) == SUPPORTED_GOAL_PREDICATES, (
 
 
 def batched_goal_conjunct(env: BaseEnv, pred_name: str, args: tuple[str, ...]) -> torch.Tensor:
-    """Evaluate one goal literal; returns bool tensor ``(num_envs,)``."""
+    """Evaluate one goal literal; returns bool tensor ``(num_envs,)``.
+
+    Inside :func:`goal_eval_scope` each literal is computed once for every env and reused.
+    """
+    scope = active_goal_eval_scope(env)
+    if scope is not None:
+        return scope.conjunct(pred_name, tuple(args))
+    return _batched_goal_conjunct(env, pred_name, args)
+
+
+def _batched_goal_conjunct(env: BaseEnv, pred_name: str, args: tuple[str, ...]) -> torch.Tensor:
     key = pred_name.lower()
     fn = TENSOR_GOAL_DISPATCH.get(key)
     if fn is None:
@@ -534,6 +572,187 @@ def batched_goal_conjunct(env: BaseEnv, pred_name: str, args: tuple[str, ...]) -
             ok = ok | _goal_ori_of_upside_down(env, args, yaw_tol_deg=yaw_tol_deg)
         return ok
     return fn(env, args)
+
+
+# ---------------------------------------------------------------------------
+# Frozen-state scope: one evaluation of the scene for every env
+# ---------------------------------------------------------------------------
+_SCOPE_ATTR = "_goal_eval_scope"
+_ORI_LABELS: tuple[str, ...] = tuple(ORI_QUATERNIONS)
+
+
+class _GoalEvalScope:
+    """Goal literals, poses and corner points of one frozen sim state, for all envs.
+
+    ``on`` / ``clear`` / ``ori_of`` over the scene's rigid objects come from one pairwise
+    (``on``) and one all-orientations (``ori_of``) pass; per-env callers read one host
+    copy instead of syncing a GPU tensor per literal per env. Values equal the
+    per-literal functions' elementwise.
+    """
+
+    def __init__(self, env: Any) -> None:
+        self.env = env
+        self._memo: dict[tuple, Any] = {}
+        self._names: list[str] = list(env.scene.rigid_objects.keys())
+        self._index: dict[str, int] = {n: i for i, n in enumerate(self._names)}
+
+    def memo(self, key: tuple, fn: Callable[[], Any]) -> Any:
+        if key not in self._memo:
+            self._memo[key] = fn()
+        return self._memo[key]
+
+    # -- pairwise / all-orientation tables (num_envs, R, R) and (num_envs, R, 24) --
+    def _poses(self) -> torch.Tensor:
+        return self.memo(
+            ("poses",),
+            lambda: torch.stack([resolve_root_pose_w(self.env, n) for n in self._names], dim=1),
+        )
+
+    def _on(self) -> torch.Tensor:
+        def build() -> torch.Tensor:
+            p = self._poses()[..., :3]
+            top, bot = p.unsqueeze(2), p.unsqueeze(1)  # [e, top, bot]
+            dx = torch.abs(top[..., 0] - bot[..., 0])
+            dy = torch.abs(top[..., 1] - bot[..., 1])
+            dz = top[..., 2] - bot[..., 2]
+            return (dx <= _ON_XY_TOL) & (dy <= _ON_XY_TOL) & (dz > 0.0) & (dz <= _ON_DZ_MAX)
+
+        return self.memo(("on_pairs",), build)
+
+    def _clear(self) -> torch.Tensor:
+        def build() -> torch.Tensor:
+            on = self._on()
+            eye = torch.eye(on.shape[1], dtype=torch.bool, device=on.device)
+            return ~(on & ~eye).any(dim=1)  # nothing (but itself) on top of each object
+
+        return self.memo(("clear_all",), build)
+
+    def _ori(self, yaw_tol_deg: float, symmetric: bool) -> torch.Tensor:
+        def build() -> torch.Tensor:
+            q = _sim_quat_wxyz(self._poses()[..., 3:7])  # (E, R, 4)
+            e, r = q.shape[:2]
+            tgt = torch.tensor(
+                [ORI_QUATERNIONS[k] for k in _ORI_LABELS], device=q.device, dtype=q.dtype
+            )  # (24, 4)
+            k = tgt.shape[0]
+            q_flat = q.unsqueeze(2).expand(e, r, k, 4).reshape(-1, 4)
+            ok = _quat_close_batched(
+                q_flat, tgt.expand(e, r, k, 4).reshape(-1, 4), yaw_tol_deg=yaw_tol_deg
+            ).view(e, r, k)
+            sym = [bool(_UPSIDE_DOWN_SYMMETRIC_GLYPH.match(n)) for n in self._names]
+            if symmetric and any(sym):
+                w, x, y, z = tgt.unbind(-1)
+                ud = torch.stack((-x, w, -z, y), dim=-1)  # R_x(180) in the world frame
+                ok_ud = _quat_close_batched(
+                    q_flat, ud.expand(e, r, k, 4).reshape(-1, 4), yaw_tol_deg=yaw_tol_deg
+                ).view(e, r, k)
+                mask = torch.tensor(sym, device=q.device).view(1, r, 1)
+                ok = ok | (ok_ud & mask)
+            return ok
+
+        return self.memo(("ori_all", yaw_tol_deg, symmetric), build)
+
+    def _tabled(self) -> bool:
+        """Whether every rigid object has a pose (else literals fall back one by one)."""
+
+        def probe() -> bool:
+            try:
+                self._poses()
+            except (KeyError, ValueError, RuntimeError):
+                return False
+            return True
+
+        return self.memo(("tabled",), probe)
+
+    def _fast(self, key: str, args: tuple[str, ...]) -> Callable[[], torch.Tensor] | None:
+        """The table lookup for ``(key args)``, or None when the literal is not tabled."""
+        if not self._tabled():
+            return None
+        idx = self._index
+        if key == "on" and len(args) == 2 and args[0] in idx and args[1] in idx:
+            i, j = idx[args[0]], idx[args[1]]
+            return lambda: self._on()[:, i, j]
+        if key == "clear" and len(args) == 1 and args[0] in idx:
+            j = idx[args[0]]
+            return lambda: self._clear()[:, j]
+        if key == "ori_of" and len(args) == 2 and args[0] in idx and args[1] in ORI_QUATERNIONS:
+            i, k = idx[args[0]], _ORI_LABELS.index(args[1])
+            tol, sym = self._ori_settings()
+            return lambda: self._ori(tol, sym)[:, i, k]
+        return None
+
+    def _ori_settings(self) -> tuple[float, bool]:
+        return (
+            float(getattr(self.env, _GOAL_ORI_OF_YAW_TOL_ATTR, _ORI_OF_YAW_TOL_DEG)),
+            bool(getattr(self.env, _SYMMETRIC_GLYPH_ORI_OF_ATTR, False)),
+        )
+
+    def conjunct(self, pred_name: str, args: tuple[str, ...]) -> torch.Tensor:
+        key = pred_name.lower()
+        fast = self._fast(key, args)
+        cache_key = ("lit", key, args, self._ori_settings() if key == "ori_of" else None)
+        if fast is not None:
+            return self.memo(cache_key, fast)
+        return self.memo(cache_key, lambda: _batched_goal_conjunct(self.env, pred_name, args))
+
+    def conjunct_host(self, pred_name: str, args: tuple[str, ...]) -> np.ndarray:
+        """``(num_envs,)`` bool on the host; tabled literals share one copy per table."""
+        key = pred_name.lower()
+        idx = self._index if self._tabled() else {}
+        if key == "on" and len(args) == 2 and args[0] in idx and args[1] in idx:
+            on = self.memo(("host", "on"), lambda: self._on().cpu().numpy())
+            return on[:, idx[args[0]], idx[args[1]]]
+        if key == "clear" and len(args) == 1 and args[0] in idx:
+            clear = self.memo(("host", "clear"), lambda: self._clear().cpu().numpy())
+            return clear[:, idx[args[0]]]
+        if key == "ori_of" and len(args) == 2 and args[0] in idx and args[1] in ORI_QUATERNIONS:
+            tol, sym = self._ori_settings()
+            ori = self.memo(("host", "ori", tol, sym), lambda: self._ori(tol, sym).cpu().numpy())
+            return ori[:, idx[args[0]], _ORI_LABELS.index(args[1])]
+        return self.memo(
+            ("host", "lit", key, args, self._ori_settings() if key == "ori_of" else None),
+            lambda: self.conjunct(pred_name, args).cpu().numpy(),
+        )
+
+    def root_pose_host(self, name: str) -> np.ndarray:
+        return self.memo(("host", "root_pose", name), lambda: resolve_root_pose_w(self.env, name).cpu().numpy())
+
+
+def active_goal_eval_scope(env: Any) -> _GoalEvalScope | None:
+    """The scope opened by :func:`goal_eval_scope` on ``env``, if any."""
+    return getattr(env, _SCOPE_ATTR, None)
+
+
+@contextlib.contextmanager
+def goal_eval_scope(env: Any) -> Iterator[None]:
+    """Treat ``env``'s sim state as frozen for the block: goal literals, poses and corner
+    points are computed once for every env and reused. Nothing may write to or step the
+    sim inside it. Re-entrant (an inner scope reuses the outer one)."""
+    if active_goal_eval_scope(env) is not None:
+        yield
+        return
+    setattr(env, _SCOPE_ATTR, _GoalEvalScope(env))
+    try:
+        yield
+    finally:
+        setattr(env, _SCOPE_ATTR, None)
+
+
+def goal_conjunct_holds(env: Any, env_index: int, pred_name: str, args: Sequence[str]) -> bool:
+    """``(pred args)`` in one env: a host lookup inside :func:`goal_eval_scope`, otherwise
+    :func:`batched_goal_conjunct` indexed at ``env_index``."""
+    scope = active_goal_eval_scope(env)
+    if scope is not None:
+        return bool(scope.conjunct_host(pred_name, tuple(args))[env_index])
+    return bool(batched_goal_conjunct(env, pred_name, tuple(args))[env_index])
+
+
+def root_pose_host(env: Any, name: str) -> np.ndarray:
+    """:func:`resolve_root_pose_w` for every env as a host array ``(num_envs, 7)``."""
+    scope = active_goal_eval_scope(env)
+    if scope is not None:
+        return scope.root_pose_host(name)
+    return resolve_root_pose_w(env, name).cpu().numpy()
 
 
 def assert_goal_atoms_supported(goal_atoms: list[dict]) -> None:

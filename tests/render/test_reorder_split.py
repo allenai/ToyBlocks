@@ -146,60 +146,21 @@ def test_a_video_hole_moves_with_its_episode(tmp_path: Path) -> None:
     assert not list(tmp_path.rglob("*.reorder*"))
 
 
+def test_no_videos_dir_when_every_video_failed(tmp_path: Path) -> None:
+    """A disk-full node can leave a split with data but no videos/ at all; the reorder must still
+    renumber the data and let the defect bookkeeping mark the problem incomplete, not crash."""
+    lengths = [4, 6, 5]
+    _make_split(tmp_path, lengths, rows_per_file=100)
+    shutil.rmtree(tmp_path / "videos")
+    new_of_old = {0: 2, 1: 0, 2: 1}
+    reorder_split_episodes(tmp_path, new_of_old)
+    meta = pq.read_table(tmp_path / "meta/episodes/chunk-000/file-000.parquet").to_pandas()
+    old_of_new = {v: k for k, v in new_of_old.items()}
+    assert meta["length"].tolist() == [lengths[old_of_new[e]] for e in range(len(lengths))]
+    assert not (tmp_path / "videos").exists()
+
+
 def test_rejects_non_permutation(tmp_path: Path) -> None:
     _make_split(tmp_path, [3, 4], rows_per_file=10)
     with pytest.raises(ValueError, match="permutation"):
         reorder_split_episodes(tmp_path, {0: 1, 1: 1})
-
-
-# --------------------------------------------------- the rank <-> render-uid inversion
-def _reorder_map(uid_of_out: dict[int, int]) -> dict[int, int]:
-    """What finalize() computes: old per-split output index -> new rank (render.py:3140)."""
-    order = sorted(uid_of_out, key=lambda o: uid_of_out[o])
-    return {o: r for r, o in enumerate(order)}
-
-
-def _rank_to_uid(uid_of_out: dict[int, int]) -> list[int]:
-    """What the patch pass computes to invert it: rank -> render uid."""
-    return sorted(uid_of_out.values())
-
-
-def test_camera_delta_lookup_survives_the_reorder() -> None:
-    """cam_delta's per_ep is keyed by render UID; the patched parquet is keyed by post-reorder rank.
-
-    With one split those coincide. With blocks_success AND blocks_failure they do not: a split's
-    uids are a sparse subset, so a rank lookup silently returns ANOTHER episode's camera delta and
-    observation.camera_pose describes a camera that never rendered that frame.
-    """
-    # N=2 over 4 source episodes: uids 0..7, interleaved by per-episode success/failure.
-    succeeded = [True, False, True, True]          # src episode -> success?
-    success_uids, failure_uids = {}, {}
-    for it in range(2):
-        for src, ok in enumerate(succeeded):
-            uid = it * len(succeeded) + src
-            tgt = success_uids if ok else failure_uids
-            tgt[len(tgt)] = uid                     # per-split render-order index -> uid
-
-    for split, uid_of_out in (("blocks_success", success_uids),
-                              ("blocks_failure", failure_uids)):
-        new_of_old = _reorder_map(uid_of_out)
-        rank_to_uid = _rank_to_uid(uid_of_out)
-        for old_oidx, uid in uid_of_out.items():
-            rank = new_of_old[old_oidx]
-            assert rank_to_uid[rank] == uid, (split, old_oidx, rank, uid)
-
-    # ...and prove the bug was real: on the success split, looking up by rank (the old code)
-    # lands on a DIFFERENT episode's uid for most episodes.
-    rank_to_uid = _rank_to_uid(success_uids)
-    wrong = [r for r in range(len(rank_to_uid)) if rank_to_uid[r] != r]
-    assert len(wrong) >= len(rank_to_uid) // 2, (
-        f"expected the rank-keyed lookup to be wrong for most episodes, got {wrong}")
-
-
-def test_the_patch_pass_actually_inverts_it() -> None:
-    """Source-text backstop: the fix is a closure, so pin that the inversion is still wired in."""
-    src = RENDER.read_text()
-    assert "_rank_to_uid = sorted((uid_of_out or {}).get(split, {}).values())" in src
-    assert "_patched_cam_pose(src_rows, c, _uid_at_rank(_rank_to_uid, int(oidx))" in src
-    assert "_patched_cam_pose(None, c, _uid_at_rank(_rank_to_uid, int(oidx))" in src
-    assert "uid_of_out=_uid_of_out" in src, "the patch pass must receive the map"

@@ -24,7 +24,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/eval/_common.sh
 source "${SCRIPT_DIR}/_common.sh"
 
-# DATASET_PATH has no repo default (it is machine-specific), and without it the queue
+# DATASET_PATH has no repo default (a per-user path), and without it the queue
 # is silently skipped and codegen runs against an empty task slug.
 if [ -z "$PDDL_PROBLEM_FILE" ] && [ -z "$DATASET_PATH" ]; then
   echo "DATASET_PATH (or PDDL_PROBLEM_FILE) is required; set it in scripts/eval/_common.sh or export it" >&2
@@ -166,8 +166,8 @@ run_eval() {
     ${ROBOT_ID:+--env-cfg.robot-id "$ROBOT_ID"} \
     ${SCENE_PRESET:+--env-cfg.scene-preset-id "$SCENE_PRESET"} \
     --env-cfg.episode-length-s "$EPISODE_LENGTH_S" \
-    --env-cfg.num-renders-on-reset 4 \
-    --control_mode arm_joint_gripper_binary \
+    --env-cfg.num-rerenders-on-reset 4 \
+    ${CONTROL_MODE:+--control_mode "${CONTROL_MODE}"} \
     --obs_mode rgb+state \
     --obs_transform "$OBS_TRANSFORM" \
     ${CENTER_CROP_RATIO:+--center_crop_ratio "$CENTER_CROP_RATIO"} \
@@ -175,8 +175,6 @@ run_eval() {
     ${SYNC_ACTION_CHUNKS:+--sync_action_chunks} \
     --num_envs "$num_envs" \
     --track_metrics \
-    --save_sensor_obs_video \
-    --save_video_all_envs \
     $FIRST_BATCH_ARG \
     --device cuda:0 \
     "${oracle_arg[@]}"

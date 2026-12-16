@@ -2,9 +2,8 @@
 
 A vectorized datagen group packs several PDDL problems into one env and one execution dir, its
 episodes interleaved across members and tagged by `source_problem`. These tests build such a source
-on disk and check the planner's enumeration, the item plan, the per-item episode selection that
-render.py compiles from it, render.py's job expansion and the render_params record -- all on
-CPU, without Isaac.
+on disk and check the source enumeration, the render command, render.py's job expansion and the
+render_params record -- all on CPU, without Isaac.
 """
 
 import ast
@@ -20,7 +19,7 @@ import pytest
 
 RENDER = Path(__file__).resolve().parents[2] / "scripts" / "render"
 sys.path.insert(0, str(RENDER))
-import completion as bp  # noqa: E402
+import completion  # noqa: E402
 import render_sources as rd  # noqa: E402
 
 GROUP = "problem_grp_problem_declarative_10_a"
@@ -102,8 +101,11 @@ def test_render_command_emits_the_flag() -> None:
     kw = dict(python="py", script="rr.py", src="s", envs_dir=None, out_root="o", flags="f", n=1,
               num_envs=32, assets_paths=[])
     item = {"episode_offset": 0, "max_episodes": 3, "problems": [MEMBERS[0]]}
-    assert "--split_groups" in bp.render_command(item, split_groups=True, **kw)
-    assert "--split_groups" not in bp.render_command(item, **kw)
+    assert "--split_groups" in completion.render_command(item, split_groups=True, **kw)
+    assert "--split_groups" not in completion.render_command(item, **kw)
+    # a video defect fails a member problem; without --split_groups holes stay patchable
+    assert "--fail_on_video_defects" in completion.render_command(item, split_groups=True, **kw)
+    assert "--fail_on_video_defects" not in completion.render_command(item, **kw)
 
 
 def _discover_jobs():
@@ -111,7 +113,8 @@ def _discover_jobs():
     Isaac at import time)."""
     src = (RENDER / "render.py").read_text()
     tree = ast.parse(src)
-    want = {"_is_lerobot_dataset", "_base_problem", "_resolve_env_file", "discover_jobs"}
+    want = {"_is_lerobot_dataset", "_base_problem", "_resolve_env_file", "discover_jobs",
+            "_cap_group_members"}
     nodes = [n for n in tree.body
              if (isinstance(n, ast.FunctionDef) and n.name in want)
              or (isinstance(n, ast.ImportFrom) and n.module == "typing")
@@ -135,6 +138,26 @@ def test_discover_jobs_expands_members(src: Path, tmp_path: Path) -> None:
     assert [Path(d).name for d, _ok in m2["sources"]] == ["blocks_success", "blocks_failure"]
     assert m2["member_episodes"] == {"blocks_success": [1, 4, 7], "blocks_failure": [1]}
     assert "member" not in jobs[0]
+
+
+def test_max_episodes_caps_the_group_not_each_member(src: Path, tmp_path: Path) -> None:
+    """--max_episodes N under --split_groups keeps the GROUP split's first N episodes, the ones an
+    ungrouped run renders, instead of all of every member's."""
+    discover = _discover_jobs()
+    cap = discover.__globals__["_cap_group_members"]
+    jobs = discover(str(src), str(tmp_path / "out"), None, envs_dir=str(tmp_path / "envs"),
+                    split_groups=True)
+    assert cap(jobs, None) is jobs
+    two = cap(jobs, 2)                   # success {0,1} -> m1, m2; failure {0,1} -> m3, m2
+    assert [Path(j["out_dir"]).name for j in two] == [PLAIN] + sorted(MEMBERS)
+    assert [j.get("member_episodes") for j in two[1:]] == [
+        {"blocks_success": [0], "blocks_failure": []},
+        {"blocks_success": [1], "blocks_failure": [1]},
+        {"blocks_success": [], "blocks_failure": [0]}]
+    one = cap(jobs, 1)                   # m2 owns neither split's episode 0: dropped
+    assert [j.get("member") for j in one] == [None, MEMBERS[0], MEMBERS[2]]
+    assert one[0] is jobs[0]             # ungrouped jobs are capped in load_episodes instead
+    assert jobs[2]["member_episodes"] == {"blocks_success": [1, 4, 7], "blocks_failure": [1]}
 
 
 def test_render_params_record_the_member() -> None:

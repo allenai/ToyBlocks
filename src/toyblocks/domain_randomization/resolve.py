@@ -15,7 +15,7 @@ from __future__ import annotations
 import glob
 import json
 import os
-from typing import Dict, List
+from typing import Dict, List, Optional, Tuple
 
 # per-dataset manifest filename render scans for in each subfolder
 SKYBOX_MANIFEST = "dataset.json"
@@ -106,25 +106,49 @@ def resolve_hdri_names(names, dirs) -> List[str]:
     return out
 
 
+def _dataset_dir(d: str) -> Optional[str]:
+    """`d` if it holds SKYBOX_MANIFEST, else its newest version subfolder that does (the
+    get-toyblocks-assets cache layout `<dataset>/<YYYYMMDD>/dataset.json`), else None."""
+    if os.path.isfile(os.path.join(d, SKYBOX_MANIFEST)):
+        return d
+    try:
+        versions = sorted(v for v in os.listdir(d)
+                          if v.isdigit() and os.path.isfile(os.path.join(d, v, SKYBOX_MANIFEST)))
+    except OSError:
+        return None
+    return os.path.join(d, versions[-1]) if versions else None
+
+
 def discover_datasets(root: str) -> Dict[str, dict]:
     """Scan `root`'s immediate subfolders for per-dataset manifests. A subfolder is a dataset iff it
-    contains SKYBOX_MANIFEST ('dataset.json'); the dataset name is the folder name. Returns
+    (or its newest version subfolder) contains SKYBOX_MANIFEST ('dataset.json'); the dataset name is
+    the folder name. A `root` that is itself a dataset folder is that one dataset (named after its
+    parent when the folder is a cache version, e.g. indoor-2018/20260807). Returns
     {folder_name: {"dir": <subfolder>, "sets": {<subset>: [<filename>, ...]}}}."""
     out: Dict[str, dict] = {}
-    try:
-        entries = sorted(os.listdir(root))
-    except OSError:
-        return out
-    for name in entries:
-        d = os.path.join(root, name)
+    root = os.path.normpath(root)
+    candidates: List[Tuple[str, str]] = []
+    own = _dataset_dir(root)
+    if own is not None:
+        name = os.path.basename(root)
+        candidates.append((os.path.basename(os.path.dirname(root)) if name.isdigit() else name, own))
+    else:
+        try:
+            entries = sorted(os.listdir(root))
+        except OSError:
+            return out
+        for name in entries:
+            d = _dataset_dir(os.path.join(root, name))
+            if d is not None:
+                candidates.append((name, d))
+    for name, d in candidates:
         mf = os.path.join(d, SKYBOX_MANIFEST)
-        if os.path.isdir(d) and os.path.isfile(mf):
-            try:
-                data = json.load(open(mf))
-            except Exception as e:
-                print(f"[dr] WARNING skybox: bad manifest {mf}: {e}")
-                continue
-            out[name] = {"dir": d, "sets": data.get("sets", {})}
+        try:
+            data = json.load(open(mf))
+        except Exception as e:
+            print(f"[dr] WARNING skybox: bad manifest {mf}: {e}")
+            continue
+        out[name] = {"dir": d, "sets": data.get("sets", {})}
     return out
 
 
@@ -234,7 +258,7 @@ def resolve_skybox_textures(sky: dict, default_hdri_dirs) -> List[str]:
 def resolve_basename(basename: str, dirs) -> str:
     """Resolve an HDRI *basename* (e.g. 'mosaic_tunnel_2k.hdr', as recorded in render_params) back to
     its full path via the unified multi-root index (first root wins). Used by the render_params
-    render path (values, not yaml). Returns the basename unchanged if not found (caller decides)."""
+    re-render path (values, not yaml). Returns the basename unchanged if not found (caller decides)."""
     if not basename:
         return basename
     if os.path.isabs(basename) and os.path.exists(basename):

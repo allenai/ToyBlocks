@@ -84,6 +84,18 @@ def _project_world_to_pixel(
     return np.array([u, v], dtype=np.float32)
 
 
+def _pixel_to_plane(
+    uv: tuple[float, float], z: float, cam_pos: np.ndarray, R_cw: np.ndarray, intrinsics: Intrinsics
+) -> np.ndarray | None:
+    """Back-project pixel ``uv`` onto the horizontal plane at height ``z`` (None if parallel)."""
+    fx, fy, cx, cy = intrinsics
+    ray = R_cw.T @ np.array([(uv[0] - cx) / fx, (uv[1] - cy) / fy, 1.0])
+    if abs(ray[2]) < 1e-9:
+        return None
+    t = (z - cam_pos[2]) / ray[2]
+    return None if t <= 0 else cam_pos + t * ray
+
+
 # ---------------------------------------------------------------------------
 # Table geometry defaults (BlocksSceneCfg)
 # ---------------------------------------------------------------------------
@@ -92,6 +104,7 @@ _TABLE_TOP_Z = -0.035 + 0.025  # table pos z + half-height of 0.05 visual
 _REACHABLE_X_MIN, _REACHABLE_X_MAX = 0.25, 0.75
 _REACHABLE_Y_MIN, _REACHABLE_Y_MAX = -0.35, 0.35
 _MIN_CLEARANCE = 0.08
+_CUBE_SIDE = 0.045  # nominal cube width; a table block's centre is half of it above the top
 
 _DEFAULT_IGNORED_HL_ACTIONS = frozenset(
     {"init", "move_to", "nudge", "stop", "STOP", "done", "reach-goal"}
@@ -102,6 +115,31 @@ _DEFAULT_IGNORED_HL_ACTIONS = frozenset(
 _EVALUABLE_PREDICATES = frozenset(
     {"on", "on_table", "ori_of", "on_right", "on_front", "on_back", "on_left", "next_to"}
 )
+
+
+#: Domain actions vecgen never executes (vecgen ``symbolic.programs.UNSUPPORTED``), so no
+#: LL checkpoint saw them: ``push_to_right`` / ``push_next_to`` would otherwise win FF's plan
+#: over ``push_align_<side>`` for an ``on_<side>`` goal.
+_UNPLANNED_ACTIONS = frozenset({"push_to_right", "push_next_to"})
+
+
+def _drop_actions(domain_text: str, names: frozenset[str]) -> str:
+    """``domain_text`` without the ``(:action <name> ...)`` blocks of ``names``."""
+    out: list[str] = []
+    i = 0
+    for m in re.finditer(r"\(:action\s+(\S+)", domain_text):
+        if m.group(1).lower() not in names or m.start() < i:
+            continue
+        depth, j = 0, m.start()
+        while j < len(domain_text):
+            depth += {"(": 1, ")": -1}.get(domain_text[j], 0)
+            j += 1
+            if depth == 0:
+                break
+        out.append(domain_text[i:m.start()])
+        i = j
+    out.append(domain_text[i:])
+    return "".join(out)
 
 
 class _EnvState:
@@ -131,6 +169,9 @@ def _parse_prop(prop_str: str) -> tuple[str, list[str]] | None:
 class OracleHighLevelPolicy:
     """Stateful oracle converting a PDDL plan into per-timestep action strings.
 
+    ``rotate_clearance`` (set by the controller) keeps a table relocation clear of the
+    plan's upcoming rotates with vecgen datagen's rule (see :meth:`_rotate_clear`).
+
     Args:
         domain_file: Path to the PDDL domain file.
         problem_file: Path to the PDDL problem file (shared by all envs).
@@ -143,6 +184,8 @@ class OracleHighLevelPolicy:
             :data:`DEFAULT_ACTION_CONFIG`).
         include_coords: Whether to append pixel coordinates to action strings.
     """
+
+    rotate_clearance: bool = False
 
     def __init__(
         self,
@@ -211,7 +254,7 @@ class OracleHighLevelPolicy:
         sensor = self._scene.sensors.get("front_camera")
         if sensor is not None and hasattr(sensor, "data"):
             try:
-                K = sensor.data.intrinsic_matrices
+                K = getattr(sensor.data.intrinsic_matrices, "torch", sensor.data.intrinsic_matrices)
                 if K.ndim == 3:
                     K = K[0]
                 K_np = K.cpu().numpy().astype(np.float64)
@@ -242,8 +285,9 @@ class OracleHighLevelPolicy:
             from toyblocks.data_annotation.annotation_utils import camera_from_sensor
 
             try:
-                pos_w = sensor.data.pos_w[0].cpu().numpy().astype(np.float64)
-                quat_w = sensor.data.quat_w_world[0].cpu().numpy().astype(np.float64)
+                pos_w = getattr(sensor.data.pos_w, "torch", sensor.data.pos_w)[0].cpu().numpy().astype(np.float64)
+                # Isaac Lab 3 sensor quats are xyzw; camera_from_sensor takes wxyz
+                quat_w = getattr(sensor.data.quat_w_world, "torch", sensor.data.quat_w_world)[0].cpu().numpy().astype(np.float64)[[3, 0, 1, 2]]
                 origin = self._scene.env_origins[0].cpu().numpy().astype(np.float64)
                 cam_pos, R_cw, _ = camera_from_sensor(pos_w - origin, quat_w, np.eye(3))
                 print(
@@ -275,11 +319,15 @@ class OracleHighLevelPolicy:
                 actual_problem_file.write_text(
                     content.replace("(handempty", "(gripper_at_init)\n        (handempty", 1)
                 )
+            actual_domain_file = Path(cwd) / "domain_planned.pddl"
+            actual_domain_file.write_text(
+                _drop_actions(Path(domain_file).read_text(), _UNPLANNED_ACTIONS)
+            )
             res = subprocess.run(
                 [
                     str(ff_binary),
                     "-o",
-                    str(Path(domain_file).resolve()),
+                    str(actual_domain_file),
                     "-f",
                     str(actual_problem_file),
                 ],
@@ -435,11 +483,11 @@ class OracleHighLevelPolicy:
         """``(pred args)`` on the bound env, by the success gate's own check. A check
         that cannot run is not a check that passed: it would advance (or finish) the
         plan without the step happening."""
-        from toyblocks.tamp.blocks.pddl_goal_tensor_conversions import batched_goal_conjunct
+        from toyblocks.tamp.blocks.pddl_goal_tensor_conversions import goal_conjunct_holds
 
         sim = self._simulator
         try:
-            return bool(batched_goal_conjunct(sim.base_env, pred, tuple(args))[sim.env_index])
+            return goal_conjunct_holds(sim.base_env, sim.env_index, pred, tuple(args))
         except Exception as exc:
             key = (pred, type(exc).__name__)
             if key not in self._eval_errors_logged:
@@ -535,7 +583,11 @@ class OracleHighLevelPolicy:
             art = robot._robot
             ee_link = robot._ee_link_id
             ee_idx = ee_link[0] if isinstance(ee_link, (list, tuple)) else int(ee_link)
-            ee_pos = art.data.body_link_pose_w[env_idx, ee_idx, :3].cpu().numpy().astype(np.float64)
+            # The sim adapter's robot proxy returns a plain tensor; a raw Isaac Lab 3
+            # articulation returns a ProxyArray.
+            pose_w = art.data.body_link_pose_w
+            pose_w = getattr(pose_w, "torch", pose_w)
+            ee_pos = pose_w[env_idx, ee_idx, :3].cpu().numpy().astype(np.float64)
             dist = float(np.linalg.norm(obj_pos[:3] - ee_pos[:3]))
         except Exception:
             return False
@@ -603,13 +655,95 @@ class OracleHighLevelPolicy:
                 positions.append(pos[:2])
         return positions
 
+    def _block_centres(self, env_idx: int) -> dict[str, np.ndarray]:
+        """Every scene block's finite local-frame centre ``(x, y, z)``, by name."""
+        centres: dict[str, np.ndarray] = {}
+        for name in self._scene.rigid_objects:
+            if name in ("table", "table_collider", "table2"):
+                continue
+            try:
+                pos = self._simulator.get_pose(name, env_idx=env_idx, local=True)[:3]
+            except Exception:
+                continue
+            pos = pos.cpu().numpy().astype(np.float64)
+            if np.all(np.isfinite(pos)):
+                centres[name] = pos
+        return centres
+
+    def _table_block_z(self) -> float:
+        """Centre height of a block resting on the table."""
+        scale = float(self._simulator.env_profile.get_cube_scale(0))
+        return _TABLE_TOP_Z + 0.5 * _CUBE_SIDE * scale
+
+    def _rotate_clear(self, xy: np.ndarray, env_idx: int) -> bool:
+        """Whether a table spot ``xy`` for the current step's block leaves room for the
+        plan's rotates, as vecgen's ``relocation_scores`` ranks spots: no later-rotated
+        block within its rotate clearance (+ ``PLACE_ROTATE_MARGIN``) of the spot, and when
+        the moved block is itself rotated later, the spot is in the rotate range with no
+        neighbour inside that clearance."""
+        import torch
+
+        from toyblocks.vecgen.symbolic.derived import (
+            PLACE_ROTATE_MARGIN,
+            ROTATE_X_RANGE,
+            ROTATE_Y_RANGE,
+            rotate_blocked,
+        )
+
+        st = self._env_states[env_idx]
+        if st.plan_idx >= len(self._plan):
+            return True
+        held = self._pick_object(self._plan[st.plan_idx])
+        rotated = {
+            self._pick_object(step)
+            for step in self._plan[st.plan_idx + 1 :]
+            if step["hl_action"] == "rotate"
+        }
+        if not rotated:
+            return True
+        centres = self._block_centres(env_idx)
+        spot = torch.tensor([xy[0], xy[1], self._table_block_z()], dtype=torch.float32)
+        for name in rotated - {held}:
+            if name in centres and bool(
+                rotate_blocked(spot, torch.from_numpy(centres[name]).float(), PLACE_ROTATE_MARGIN)
+            ):
+                return False
+        if held in rotated:
+            if not (
+                ROTATE_X_RANGE[0] <= xy[0] <= ROTATE_X_RANGE[1]
+                and ROTATE_Y_RANGE[0] <= xy[1] <= ROTATE_Y_RANGE[1]
+            ):
+                return False
+            for name, centre in centres.items():
+                if name != held and bool(
+                    rotate_blocked(torch.from_numpy(centre).float(), spot, PLACE_ROTATE_MARGIN)
+                ):
+                    return False
+        return True
+
+    def _table_pixel(self, xy: np.ndarray) -> tuple[int, int] | None:
+        """Front-camera pixel of the table point under ``xy`` (None behind the camera)."""
+        world_pt = np.array([xy[0], xy[1], _TABLE_TOP_Z], dtype=np.float64)
+        uv = _project_world_to_pixel(world_pt, self._cam_pos, self._cam_R_cw, self._intrinsics)
+        if np.any(np.isnan(uv)):
+            return None
+        return (int(round(float(uv[0]))), int(round(float(uv[1]))))
+
+    def _pixel_rotate_clear(self, px: tuple[int, int], env_idx: int) -> bool:
+        """:meth:`_rotate_clear` for a table spot given as a front-camera pixel."""
+        pt = _pixel_to_plane(px, self._table_block_z(), self._cam_pos, self._cam_R_cw, self._intrinsics)
+        return pt is not None and self._rotate_clear(pt[:2], env_idx)
+
     def _sample_table_placement(self, env_idx: int) -> tuple[int, int]:
-        """A free table spot's pixel (cached for the step), at least ``_MIN_CLEARANCE`` from every block."""
+        """A free table spot's pixel (cached for the step), at least ``_MIN_CLEARANCE`` from
+        every block and, with ``rotate_clearance``, clear of upcoming rotates (falling back
+        to the first spot that only meets ``_MIN_CLEARANCE``)."""
         st = self._env_states[env_idx]
         if st.cached_table_pixel is not None:
             return st.cached_table_pixel
 
         block_xys = self._get_all_block_positions(env_idx)
+        fallback: tuple[int, int] | None = None
         for _ in range(200):
             candidate = np.array(
                 [
@@ -618,13 +752,17 @@ class OracleHighLevelPolicy:
                 ]
             )
             if all(np.linalg.norm(candidate - bxy) > _MIN_CLEARANCE for bxy in block_xys):
-                world_pt = np.array([candidate[0], candidate[1], _TABLE_TOP_Z], dtype=np.float64)
-                uv = _project_world_to_pixel(
-                    world_pt, self._cam_pos, self._cam_R_cw, self._intrinsics
-                )
-                if not np.any(np.isnan(uv)):
-                    st.cached_table_pixel = (int(round(float(uv[0]))), int(round(float(uv[1]))))
-                    return st.cached_table_pixel
+                px = self._table_pixel(candidate)
+                if px is None:
+                    continue
+                if self.rotate_clearance and not self._rotate_clear(candidate, env_idx):
+                    fallback = fallback or px
+                    continue
+                st.cached_table_pixel = px
+                return px
+        if fallback is not None:
+            st.cached_table_pixel = fallback
+            return fallback
         # No clear spot: project the reachable-area centre (world metres, not pixels).
         center = np.array(
             [
@@ -686,6 +824,8 @@ class OracleHighLevelPolicy:
             return self._format_pnp(step, env_idx)
         if action in ("reorient", "rotate"):
             return self._format_reorient_rotate(step, env_idx)
+        if action.startswith("push_align_"):
+            return self._format_push_align(step, env_idx)
         obj = self._pick_object(step)
         if self._include_coords:
             u, v = self._get_object_pixel(obj, env_idx) if obj else (0, 0)
@@ -777,6 +917,21 @@ class OracleHighLevelPolicy:
                 u, v = self._sample_table_placement(env_idx)
             return f"{verb} {u},{v}"
         return verb
+
+    def _format_push_align(self, step: dict[str, Any], env_idx: int) -> str:
+        """``push <side> u,v tu,tv``: the pushed block, then the block it ends up beside.
+
+        Datagen labels the two phases ``push <side>`` / ``align <side>``; push-align LL
+        checkpoints are trained with align renamed to push (``lang_action_rename align:push``).
+        """
+        side: str = step["hl_action"].removeprefix("push_align_")
+        if not self._include_coords:
+            return f"push {side}"
+        pushed: str = step["hl_args"][1]
+        target: str = step["hl_args"][2]
+        u, v = self._get_object_pixel(pushed, env_idx)
+        tu, tv = self._get_object_pixel(target, env_idx)
+        return f"push {side} {u},{v} {tu},{tv}"
 
     def _format_reorient_rotate(self, step: dict[str, Any], env_idx: int) -> str:
         verb, direction = self._parse_direction(step["semantic"].get("direction", ""))

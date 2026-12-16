@@ -3,7 +3,6 @@ simulation_app = launch_app()
 from dataclasses import dataclass
 from typing import Annotated
 from toyblocks.cli.base_args import BaseArgs, add_env_cfg_args
-from toyblocks.cli.base_args import parse_cli
 import gymnasium as gym
 import torch
 import tyro
@@ -65,5 +64,5 @@ def main(args: Args):
 
 
 if __name__ == "__main__":
-    main(parse_cli(Args))
+    main(tyro.cli(Args))
     simulation_app.close()

@@ -39,11 +39,17 @@ _TOKEN_RE = re.compile(r"\bblock_([A-Za-z0-9]+(?:_\d+)?)\b")
 
 def block_variable_map(glyph_mapping: Optional[Dict[str, str]] = None,
                        color_mapping: Optional[Dict[str, str]] = None,
-                       palette=None) -> Dict[str, dict]:
+                       palette=None,
+                       face_mapping: Optional[Dict[str, dict]] = None) -> Dict[str, dict]:
     """{rewritten PDDL name: provenance}, over glyph blocks and colour cuboids together.
 
     ``glyph_mapping`` is {block: GLYPH} and ``color_mapping`` is {block: colour name} -- the two
     forward draws. Both are optional: either randomizer may be off.
+
+    ``face_mapping`` is {block: record} from randomize_block_faces. It adds ``letter`` and
+    ``faces`` to that block's entry: per face its quad, template face, type, glyph or symbol,
+    atlas cell, rotation and character colour. A face-randomized block whose letter was not
+    swapped keeps its own name as its key.
 
     The two families are disjoint by construction (glyphs own ``type=="usd"`` blocks with a
     recoverable authored glyph, colours own ``type=="cuboid"``), so their rewritten names cannot
@@ -54,9 +60,24 @@ def block_variable_map(glyph_mapping: Optional[Dict[str, str]] = None,
     from . import block_colors as _bc
 
     out: Dict[str, dict] = {}
+    token_of: Dict[str, str] = {}
     for name, token in (_g.output_tokens(glyph_mapping or {}) or {}).items():
         out[token] = {"from": name, "pose_column": f"{POSE_PREFIX}{name}",
                       "kind": "glyph", "glyph": (glyph_mapping or {})[name]}
+        token_of[name] = token
+
+    if face_mapping:
+        from . import block_faces as _bf
+        for name, rec in face_mapping.items():
+            token = token_of.get(name, name)
+            entry = out.get(token)
+            if entry is None:
+                entry = out[token] = {"from": name, "pose_column": f"{POSE_PREFIX}{name}",
+                                      "kind": "glyph", "glyph": rec.get("letter")}
+            elif entry["from"] != name:
+                raise AssertionError(f"face record for {name!r} landed on {token!r}, which names "
+                                     f"{entry['from']!r}")
+            entry.update(_bf.face_mapping_entry(rec))
 
     if color_mapping:
         hsv_by_name = {n: h for n, h in (tuple(palette or ()) or _bc.DATASET_COLORS)}
@@ -74,9 +95,10 @@ def block_variable_map(glyph_mapping: Optional[Dict[str, str]] = None,
     return out
 
 
-def block_variable_map_json(glyph_mapping=None, color_mapping=None, palette=None) -> str:
+def block_variable_map_json(glyph_mapping=None, color_mapping=None, palette=None,
+                           face_mapping=None) -> str:
     """Compact, stable serialisation for the per-episode ``block_variable_map`` column."""
-    return json.dumps(block_variable_map(glyph_mapping, color_mapping, palette),
+    return json.dumps(block_variable_map(glyph_mapping, color_mapping, palette, face_mapping),
                       separators=(",", ":"), sort_keys=True)
 
 

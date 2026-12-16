@@ -1,0 +1,13 @@
+[
+  {
+    "name": "Isaac Sim 6.1 (latest)",
+    "version": "isaac6.1",
+    "url": "https://allenai.github.io/ToyBlocks/docs/",
+    "preferred": true
+  },
+  {
+    "name": "Isaac Sim 5.1",
+    "version": "isaac5.1",
+    "url": "https://allenai.github.io/ToyBlocks/isaac5.1/docs/"
+  }
+]

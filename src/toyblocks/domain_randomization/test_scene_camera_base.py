@@ -71,8 +71,9 @@ class FakeCam:
                                     pos_w=torch.zeros(n, 3),
                                     quat_w_world=torch.tensor([1.0, 0.0, 0.0, 0.0]).repeat(n, 1))
 
-    def set_intrinsic_matrices(self, mats: torch.Tensor, env_ids: list[int]) -> None:
-        for j, i in enumerate(env_ids):
+    def set_intrinsic_matrices(self, mats: torch.Tensor, env_ids: list[int] | None = None) -> None:
+        ids = range(len(self.data.intrinsic_matrices)) if env_ids is None else env_ids  # isaaclab: None = all
+        for j, i in enumerate(ids):
             self.data.intrinsic_matrices[int(i)] = mats[j]
 
 

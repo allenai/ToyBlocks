@@ -9,6 +9,10 @@ ordinary gym-registered env (same codegen as ``generate_task_from_pddl.py``) plu
 blocks and its reset-state id range; ``scripts/vecgen/run.py --env-path <pkg>`` streams
 episodes over all of them in one process.
 
+``--require-plan-without ACTIONS`` resamples a reset state until FF finds a plan from its
+PDDL init plus the geometric facts derived from the sampled scene (as vecgen plans) in the
+domain without ACTIONS, e.g. flip-only data whose targets need no blocker moved first.
+
 Example:
     python scripts/vecgen/make_superset_env.py --pddls tasks/*.pddl --out-dir outputs \\
         --name stack3_superset --num-reset-states 32 --num-envs 16 --headless
@@ -20,10 +24,10 @@ import argparse
 import importlib
 import json
 import os
-import traceback
 import pickle
 import shutil
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -53,9 +57,12 @@ from toyblocks.utils.robot_init_sampling import (  # noqa: E402
     RobotInitSamplingConfig,
 )
 from toyblocks.vecgen.sampling import SceneSim, make_sampler  # noqa: E402
-from toyblocks.vecgen.sampling import predicates as spawn_window  # noqa: E402
 from toyblocks.vecgen.sim import VecSim  # noqa: E402
+from toyblocks.vecgen.symbolic import derived  # noqa: E402
+from toyblocks.vecgen.symbolic.derived import derived_facts  # noqa: E402
+from toyblocks.vecgen.symbolic.ff import domain_without_actions, plan_problems  # noqa: E402
 from toyblocks.vecgen.symbolic.pddl import parse_problem  # noqa: E402
+from toyblocks.vecgen.symbolic.sides import PUSH_CLEAR_MARGIN  # noqa: E402
 
 GROUND_Z = -1.05
 PARK_ROWS_X = (-0.7, -0.85, -1.0, -1.15, -1.3, -1.45)
@@ -74,24 +81,39 @@ def parse_args() -> argparse.Namespace:
     )
     ap.add_argument("--num-envs", type=int, default=16)
     ap.add_argument("--num-scene-profiles", type=int, default=8)
-    ap.add_argument("--usd-library", default="")
-    # Same as generate_task_from_pddl.py's --block_x_range / --block_y_range: an explicit window
-    # beats every member's ;block_x_range / ;block_y_range PDDL comment.
-    ap.add_argument("--block-x-range", default="",
-                    help="Table-frame x window for on-table spawns, e.g. '[-0.2, 0.58]' or "
-                    "'[[-0.2, -0.1], [0.3, 0.5]]'. Empty: each problem's PDDL value, else the default")
-    ap.add_argument("--block-y-range", default="",
-                    help="Table-frame y window for on-table spawns (same format as --block-x-range)")
+    ap.add_argument("--usd-library", default="train_blocks_large", help="'' = the PDDL's own block USDs")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--device", default="cuda:0")
-    # Same as generate_task_from_pddl.py's --randomize_robot_init options.
-    ap.add_argument("--randomize-robot-init", action="store_true",
-                    help="Give each reset state a random collision-free arm configuration and gripper state")
-    ap.add_argument("--robot-init-ee-x-range", type=float, nargs=2, default=[0.25, 0.65])
-    ap.add_argument("--robot-init-ee-y-range", type=float, nargs=2, default=[-0.35, 0.35])
-    ap.add_argument("--robot-init-ee-z-min", type=float, default=0.20)
-    ap.add_argument("--robot-init-candidates", type=int, default=32)
+    # Each reset state gets a random collision-free arm configuration and gripper state, over the
+    # wide ranges of the Dec 2026 Isaac 6 datasets (position, any yaw, tilt up to 0.5 rad).
+    ap.add_argument("--fixed-robot-init", action="store_true",
+                    help="Start every reset state from the home arm configuration instead")
+    ap.add_argument("--robot-init-ee-x-range", type=float, nargs=2, default=[0.2, 0.7])
+    ap.add_argument("--robot-init-ee-y-range", type=float, nargs=2, default=[-0.45, 0.45])
+    ap.add_argument("--robot-init-ee-z-min", type=float, default=0.15)
+    ap.add_argument("--robot-init-ee-z-max", type=float, default=0.65,
+                    help="Highest sampled EE height (m)")
+    ap.add_argument("--robot-init-ee-yaw-range", type=float, nargs=2, default=[-3.1416, 3.1416],
+                    help="Random EE yaw (rad) on top of the home orientation")
+    ap.add_argument("--robot-init-ee-tilt-max", type=float, default=0.5,
+                    help="Largest random EE tilt (rad) about a horizontal axis")
+    ap.add_argument("--robot-init-candidates", type=int, default=64)
     ap.add_argument("--robot-init-gripper-closed-prob", type=float, default=0.5)
+    ap.add_argument("--require-plan-without", default="",
+                    help="Comma-separated actions: resample reset states FF cannot solve without them "
+                         "(PDDL init + derived facts, as vecgen plans); empty = off")
+    ap.add_argument("--plan-resamples", type=int, default=50,
+                    help="Resample rounds for --require-plan-without before keeping a state as is")
+    ap.add_argument("--push-clear-margin", type=float, default=PUSH_CLEAR_MARGIN,
+                    help="As run.py's, for the --require-plan-without derived facts")
+    ap.add_argument("--push-path-clear-margin", type=float, default=-1.0,
+                    help="As run.py's, for the --require-plan-without derived facts")
+    ap.add_argument("--flip-clearance", type=float, default=0.07,
+                    help="As run.py's, for the --require-plan-without derived facts")
+    ap.add_argument("--rotate-clearance", type=float, default=0.10,
+                    help="As run.py's, for the --require-plan-without derived facts")
+    ap.add_argument("--push-no-detour", action="store_true",
+                    help="As run.py's, for the --require-plan-without derived facts")
     args, _ = ap.parse_known_args()
     return args
 
@@ -99,11 +121,12 @@ def parse_args() -> argparse.Namespace:
 def park_pose(j: int) -> list[float]:
     row, col = divmod(j, len(PARK_COLS_Y))
     x = PARK_ROWS_X[min(row, len(PARK_ROWS_X) - 1)]
-    return [x, PARK_COLS_Y[col], GROUND_Z + 0.03, 1.0, 0.0, 0.0, 0.0]
+    return [x, PARK_COLS_Y[col], GROUND_Z + 0.03, 0.0, 0.0, 0.0, 1.0]  # Isaac Lab 3 xyzw identity
 
 
 def main() -> int:
     args = parse_args()
+    derived.configure(args.flip_clearance, args.rotate_clearance, args.push_no_detour)
     pddls = [Path(p) for p in args.pddls]
     problems = [parse_problem(p) for p in pddls]
     union = sorted({b for p in problems for b in p.blocks})
@@ -148,7 +171,7 @@ def main() -> int:
     batch = args.num_envs
     assert args.num_reset_states % batch == 0
     robot_init_sampler: CollisionFreeRobotInitSampler | None = None
-    if args.randomize_robot_init:
+    if not args.fixed_robot_init:
         # Collision-free IK with the robot model and collision world vecgen plans with.
         robot_init_sampler = CollisionFreeRobotInitSampler(
             base_env,
@@ -157,6 +180,9 @@ def main() -> int:
                 ee_x_range=tuple(args.robot_init_ee_x_range),
                 ee_y_range=tuple(args.robot_init_ee_y_range),
                 ee_z_min=args.robot_init_ee_z_min,
+                ee_z_max=args.robot_init_ee_z_max,
+                ee_yaw_range=tuple(args.robot_init_ee_yaw_range),
+                ee_tilt_max=args.robot_init_ee_tilt_max,
                 num_candidates=args.robot_init_candidates,
                 gripper_closed_prob=args.robot_init_gripper_closed_prob,
             ),
@@ -164,26 +190,23 @@ def main() -> int:
             # so a bare seed would give every package the same robot start configurations.
             np.random.default_rng([args.seed, zlib.crc32(args.name.encode())]),
         )
+    plan_domain: Path | None = None
+    if args.require_plan_without:
+        excluded = [a.strip() for a in args.require_plan_without.split(",") if a.strip()]
+        plan_domain = domain_without_actions(
+            Path(args.domain_path) / "domain.pddl", excluded, Path(tempfile.mkdtemp(prefix="superset_domain_"))
+        )
+        print(f"reset states must be solvable without {excluded}", flush=True)
     all_states: list[dict] = []
     index: list[dict] = []
-    # set_spawn_ranges only ever narrows the module window, so remember the default to restore
-    # it for members whose PDDL names no window (else they inherit the previous member's).
-    default_x = list(spawn_window.SPAWN_X_INTERVALS)
-    default_y = list(spawn_window.SPAWN_Y_INTERVALS)
     for pi, (pddl, prob) in enumerate(zip(pddls, problems, strict=True)):
         shutil.copy(pddl, env_folder / "problems" / pddl.name)
-        # Per member, like generate_task_from_pddl.py: CLI window, else this PDDL's, else default.
-        member_ranges = parse_pddl_randomization_ranges_from_text(pddl.read_text())
-        spawn_window.set_spawn_ranges(
-            block_x_range=args.block_x_range or member_ranges.get("block_x_range") or default_x,
-            block_y_range=args.block_y_range or member_ranges.get("block_y_range") or default_y,
-        )
         predicates, _ = parse_pddl_init(str(pddl))
         clear_blocks = extract_clear_blocks(predicates)
         predicates = reorder_predicates_by_dependencies(predicates, clear_blocks)
         active = set(prob.blocks)
         parked = {
-            "articulation": original["articulation"],
+            **original,  # articulation + the DR / controller sections set_state_dict requires
             "rigid_object": {
                 k: {kk: vv.clone() for kk, vv in v.items()}
                 for k, v in original["rigid_object"].items()
@@ -227,6 +250,28 @@ def main() -> int:
                 vis &= blocks_in_front_view(centers.to(base_env.device), block_edges[name])
             return (~vis).nonzero(as_tuple=True)[0].tolist()
 
+        def unplannable(env_list: list[int], prob=prob) -> list[int]:
+            """Envs of ``env_list`` FF cannot solve in ``plan_domain`` from init + derived facts."""
+            if plan_domain is None or not env_list:
+                return []
+            poses = torch.stack(
+                [sim.get_pose(n, env_idx=None, local=True)[env_list] for n in prob.blocks], dim=1
+            )
+            sizes = torch.tensor(
+                [[sim.get_rigid_object(n).get_size(e) for n in prob.blocks] for e in env_list],
+                device=poses.device,
+                dtype=torch.float32,
+            )
+            facts = derived_facts(
+                prob.blocks, poses, sizes, goal=list(prob.goal), push_clear_margin=args.push_clear_margin,
+                push_path_clear_margin=args.push_path_clear_margin,
+            )
+            results = plan_problems(
+                plan_domain, prob, [list(prob.init) + f for f in facts], workers=min(32, os.cpu_count() or 8)
+            )
+            return [e for e, r in zip(env_list, results, strict=True) if not r.ok]
+
+        plan_resampled, plan_failed = 0, 0
         start = len(all_states) * batch
         for _ in range(args.num_reset_states // batch):
             base_env.set_state_dict(parked)
@@ -237,6 +282,15 @@ def main() -> int:
                     break
                 sample_predicates(bad)
                 bad = out_of_view()
+            bad = unplannable(list(range(batch)))
+            plan_resampled += len(bad)
+            for _ in range(args.plan_resamples):
+                if not bad:
+                    break
+                sample_predicates(bad)
+                hidden = set(out_of_view())
+                bad = sorted(hidden.intersection(bad)) + unplannable([e for e in bad if e not in hidden])
+            plan_failed += len(bad)
             # After the blocks are placed, so the collision check sees the final scene.
             if robot_init_sampler is not None:
                 robot_init_sampler.sample_and_apply()
@@ -249,11 +303,16 @@ def main() -> int:
                 "reset_states": [start, len(all_states) * batch],
             }
         )
+        plan_note = (
+            f" (no plan without the excluded actions: {plan_resampled} resampled, {plan_failed} kept unsolvable)"
+            if plan_domain is not None
+            else ""
+        )
         print(
-            f"[{pi + 1}/{len(problems)}] {pddl.stem}: reset states {start}-{len(all_states) * batch}",
+            f"[{pi + 1}/{len(problems)}] {pddl.stem}: reset states {start}-{len(all_states) * batch}{plan_note}",
             flush=True,
         )
-    states = tree_utils.reshape(tree_utils.cat(all_states), (len(all_states) * batch, -1))
+    states = tree_utils.cat(all_states)  # per-field shapes kept (e.g. ctrl target history [N, H, J])
     states_np = common_utils.to_numpy(states)
     n = len(all_states) * batch
     # Each state's profile is the spawn slot of the env that sampled it (env i % batch),
@@ -274,15 +333,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    # Isaac's exit hook swallows the interpreter's own non-zero status, so an uncaught
-    # exception would end the process with 0 and the job would be reported as a success.
-    try:
-        rc = main()
-    except BaseException:
-        # Exit straight from here: simulation_app.close() terminates the process itself with
-        # status 0, so going on to the orderly shutdown below would report this as a success.
-        traceback.print_exc()
-        os._exit(1)
+    rc = main()
     import threading
 
     threading.Timer(15.0, lambda: os._exit(rc)).start()

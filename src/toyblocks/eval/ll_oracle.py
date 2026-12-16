@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -30,12 +31,14 @@ import torch
 from isaaclab.utils import math as math_utils
 from torch import Tensor
 
+from toyblocks.eval.pd_mode_controller import GRIPPER_POSITION_CONTROL_MODE
 from toyblocks.serving.maniflow_serving_utils import _parse_hl_action
 from toyblocks.tamp.blocks.camera_view import blocks_in_front_view
 from toyblocks.tamp.blocks.pddl_goal_tensor_conversions import (
     _FRONT_CAMERA_SENSOR,
     ORI_QUATERNIONS,
     _quat_close_batched,
+    _sim_quat_wxyz,
     front_camera_pixels,
     goal_on,
     resolve_asset,
@@ -276,6 +279,14 @@ class LLOracle:
     def __init__(
         self, env: Any, num_envs: int, home_max_step: float, home_tol: float, go_home: bool = False
     ) -> None:
+        # The datagen motion settings (scripts/vecgen/run.py sets the same): the scripted flip
+        # sizes its press from the profile's stiffness when Flip() is built, so before it is.
+        for key, value in (
+            ("TMP3_MOTION_PROFILE", _PROFILE),
+            ("TMP3_MOTION_UNIFORM_STIFFNESS", "1"),
+            ("TMP3_MOTION_TARGET_FF", "1"),
+        ):
+            os.environ.setdefault(key, value)
         self._base_env = env.unwrapped
         dev = torch.device(self._base_env.device)
         self.sim = _EvalSim(env, dev)
@@ -286,7 +297,7 @@ class LLOracle:
             "pick": Pick(),
             "place_on": Place("on"),
             "place_table_px": _PixelTablePlace(),
-            "flip": Flip(profile=_PROFILE),
+            "flip": Flip(),
             "rotate": Rotate(),
         }
         # Synchronous: plans and skill builds resolve inside after_step, so no result of an
@@ -309,7 +320,7 @@ class LLOracle:
                 r"\((?:flip_next|yaw_next)\s+(\w+)\s+(\w+)\s+(\w+)\s*\)", DOMAIN_PDDL.read_text()
             )
         }
-        self._home = self.sim.art.data.default_joint_pos[:, self.sim.arm_ids].clone()
+        self._home = self.sim.art.data.default_joint_pos.torch[:, self.sim.arm_ids].clone()
         self._goal = self._home.clone()  # where a walking arm is headed: home, or a lift
         self._home_max_step = home_max_step
         self._go_home_after = go_home  # walk home after each place / flip / rotate (--go_home)
@@ -390,9 +401,13 @@ class LLOracle:
         self.engine.control()
         art = self.sim.art
         action = torch.empty(self._base_env.action_space.shape, device=self._base_env.device)
-        action[:, :-1] = art.data.joint_pos_target[:, self.sim.arm_ids]
-        closed = self.sim._gripper_target[:, 0] > _CLOSED_TARGET
-        action[:, -1] = torch.where(closed.to(action.device), -1.0, 1.0)
+        action[:, :-1] = art.data.joint_pos_target.torch[:, self.sim.arm_ids]
+        if self._base_env.robot.control_mode == GRIPPER_POSITION_CONTROL_MODE:
+            # position gripper term: the finger_joint target itself (keeps partial closes)
+            action[:, -1] = self.sim._gripper_target[:, 0].to(action.device)
+        else:
+            closed = self.sim._gripper_target[:, 0] > _CLOSED_TARGET
+            action[:, -1] = torch.where(closed.to(action.device), -1.0, 1.0)
         return action
 
     def pop_finished(self) -> list[int]:
@@ -474,7 +489,7 @@ class LLOracle:
         target = torch.as_tensor(uv, dtype=torch.float32, device=self._base_env.device)
         dists = []
         for name in names:
-            pos = self._base_env.scene.rigid_objects[name].data.root_pos_w
+            pos = self._base_env.scene.rigid_objects[name].data.root_pos_w.torch
             dists.append(
                 float(torch.linalg.norm(front_camera_pixels(self._base_env, pos)[env_idx] - target))
             )
@@ -524,7 +539,7 @@ class LLOracle:
         ``ori_of``'s yaw tolerance leaves gaps between them, but a block turned into one still
         has a face to flip or rotate from (the skills correct for its actual yaw).
         """
-        q = resolve_root_pose_w(self._base_env, obj)[env_idx : env_idx + 1, 3:7]
+        q = _sim_quat_wxyz(resolve_root_pose_w(self._base_env, obj)[env_idx : env_idx + 1, 3:7])
         for face, q_face in ORI_QUATERNIONS.items():
             q_face = torch.tensor([q_face], device=q.device, dtype=q.dtype)
             if bool(_quat_close_batched(q, q_face, yaw_tol_deg=45.0)[0]):
@@ -594,10 +609,10 @@ class LLOracle:
         art = self.sim.art
         ids = self._homing.nonzero(as_tuple=False).view(-1).tolist()
         env_ids = torch.tensor(ids, device=self._base_env.device)
-        target = art.data.joint_pos_target[env_ids][:, self.sim.arm_ids]
+        target = art.data.joint_pos_target.torch[env_ids][:, self.sim.arm_ids]
         step = (self._goal[env_ids] - target).clamp(-self._home_max_step, self._home_max_step)
         art.set_joint_position_target(target + step, joint_ids=self.sim.arm_ids, env_ids=env_ids)
-        arm_pos = art.data.joint_pos[env_ids][:, self.sim.arm_ids]
+        arm_pos = art.data.joint_pos.torch[env_ids][:, self.sim.arm_ids]
         arrived = (arm_pos - self._goal[env_ids]).abs().amax(-1) < self._home_tol
         for i, done in zip(ids, arrived.tolist(), strict=True):
             if done:

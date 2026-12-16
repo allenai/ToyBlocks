@@ -1,4 +1,5 @@
-"""`--render-schedule pipelined`: the scheduler that overlaps execution and render on one slot pool.
+"""`--render-schedule pipelined`: the scheduler that overlaps execution and render on one
+slot pool.
 
 Everything here is CPU-only and sub-second. The scheduler is exercised with fake commands
 (``true`` / ``false``) over a real ``run_local_stage``, so the concurrency is real while Isaac
@@ -39,7 +40,7 @@ def mod():
 
 def _args(mod, *extra: str):
     return mod.build_parser().parse_args([
-        "--experiment-id", "x", "--render-pass", "src/toyblocks/domain_randomization/flags/render_flags_camtest.yaml",
+        "--experiment-id", "x", "--render-pass", "tests/fixtures/render_flags/render_flags_camtest.yaml",
         *extra,
     ])
 
@@ -85,7 +86,6 @@ class _RecordingScheduler:
         self.order: list[str] = []
         self.lock = threading.Lock()
         self._fail = fail
-        outer = self
 
         class Sched(mod.LocalRenderScheduler):
             def render_cmd(self, slug):
@@ -515,9 +515,9 @@ def test_the_coupled_report_block_is_gone(mod):
     skipped on .execution_complete was in neither, while `if done:` latched the marker on ANY
     success and merge then dropped the rest."""
     src = PIPELINE.read_text()
-    assert "Hand the output to the merge stage exactly as the Beaker path does" not in src
+    assert "Hand the output to the merge stage exactly as the remote path does" not in src
     assert "done = [s_ for s_, _ in exec_jobs" not in src
-    assert src.count('mark_stage_complete(base, "render")') == 1,         "the local marker must be set in exactly one place (the sweep)"
+    assert src.count('mark_stage_complete(base, "render")') == 1,         "the render marker must be set in exactly one place (after the gate)"
 
 
 def test_unticking_the_stage_interactively_also_drops_the_passes(mod):
@@ -543,7 +543,7 @@ def test_a_coupled_run_can_resume_into_the_render(mod, tmp_path):
         mod.mark_stage_complete(str(base), stage)
 
     def resume_point(render_enabled):
-        enabled = {"task_gen": True, "env": True, "exec": True,
+        enabled = {"task_gen": True, "env": True, "plan": False, "exec": True,
                    "render": render_enabled, "merge": True, "annotate": True}
         mod.apply_resume(str(base), enabled, {k: [] for k in enabled})
         return next((k for k, v in enabled.items() if v), None)
@@ -552,25 +552,36 @@ def test_a_coupled_run_can_resume_into_the_render(mod, tmp_path):
     assert resume_point(True) == "render", "a coupled render must be resumable"
 
 
-def test_coupled_mode_never_arms_the_scheduler(mod):
-    """Its render already runs in each job's shell chain; arming too would put two render.py
-    on one output dir, and --resume rmtree()s the one that has not finalized."""
-    assert "if local_render is not None and not args.render_coupled:" in PIPELINE.read_text()
+def test_a_staging_error_still_reaches_the_report(mod, tmp_path, monkeypatch):
+    """on_done logs and swallows it, and _seen keeps the sweep from retrying the problem, so
+    without a record it left the dataset while the gate passed."""
+    r = _RecordingScheduler(mod, tmp_path)
+    for slug in ("problem_a", "problem_b"):
+        _executed_problem(r.execution, slug)
+    real = mod.stage_render_source
+
+    def flaky(execution, staging, slugs, exclude=None):
+        if slugs == ["problem_b"]:
+            raise OSError("ESTALE")
+        return real(execution, staging, slugs, exclude)
+
+    monkeypatch.setattr(mod, "stage_render_source", flaky)
+    r.run(["problem_a", "problem_b"])
+    monkeypatch.setattr(mod, "stage_render_source", real)
+    r.sched.sweep(["problem_a", "problem_b"], [None], tmp_path / "logs")
+    shipped, unrenderable, absent = r.sched.report()
+    assert shipped == ["problem_a"] and absent == ["problem_b"]
+    assert mod.render_gate(shipped, unrenderable, absent,
+                           set(mod.merge_shipped_problems(r.execution)), allow_missing=False,
+                           execution_dir=str(r.execution)) is False
 
 
-def test_the_gate_fails_on_missing_problems_by_default(mod):
-    src = PIPELINE.read_text()
-    assert "if not args.merge_allow_missing_problems:" in src
-    assert "args.render_merge_incomplete" not in src.split("def main")[-1] or         src.count("args.render_merge_incomplete") == 1,         "the local gate must not key on the per-episode --render_merge_incomplete knob"
-    assert mod.build_parser().get_default("merge_allow_missing_problems") is False,         "a dataset must never silently drop problems by default"
+def test_missing_problems_are_refused_by_default(mod):
+    assert mod.build_parser().get_default("merge_allow_missing_problems") is False, \
+        "a dataset must never silently drop problems by default"
 
 
 # --------------------------------------------------------------------------------- flags
-def test_worker_count_multiplies_the_slots_per_gpu(mod):
-    assert "[g for g in local_gpus for _ in range(workers)]" in PIPELINE.read_text()
-    assert mod.build_parser().get_default("local_gpu_workers") == 1, "default must be a no-op"
-
-
 def test_an_unreadable_pass_yaml_is_caught_before_kit_starts():
     """Every pass is checked up front; otherwise it dies ~245s into Kit startup per problem."""
     r = subprocess.run(
@@ -596,13 +607,16 @@ def test_a_problem_is_not_shipped_until_every_pass_has_landed(mod, tmp_path):
     assert r.sched._state_of("problem_a") == mod.RENDER_SHIPPED
 
 
-def test_every_pass_job_dir_is_a_sibling_merge_already_globs(mod):
-    """No merge change needed: merge_input_dirs is (render/out).glob('job_*')."""
-    names = [mod.render_job_name(f) for f in
-             ("render_flags_plain.yaml", "render_flags_allrand_texcache.yaml")]
-    assert all(n.startswith("job_") for n in names)
+def test_every_pass_job_dir_is_a_sibling_merge_already_globs(mod, tmp_path):
+    """No merge change needed: each local pass dir is one of the merge's render/out/job_* inputs."""
+    flags = ("render_flags_plain.yaml", "render_flags_allrand_texcache.yaml")
+    names = [mod.render_job_name(f) for f in flags]
     assert len(set(names)) == len(names), "each pass needs its own directory"
-    assert 'glob("job_*")' in PIPELINE.read_text()
+    for n in names:
+        (tmp_path / "render" / "out" / n).mkdir(parents=True)
+    inputs, missing, stale = mod.render_merge_inputs([tmp_path / "render"], set(names))
+    assert sorted(Path(d).name for d in inputs) == sorted(names)
+    assert missing == set() and stale == []
 
 
 # ------------------------------------------- the pipelined scheduler composes the real argv
@@ -610,7 +624,7 @@ def test_the_scheduler_composes_one_render_per_pass(mod, tmp_path):
     """render_cmd's body had no test: a mutation of the stall timeout or of the multi-pass
     chaining left the whole suite green, while an e2e covers only what it happens to run."""
     plain = ROOT / "src/toyblocks/domain_randomization/flags/render_flags_plain.yaml"
-    camtest = ROOT / "src/toyblocks/domain_randomization/flags/render_flags_camtest.yaml"
+    camtest = ROOT / "tests/fixtures/render_flags/render_flags_camtest.yaml"
     args = mod.build_parser().parse_args([
         "--experiment-id", "x", "--render-schedule", "pipelined",
         "--render-pass", f"{camtest}:2", "--render-pass", str(plain),

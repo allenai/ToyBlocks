@@ -4,7 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ToyBlocks Data Generation</title>
-<meta name="description" content="How ToyBlocks turns PDDL goals into verified, rendered, annotated robot demonstrations, including play data.">
+<meta name="description" content="How ToyBlocks turns PDDL goals into verified, labelled robot demonstrations: a task and skill planner, motion-planned and RL skills, hundreds of environments per GPU on Isaac Sim 6 with Newton physics, and randomized rendering.">
+<link rel="canonical" href="https://allenai.github.io/ToyBlocks/datagen.html">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ToyBlocks">
+<meta property="og:title" content="ToyBlocks data generation">
+<meta property="og:description" content="How ToyBlocks turns PDDL goals into verified, labelled robot demonstrations: a task and skill planner, motion-planned and RL skills, hundreds of environments per GPU on Isaac Sim 6 with Newton physics, and randomized rendering.">
+<meta property="og:url" content="https://allenai.github.io/ToyBlocks/datagen.html">
+<meta property="og:image" content="https://allenai.github.io/ToyBlocks/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The ToyBlocks logo over a grid of simulated tabletop scenes with lettered blocks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ToyBlocks data generation">
+<meta name="twitter:description" content="How ToyBlocks turns PDDL goals into verified, labelled robot demonstrations: a task and skill planner, motion-planned and RL skills, hundreds of environments per GPU on Isaac Sim 6 with Newton physics, and randomized rendering.">
+<meta name="twitter:image" content="https://allenai.github.io/ToyBlocks/media/og.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -12,22 +29,22 @@
 </head>
 <body>
 <nav class="nav"><div class="col">
-  <a class="home" href="index.html"><img src="assets/toyblocks-logo.svg" alt="ToyBlocks" width="1313" height="329"></a>
+  <a class="home" href="index.html"><img src="assets/toyblocks-logo.svg" alt="ToyBlocks" width="2194" height="528"></a>
   <div class="links"><a href="index.html">Overview</a><a href="datagen.html">Data generation</a><a href="evals.html">Training and evaluation</a><a href="sim2real.html">Sim-to-real Toolkit</a><a href="agentic.html">Agentic Framework</a><a href="experiments.html">Experiments</a></div>
   <div class="ext"><a href="https://allenai.github.io/ToyBlocks/docs/">Docs</a><a href="https://github.com/allenai/ToyBlocks">GitHub</a><a class="ai2" href="https://allenai.org"><img src="assets/ai2-logo.svg" alt="Ai2" width="665" height="211"></a></div>
 </div></nav>
 <header class="ptitle"><div class="col">
   <div class="label">Data generation</div>
   <h1>From a PDDL goal to a training set</h1>
-  <p class="sub">You write down what should be true at the end of a task, for example "the red block is on the green block". The pipeline samples starting scenes, plans each episode with a TAMP (task and motion planning) planner, runs the plan on many simulated environments in parallel, checks every step, renders the result and writes a LeRobot dataset.</p>
-  <div class="toc"><a href="#tasks">Tasks</a><a href="#tamp">The TAMP planner</a><a href="#execution">Execution</a><a href="#render">Rendering</a><a href="#play">Play data</a><a href="#labels">Labels</a><a href="#dataset">The dataset</a><a href="#run">Running it</a></div>
+  <p class="sub">You write down what should be true at the end of a task, for example "the red block is on the green block". The data generator samples starting scenes, plans each episode with a task and skill planner, runs the plan with motion-planned and learned skills on hundreds of simulated environments in parallel, checks every skill, and records a LeRobot dataset. A separate stage renders it.</p>
+  <div class="toc"><a href="#tasks">Tasks</a><a href="#tamp">Planning</a><a href="#skills">Skills</a><a href="#execution">Execution</a><a href="#render">Rendering</a><a href="#play">Play data</a><a href="#labels">Labels</a><a href="#dataset">The dataset</a><a href="#run">Running it</a></div>
 </div></header>
 
 <section id="tasks" style="border-top:0"><div class="col">
   <h2>Tasks are goals</h2>
-  <p>A ToyBlocks task is a PDDL goal: which block should be on which, and which face should point where. The simulation environment and its starting scenes are generated from that goal, so adding a task means writing a goal, not simulation code.</p>
+  <p>A ToyBlocks task is a starting scene and a PDDL goal: which block should be on which, and which face should point where. Goals can also use "or", "not" and quantifiers, so a letter that reads the same in two orientations can end up in either. The simulation environment and its starting scenes are generated from the problem, so adding a task means writing a goal, not simulation code.</p>
   <h3>Scenes are relations too</h3>
-  <p>Starting scenes are written the same way: as relations between blocks, not coordinates. <code>(on block_o block_y)</code> stacks O on Y, <code>(on_right block_red1 block_t)</code> puts the red block against T's right side, and <code>ori_of</code> sets which face points where. Environment generation samples many concrete scenes from those facts, batched across environments. A block placed on the table is rejected if it overlaps another block, is out of the arm's reach, or leaves the front camera's view. After the physics settles, every fact is checked again, and the block is resampled if it doesn't hold. The table area blocks spawn in can be narrowed or split into separate regions, so training and test scenes can come from different parts of the table, the kind of split behind our <a href="experiments.html#ll">spatial-generalization experiments</a>.</p>
+  <p>Starting scenes are written the same way: as relations between blocks, not coordinates. <code>(on block_o block_y)</code> stacks O on Y, <code>(on_right block_red1 block_t)</code> puts the red block against T's right side, and <code>ori_of</code> sets which face points where. Each predicate is a classifier with explicit tolerances: <code>on</code> holds when the upper block's center is within 2 cm of the lower one's in the table plane and at most 9 cm above it. Environment generation samples many concrete scenes from those facts, batched across environments. A block placed on the table is rejected if it overlaps another block, is out of the arm's reach, or leaves the front camera's view. After the physics settles, every fact is checked again, and the block is resampled if it doesn't hold. The table area blocks spawn in can be narrowed or split into separate regions, so training and test scenes can come from different parts of the table, the kind of split behind our <a href="experiments.html#ll">generalization experiments</a>.</p>
   <p>The same predicates are then the goal the planner works toward, the labels in the recorded data, and what every eval <a href="evals.html#tracking">checks step by step</a>.</p>
   <figure class="relfig">
     <div class="relfig-facts"><span>Written as facts</span><code><b>on_table</b> block_y workspace_table</code><code><b>on</b> block_o block_y</code><code><b>on_table</b> block_t workspace_table</code><code><b>on_right</b> block_red1 block_t</code><code><b>on_front</b> block_blue1 block_t</code><code><b>next_to</b> block_green1 block_y</code><code><b>ori_of</b> block_t o2</code><code><b>ori_of</b> block_o o2</code><code><b>ori_of</b> block_y o2</code><em>plus <code>on_table</code> and <code>clear</code> for the rest</em></div>
@@ -98,59 +115,134 @@
 </svg></div></div>
     <figcaption>The starting facts of a small example problem, and four of the eight scenes environment generation sampled from it, drawn top-down from the saved block poses with the robot at the top. The relations hold in all eight; where the blocks end up changes every time.</figcaption>
   </figure>
-  <p>Task generators produce whole families of these goals: flipping a block to a new face, turning it, stacking one block on another, three-block towers in scenes of 4–10 letter, digit and color blocks (the family behind the released training sets), and scenes for play data and letter search. Block size, table height and friction can vary from one environment to the next.</p>
-  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/data_generation.html">data generation overview</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/task_generation.html#the-generators">task generators</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/local.html">running the pipeline</a></p>
+  <p>Task generators produce whole families of these problems:</p>
+  <ul>
+    <li><b>Stack-n</b> (n = 2, 3, 4): stack letter blocks into a readable word in scenes of 4–10 letter, digit and color blocks. The letters start readable (<i>easy</i>), visible but not upright (<i>medium</i>), or at random orientations (<i>hard</i>).</li>
+    <li><b>Flip, rotate and push-align</b>: one skill on one block among 0–5 distractors, which may lie in the push path.</li>
+    <li><b>Spelling</b>: a word as a vertical stack, or as a left-to-right line built by pushing.</li>
+    <li><b>Search, simple skills and play scenes</b>: find a hidden letter, one or two flip and rotate goals in clutter, and scenes for <a href="#play">play data</a>.</li>
+  </ul>
+  <p>Each generator has disjoint training and validation pools of blocks. For stacking, 20 letters, three digits and four colors are used for training, and the other six letters, two digits and four colors are held out. Block size, friction and table height vary through 8 scene profiles per task package, and each initial state only runs in an environment with the profile it was sampled for.</p>
+  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html">data generation on Isaac 6</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#a-run-on-one-gpu">task generators and env packages</a></p>
 </div></section>
 
 <section id="tamp"><div class="col">
-  <h2>The TAMP planner</h2>
-  <p>Demonstrations come from a task and motion planner. The task level works over the blocks PDDL domain and decides the order of skills: what has to be cleared, moved aside, flipped or rotated before the goal stack can be built. The motion level checks each step against the actual scene. Is there room to flip this block to the right, or is another block in its landing spot? Is the side the gripper needs to reach free? When a step is blocked, the plan gets extra steps to clear the way first, and the arm motions themselves come from cuRobo.</p>
+  <h2>Planning</h2>
+  <p>Standard task and motion planning (TAMP) needs a kinematic model of every action, and a contact-rich skill such as flipping a block has none. ToyBlocks uses task and skill planning (TASP) instead: each action is a skill with a black-box controller, and the planner only needs to know where the skill can start and what it achieves. The symbolic plan comes from the FF planner, which solves our problems in milliseconds to seconds on a thread pool while the environment settles after its reset.</p>
+  <p>Some constraints are geometric, and the planner can't infer them from relations between blocks. Before planning, the data generator computes <b>derived facts</b> from the live scene: <code>cant_flip</code> when a flip's landing spot would leave the reachable or visible part of the table, <code>reorient_obstructs</code> when another block lies in the band a flip sweeps, <code>rotate_obstructs</code> when a block is within 10 cm of the one to rotate, <code>cant_rotate</code> when the pose above a block is out of reach, and, for push-align goals, <code>in_push_path</code> and <code>cant_push_align</code>. These facts sit in the actions' preconditions. So the planner moves an obstructing block out of the way, or picks a flip direction with room, instead of finding out through failed executions. When a block has to move to the table to clear the way, its new spot is chosen so that it doesn't block the flips, rotations and pushes later in the plan.</p>
   <figure>
     <video data-src="media/dg_reason.mp4" poster="media/dg_reason.jpg" muted loop playsinline></video>
-    <figcaption>Stacking Z on M on G on red. Before moving, the planner checks the space around every pick, flip and turn: D is moved aside because it sits where M will land when flipped right, and each flip goes to the only free side. The plan is on the right. Shown at 3× speed.</figcaption>
+    <figcaption>Stacking Z on M on G on red. Before moving, the planner checks the space around every pick, flip and rotation: D is moved aside because it sits where M will land when flipped right, and each flip goes to the only free side. The plan is on the right. Shown at 3× speed.</figcaption>
   </figure>
   <div class="pair">
     <figure><video data-src="media/dg_plan.mp4" poster="media/dg_plan.jpg" muted loop playsinline></video><figcaption>A four-block stack that needs 15 steps, most of them clearing other blocks off the goal blocks first.</figcaption></figure>
-    <figure><video data-src="media/ev_reason.mp4" poster="media/ev_reason.jpg" muted loop playsinline></video><figcaption>Moving the 5 block aside before flipping K to the left.</figcaption></figure>
+    <figure><video data-src="media/dg_reason2.mp4" poster="media/dg_reason2.jpg" muted loop playsinline></video><figcaption>Moving the 5 block aside before flipping K to the left.</figcaption></figure>
   </div>
-  <p>vecgen, the engine that runs data generation, is built on updated versions of our TAMP code, reworked so that planning and execution run batched across hundreds of environments.</p>
+  <p>The abstract plan fixes which skills run on which blocks. Each skill samples its continuous parameters, such as grasp yaws, placement poses and flip variants, when it starts, so it adapts to wherever the previous skill left the scene.</p>
+</div></section>
+
+<section id="skills"><div class="col">
+  <h2>Skills</h2>
+  <p>Every skill runs in three stages: a collision-free motion plan (the <i>head</i>) brings the arm to where the skill can start, a controller does the contact-rich part, and another motion plan (the <i>tail</i>) moves the arm away. Only the middle stage is specific to a skill, so skills chain in any order, and only the contact-rich part ever has to be learned. Heads, tails and the transport motions of pick and place are planned with cuRobo on a collision world built from the current block poses and sizes.</p>
+  <div class="tbl-wrap"><table>
+    <tr><th>Skill</th><th>Controller</th><th>What it does</th><th>Effect checked</th></tr>
+    <tr><td>Pick</td><td>motion planned</td><td>grasp from above, lift</td><td><code>holding</code></td></tr>
+    <tr><td>Place</td><td>motion planned</td><td>lower onto a block or a free table spot, release</td><td><code>on</code> or <code>on_table</code></td></tr>
+    <tr><td>Flip (4 directions)</td><td>scripted or RL</td><td>press the top edge and pull until the block tips onto the next face</td><td><code>ori_of</code></td></tr>
+    <tr><td>Rotate (cw, ccw)</td><td>scripted or RL</td><td>turn the block by 90° around the vertical axis</td><td><code>ori_of</code></td></tr>
+    <tr><td>Push-align (4 sides)</td><td>RL</td><td>push a block to a staging point, then align it flush against a side of another block</td><td><code>on_s</code>, for side s</td></tr>
+  </table></div>
+  <figure><img src="media/dg_skill_pickplace.jpg" alt="Four frames of a pick and place: the arm picks the 1 block and stacks it on the S block, with the planned path drawn in the image" width="1600" height="278" style="height:auto"><figcaption><b>Pick and place.</b> The arm moves the 1 block and then stacks it on the S block, following a collision-free path planned with cuRobo (drawn in the image).</figcaption></figure>
+  <figure><img src="media/dg_skill_flip.jpg" alt="Four frames of a flip: the closed gripper presses the top edge of the A block and pulls until it tips forward" width="1600" height="276" style="height:auto"><figcaption><b>Flip.</b> The closed gripper presses on the top edge of the A block and pulls until the block tips onto its next face.</figcaption></figure>
+  <figure><img src="media/dg_skill_rotate.jpg" alt="Four frames of a rotate: the I block is turned by 90 degrees around the vertical axis" width="1600" height="292" style="height:auto"><figcaption><b>Rotate.</b> The I block is turned by 90° around the vertical axis.</figcaption></figure>
+  <figure><img src="media/dg_skill_pushalign.jpg" alt="Four frames of a push-align: the 1 block is pushed toward the red cube and aligned flush against it, with the end-effector path drawn" width="1600" height="278" style="height:auto"><figcaption><b>Push-align.</b> In a scene with 10 blocks, the 1 block is pushed toward the red cube and then aligned flush against it. The end-effector path is drawn in the image.</figcaption></figure>
+  <p>After every skill, the data generator checks its effect against the simulator: a picked block must be in the gripper, and a flipped block must show the intended face. A failed skill is retried with newly sampled parameters, such as a different grasp. Pick and place restart from a snapshot taken just before the skill. Flips and rotations change the scene even when they fail, so they are retried from wherever they left the block.</p>
+  <h3>Scripted or learned</h3>
+  <p>Flip and rotate come in two versions. The <b>scripted</b> flip presses down on the block's top edge and pulls; it scales its press depth with the controller's stiffness and the block's friction, generates several variants of the motion and runs the one the arm can follow most smoothly. The scripted rotate grasps the block, lifts it slightly, turns the wrist, sets the block down and lets go once the wrist has finished turning.</p>
+  <p>The <b>learned</b> skills are trained with reinforcement learning (RL), using a variant of Soft Actor-Critic (SAC) tuned for GPU-parallel simulation, in <span data-verify="Sumeet">4,096</span> parallel environments with randomized block sizes and distractor blocks. The actor and critic are ReZero MLPs. Each policy reads privileged state from the simulator and changes the joint targets of the seven arm joints, while the gripper command stays fixed:</p>
+  <ul>
+    <li><b>Observations.</b> Noisy arm joint positions, the previous action, the target block's position, orientation and size, its goal pose, and how far the gripper, the block's position and its orientation still are from their targets. The push policy also sees five nearby distractor blocks. The input stacks the last <span data-verify="Sumeet">15</span> observations.</li>
+    <li><b>Rewards.</b> Dense terms reward how fast the gripper approaches the block and how fast the block approaches its goal position and orientation. Finer terms reward precision near the goal, a bonus marks entering and holding the success region, and regularization penalizes torques, large or jerky actions and fast end-effector motion. Push and align are penalized for moving any other block by more than <span data-verify="Sumeet">3 cm</span> or <span data-verify="Sumeet">0.5 rad</span>.</li>
+  </ul>
+  <div class="tbl-wrap"><table data-verify="Sumeet">
+    <tr><th>RL policy</th><th>Observation per frame</th><th>Episode length</th><th>Discount</th><th>Success when within</th></tr>
+    <tr><td>Flip</td><td>33 values</td><td>200 steps</td><td>0.95</td><td>3 cm, 0.1 rad</td></tr>
+    <tr><td>Rotate</td><td>33 values</td><td>150 steps</td><td>0.95</td><td>3 cm, 0.05 rad</td></tr>
+    <tr><td>Push</td><td>115 values (with 5 distractors)</td><td>150 steps</td><td>0.98</td><td>3 cm, 1.5 rad</td></tr>
+    <tr><td>Align</td><td>41 values</td><td>150 steps</td><td>0.99</td><td>1 cm, 0.2 rad</td></tr>
+  </table></div>
+  <p>On Isaac 6, data generation uses the learned flip and rotate by default, and the scripted ones are one flag away. <span data-verify="Naman">The single-skill data in our dataset comes with both a learned and a scripted version of flip and rotate</span>, so the two can be compared directly.</p>
+  <h3>The moving handoff</h3>
+  <p>The flip policy is trained to take over from a moving arm. The approach to the block is still motion planned, but the policy starts 12 to 20 control ticks before that plan ends, with the number drawn per episode. The arm never stops above the block, and the gripper closes during the last ticks of the approach.</p>
+  <div class="pair">
+    <figure><video data-src="media/dg_rl_flip.mp4" poster="media/dg_rl_flip.jpg" muted loop playsinline></video><figcaption>Learned flips in two scenes, in real time. Each approach is motion planned, and the RL flip policy takes over while the arm is still moving. E is flipped to the right and G forward three times, then F and U, and each block ends on its letter face. The fingertip path of the current skill is drawn in blue ahead of the gripper and in white behind it.</figcaption></figure>
+    <figure><video data-src="media/dg_rl_rotate.mp4" poster="media/dg_rl_rotate.jpg" muted loop playsinline></video><figcaption>Learned rotations, in real time. The E, N and Z blocks are each turned by 90° so that the letter faces the camera. The approach is motion planned and the turn is done by the RL rotate policy.</figcaption></figure>
+  </div>
+  <h3>Push-align and lining up a word</h3>
+  <p>Push-align chains two policies. A push policy moves the block to a staging point 9 cm from its goal, detouring around the reference block when it is in the way; it is trained with distractor blocks, 20% of them spawned near the push path. The robot then lifts the gripper, approaches again from the staging point, and an align policy pushes the block flush against the requested side of the reference block and turns it square to its edge. If another block lies in the push path, the planner moves it aside first (<code>in_push_path</code>). Line-up-a-word tasks chain these pushes to spell a word as a left-to-right row.</p>
+  <figure>
+    <video data-src="media/dg_pushalign.mp4" poster="media/dg_pushalign.jpg" muted loop playsinline></video>
+    <figcaption>Two push-aligns in a scene with 10 blocks, in real time. After a motion-planned approach, the RL push policy moves the 1 block toward the red cube, and the RL align policy pushes it flush against the cube's left side. The K block is then aligned against the right side of the 3 block. The fingertip path is drawn in the image.</figcaption>
+  </figure>
+  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#rl-flip-and-rotate-skills">RL skills and the moving handoff</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/reinforcement_learning.html">reinforcement learning</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/reinforcement_learning.html#skills-and-checkpoints">skills and checkpoints</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/reinforcement_learning.html#train">training a skill</a></p>
 </div></section>
 
 <section id="execution"><div class="col">
   <h2>Execution</h2>
-  <p>Execution runs on vecgen, our vectorized engine. One GPU runs hundreds of environments at once, and the skills (pick, place, flip and rotate) run batched across all of them. On a single GPU this gets up to 24× real time.</p>
+  <p>One Isaac Lab process runs hundreds of environments, and each one plans, executes, checks and re-plans on its own. The engine advances all of them in lockstep. At every 25 Hz control tick it reads one joint target per environment, steps the physics four times at 100 Hz, and records the frame. New trajectory segments are made only at segment boundaries, where environments that need the same skill phase get their inverse kinematics and motion plans in one batched call to a pool of cuRobo solvers. Planning runs on its own thread, and an environment that waits for a plan holds its pose while the others keep going. RL skills run as one batched forward pass per policy per tick. When an episode ends, its environment takes the next initial state from a queue, so the simulator never waits for the slowest episode.</p>
+  <p>The engine runs up to 256 environments per GPU and generates robot experience about <span data-verify="Naman">24×</span> faster than real time on a single GPU. For example, on one RTX 5090 with <span data-verify="Naman">128</span> environments, the hardest three-block stacking setting processes <span data-verify="Naman">512</span> initial states in <span data-verify="Naman">26 minutes</span>, and <span data-verify="Naman">382</span> of them (<span data-verify="Naman">75%</span>) end in a successful demonstration of about 100 seconds of robot motion. On a cluster, 1,000 three-block stacking problems with 32 initial states each gave <span data-verify="Naman">97.9%</span> successful episodes out of <span data-verify="Naman">32,000</span>, in <span data-verify="Naman">54</span> GPU-hours on <span data-verify="Naman">50</span> H100s.</p>
   <figure>
     <video data-src="media/dg_exec.mp4" poster="media/dg_exec.jpg" muted loop playsinline></video>
     <figcaption>16 environments in one process working on three-block stacking tasks, each from its own starting scene. A full run uses hundreds per GPU.</figcaption>
   </figure>
   <h3>Checking every step</h3>
-  <p>After each skill, its effects are checked against the simulator. If the check fails, the skill is retried; if it keeps failing, the planner re-plans from wherever the scene is now. An episode only counts if the goal actually holds at the end, and failed episodes are kept out of the training data.</p>
+  <p>A failed skill is retried up to 3 times. If it still fails, the planner recomputes the abstract state and the derived facts from the live scene and re-plans from there, up to twice per episode. It also re-plans when a skill moves a block it wasn't supposed to touch by more than 2 cm or 15°, since the rest of the plan assumed the old pose. An episode only counts if the goal holds at the end. Failed episodes are stored apart from the successful ones, and retried attempts inside a successful episode are marked and removed before training.</p>
   <div class="pair">
     <figure><video data-src="media/dg_streams.mp4" poster="media/dg_streams.jpg" muted loop playsinline></video><figcaption>What gets recorded: RGB and depth from the front and wrist cameras, along with joint states, actions and the current skill.</figcaption></figure>
     <figure><video data-src="media/dg_motion.mp4" poster="media/dg_motion.jpg" muted loop playsinline></video><figcaption>A motion-planned pick in a cluttered scene, in real time.</figcaption></figure>
   </div>
-  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/execution.html#correct-by-construction">correct by construction</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/execution.html#what-a-recorded-episode-contains">what an episode contains</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/data_generation.html#design-goals-for-the-datagen-system">design goals</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/adding_a_skill.html">adding a skill to vecgen</a></p>
+  <p>All skills command joint position targets. Motion-planned segments fold the inverse dynamics of the plan into the target, so the recorded action is exactly what a learned policy has to output to reproduce the motion under the same controller.</p>
+  <h3>Speed of motion</h3>
+  <p>The speed of free-space motion is a setting of the data generator, and a policy imitates it like anything else in the data. The default fast-motion preset (<code>b1</code>) plans time-optimal trajectories within the FR3's velocity, acceleration and jerk limits and times short straight-line moves with a smooth minimum-jerk profile. The conservative preset (<code>stock</code>) plans slower moves. On three-block stacking, fast motion shortens episodes by a factor of about <span data-verify="Naman">2.1</span> for pick and place and <span data-verify="Naman">1.8</span> for flips and rotations, with at least the same success rate.</p>
+  <div class="tbl-wrap"><table data-verify="Naman">
+    <tr><th>1,000 × 32 stack-3 run on Newton</th><th>stock</th><th>b1 (fast motion)</th></tr>
+    <tr><td>Episodes succeeded</td><td>97.9%</td><td>98.1%</td></tr>
+    <tr><td>Frames per episode</td><td>1,943</td><td>1,197</td></tr>
+    <tr><td>GPU-hours for 32,000 episodes</td><td>54</td><td>47</td></tr>
+    <tr><td>Open-loop replay success</td><td>87%</td><td>92%</td></tr>
+  </table></div>
+  <figure>
+    <video data-src="media/dg_b1_motion.mp4" poster="media/dg_b1_motion.jpg" muted loop playsinline></video>
+    <figcaption>The same starting scene recorded with stock motion (left) and with the fast <code>b1</code> preset (right), in real time. Both stack Y on K and the red cube on G, with every move motion planned. The <code>b1</code> run reaches the goal after <span data-verify="Naman">14.3 s</span> and the stock run after <span data-verify="Naman">28.1 s</span>. Over eight starting states of two such problems, the goal was reached after <span data-verify="Naman">15.3 s</span> on average with <code>b1</code> and <span data-verify="Naman">28.2 s</span> with stock.</figcaption>
+  </figure>
+  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#output">what a run writes</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#fast-motion-b1">fast motion</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/index.html#measured-results">measured results</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/index.html#physics-backends">physics backends</a></p>
 </div></section>
 
 <section id="render"><div class="col">
   <h2>Rendering</h2>
-  <p>Physics and pixels are separate stages. Execution records what happened; rendering replays each episode and shoots it again with randomized lighting, HDRI backgrounds, table materials, exposure, and camera poses and intrinsics. The robot's motion doesn't change, so one simulated episode can be rendered several different ways.</p>
+  <p>Physics and pixels are separate stages. Execution records the state of the robot and every block at every frame; rendering replays those states with path tracing and randomizes the lighting, HDRI backgrounds, table materials, block textures, exposure, and camera poses and intrinsics. The robot's motion doesn't change, so one simulated episode can be rendered several different ways without planning or simulating it again, at about 250 path-traced frames per second on one RTX 5090, about 10× real time.</p>
   <figure>
     <video data-src="media/dg_render.mp4" poster="media/dg_render.jpg" muted loop playsinline></video>
     <figcaption>Episodes from a randomized render pass.</figcaption>
   </figure>
-  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/render.html#domain-randomization">domain randomization</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/render.html#render-passes">render passes</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/local.html#hdri-backdrops">HDRI backgrounds</a></p>
+  <figure>
+    <img src="media/dg_render_row1.jpg" alt="Seven frames from one randomized render pass with different rooms, lighting and table materials" width="1600" height="222" style="height:auto;border-radius:8px 8px 0 0">
+    <img src="media/dg_render_row2.jpg" alt="Seven frames from a second randomized render pass" width="1600" height="222" style="height:auto;border-radius:0 0 8px 8px;margin-top:2px">
+    <figcaption>Frames from two randomized render passes of the training data (top and bottom row). Lighting, backgrounds, table materials and camera poses change between episodes, while the simulated states stay the same.</figcaption>
+  </figure>
+  <p>Each render pass is one domain-randomization file, and a pass can render every episode several times. Lighting comes in an <i>open</i> scenario with diffuse light and a <i>sun</i> scenario with a directional light that casts hard shadows. The repository ships five looks: four that also randomize the blocks' glyphs, colors or faces within the training split, and one plain look.</p>
+  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#render-passes">render passes</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#the-datagen-pipeline-and-rendering">the pipeline and its render stage</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#scheduling">scheduling renders</a></p>
 </div></section>
 
 <section id="play"><div class="col">
   <h2>Play data</h2>
-  <p>Play data has no fixed task. A goal policy looks at the current scene and picks the next goal, the TAMP planner solves it, and the robot carries it out. The scene isn't reset between goals, so each new goal starts from whatever the robot left behind.</p>
-  <figure>
-    <video data-src="media/dg_play.mp4" poster="media/dg_play.jpg" muted loop playsinline></video>
-    <figcaption>Play episodes from three play sets, mostly flips and rotations to find letters.</figcaption>
-  </figure>
-  <p>You can balance the skill mix (by default about a third pick-and-place, a third flips and a third rotations), cut some grasps off partway so the robot learns to recover, and script search strategies such as flipping blocks until a hidden letter turns up. Play episodes then go through the same rendering and labelling as everything else.</p>
-  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/task_generation.html#the-generators">play and search scenes</a></p>
+  <p>Play data has no fixed task. Instead of resetting after every goal, each environment keeps playing from wherever the previous plan left the scene. The data generator reads the current abstract state, picks a new goal, plans it with the same planner and runs it with the same skills. Each plan is recorded as its own episode.</p>
+  <div class="pair">
+    <figure><video data-src="media/dg_play.mp4" poster="media/dg_play.jpg" muted loop playsinline></video><figcaption>Play episodes from three play sets, mostly flips and rotations to find letters.</figcaption></figure>
+    <figure><img src="media/dg_play_crowded.jpg" alt="Four rendered play episodes in crowded scenes" width="1284" height="724" style="height:auto"><figcaption>Four rendered play episodes, mostly flips and rotations that expose letters.</figcaption></figure>
+  </div>
+  <p>Goals are chosen so the skills are used about equally often: about a third pick and place, a third flips (evenly over the four directions) and a third rotations. Some pick-and-place plans are cut off while the block is still in the gripper, so the next episode starts by setting down a block the robot is already holding. Because every episode starts where the last one ended, play data covers a wider range of block arrangements than freshly sampled scenes. The same machinery also relabels a policy's failures: <a href="evals.html#tamper">TAMPER</a> plans from the scenes where a trained policy got stuck.</p>
+  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#the-datagen-pipeline-and-rendering">the play pipeline</a></p>
 </div></section>
 
 <section id="labels"><div class="col">
@@ -159,30 +251,64 @@
   <div class="feats">
     <div>
       <h3>Sub-goal segments</h3>
-      <p>Every frame records which plan step the robot is carrying out (for example, moving block A onto block 4) and which motion phase it is in. The planner's symbolic state is recorded alongside. So each trajectory splits cleanly into one segment per sub-goal.</p>
+      <p>Every frame records the PDDL action being carried out and its arguments (for example, moving block A onto block 4), the motion phase, and the symbolic state the action started from. So each trajectory splits cleanly into one segment per sub-goal.</p>
     </div>
     <div>
       <h3>Target x, y in the image</h3>
-      <p>Annotation projects the recorded block poses through the recorded front camera. That gives the pixel position of the block being acted on and of where it should go, on every frame, along with the action as text ("pick", "rotate cw" and so on).</p>
+      <p>Each frame stores the poses of the end effector and every block, and the pixel of the target block in both cameras, along with the action as text ("pick", "rotate cw" and so on).</p>
     </div>
     <div>
       <h3>What it lets you train</h3>
-      <p>The text and the point are exactly what Molmo 2 learns to predict and what ManiFlow is conditioned on. The segment boundaries give ManiFlow its retract and "done" labels, which is how it learns to say when a skill is finished (<a href="evals.html#play">play mode</a>).</p>
+      <p>The text and the point are what Molmo2-4B learns to predict and what ManiFlow is conditioned on. The segment boundaries give ManiFlow its retract and "done" labels, which is how it learns to say when a skill is finished (<a href="evals.html#play">execution modes</a>).</p>
     </div>
   </div>
-  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/annotate.html">annotation</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/dataset_fields.html">recorded fields</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/imitation_learning/train_maniflow.html#action-chunk-labelling">pause labelling in training</a></p>
+  <p>Besides joint targets, the action is recorded as end-effector targets and gripper commands. Every frame also stores joint velocities and efforts, the wrench at the wrist, and the scene's physical parameters, such as block size and friction. Each dataset keeps its domain, PDDL problems and configuration, so any episode can be traced back to its task and generated again. The recorder runs beside the simulator without blocking it, and the evaluator uses the same recorder, so eval rollouts land in the same format as the training data.</p>
+  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/dataset_fields.html">recorded fields</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/dataset_fields.html#schema">schema</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/dataset_fields.html#throughput-and-memory">recorder throughput</a></p>
 </div></section>
 
 <section id="dataset"><div class="col">
   <h2>The dataset</h2>
-  <p>The merge stage collects every problem into a single LeRobot v3 dataset. Annotation then adds the per-frame action text and target pixel positions described <a href="#labels">above</a>, and the dataset is ready for training.</p>
-  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/merge.html">merge</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/annotate.html">annotation</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/dataset_fields.html">recorded fields</a> · Released data: <a href="https://huggingface.co/datasets/allenai/toyblocks-data">allenai/toyblocks-data</a></p>
+  <p>The ToyBlocks training dataset was generated on Isaac Sim 6 and Isaac Lab 3 with Newton physics. Every episode is a successful demonstration of its task.</p>
+  <div class="nums">
+    <div><b data-verify="Naman-measured">1,068,507</b><span>episodes, none of them teleoperated</span></div>
+    <div><b data-verify="Naman-measured">759,452,967</b><span>frames at 25 fps, about <span data-verify="Naman-measured" style="display:inline">8,438</span> hours of robot motion</span></div>
+    <div><b data-verify="Naman-measured">4,528,081</b><span>skill executions, a median of 3 and up to 24 per episode</span></div>
+    <div><b data-verify="Naman-measured">38,120</b><span>distinct problems, 4–12 blocks per scene, block edges 3.00–4.99 cm</span></div>
+  </div>
+  <figure class="chart">
+<div class="hscroll wide">
+<!--CHART:dataset--><svg viewBox="0 0 880 248" role="img" aria-label="Episodes per group in the ToyBlocks training dataset: 640,066 single-skill, 220,824 long-horizon stacking and 207,617 line-up-a-word episodes" data-verify="Naman-measured">
+<text class="g-r b" x="0" y="20">Single skills</text>
+<rect x="0" y="28" width="640.1" height="24" rx="4" fill="var(--g-mp)"><title>Single skills: 640,066 episodes</title></rect>
+<line x1="109.6" y1="28" x2="109.6" y2="52" stroke="#fff" stroke-width="2"/>
+<line x1="320.5" y1="28" x2="320.5" y2="52" stroke="#fff" stroke-width="2"/>
+<line x1="527.2" y1="28" x2="527.2" y2="52" stroke="#fff" stroke-width="2"/>
+<text class="g-v b" x="650.1" y="45">640,066</text>
+<text class="g-s" x="0" y="70" data-verify="Naman">pick and place 109,609 · flip 210,931 · rotate 206,643 · push-align 112,883</text>
+<text class="g-r b" x="0" y="94">Long-horizon stacking</text>
+<rect x="0" y="102" width="220.8" height="24" rx="4" fill="var(--g-mf)"><title>Long-horizon stacking: 220,824 episodes</title></rect>
+<line x1="54.7" y1="102" x2="54.7" y2="126" stroke="#fff" stroke-width="2"/>
+<line x1="108.6" y1="102" x2="108.6" y2="126" stroke="#fff" stroke-width="2"/>
+<text class="g-v b" x="230.8" y="119">220,824</text>
+<text class="g-s" x="0" y="144" data-verify="Naman">easy 54,707 · medium 53,906 · hard 112,211</text>
+<text class="g-r b" x="0" y="168">Line up a word</text>
+<rect x="0" y="176" width="207.6" height="24" rx="4" fill="var(--teal)"><title>Line up a word: 207,617 episodes</title></rect>
+<line x1="53.1" y1="176" x2="53.1" y2="200" stroke="#fff" stroke-width="2"/>
+<line x1="105.5" y1="176" x2="105.5" y2="200" stroke="#fff" stroke-width="2"/>
+<text class="g-v b" x="217.6" y="193">207,617</text>
+<text class="g-s" x="0" y="218" data-verify="Naman">easy 53,133 · medium 52,341 · hard 102,143</text>
+<text class="g-ax" x="0" y="246">successful episodes; segments left to right as listed under each bar</text></svg><!--/CHART:dataset-->
+</div>
+    <figcaption>Episodes per group. The single-skill data covers each skill on its own, the long-horizon data stacks towers of 2, 3 and 4 blocks at the easy, medium and hard settings, and line-up-a-word builds a word as a row of pushed blocks. In the long-horizon data the median plan grows with the tower and the difficulty, from <span data-verify="Naman">2</span> skills (easy, 2 blocks) to <span data-verify="Naman">10</span> (hard, 4 blocks).</figcaption>
+  </figure>
+  <p>Across the dataset there are about <span data-verify="Naman">1.89M</span> flips, <span data-verify="Naman">0.86M</span> rotations, <span data-verify="Naman">1.08M</span> pick-and-places and <span data-verify="Naman">0.70M</span> push-aligns. The episodes are merged into LeRobot v3 datasets, ready for training.</p>
+  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#output">merging runs</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/dataset_fields.html">recorded fields</a> · Released data: <a href="https://huggingface.co/datasets/allenai/toyblocks-data">allenai/toyblocks-data</a></p>
 </div></section>
 
 <section id="run"><div class="col">
   <h2>Running it</h2>
-  <p>The local-run guide walks through a complete run: four stacking problems, 16 episodes each, rendered and merged into one dataset, with the command to start it.</p>
-  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/local.html#a-complete-run">a complete run</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/local.html#choosing-gpus-and-how-many-problems-run-at-once">GPUs and concurrency</a></p>
+  <p>The Isaac 6 data generation guide walks through a run on one GPU: write stacking problems with a task generator, build one environment package for them, and stream episodes with the vectorized engine. The pipeline script then runs the whole chain, from task generation through rendering, merging and annotation, on one machine.</p>
+  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/installation.html">installation</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#a-run-on-one-gpu">a run on one GPU</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#the-datagen-pipeline-and-rendering">the full pipeline</a></p>
 </div></section>
 
 <section><div class="col pager"><a href="index.html">← Overview</a><a href="evals.html">Training and evaluation →</a></div></section>

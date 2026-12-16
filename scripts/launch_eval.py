@@ -66,6 +66,7 @@ _MOLMO2_MANIFLOW_DEFAULTS = dict(
     # (scripts/eval/serve_local_client.sh) when the dataset records no scene.
     robot_id="",
     scene_preset="",
+    uv_group="maniflow",
     policy_name="molmo2_maniflow",
     action_mode="",  # empty → server auto-detects from config.yaml
     model_path="",  # used for LL
@@ -117,6 +118,71 @@ def _require_maniflow_obs_transform(obs_transform: str, flag: str) -> None:
             f"{flag} only applies to policy evals with a maniflow obs "
             f"transform (got {obs_transform!r})"
         )
+
+
+def replay_cube_scale_groups(dataset_path: str, episode_indices: str) -> list[list[int]]:
+    """The queue's episodes grouped by recorded cube scale, smallest scale first.
+
+    Replay runs one env, and an autogen task spawns one env per cube-scale slot, so a
+    replay of episodes with several block sizes needs one task (and run) per size.
+    Episodes that record no cube scale form one group.
+    """
+    from toyblocks.utils.episode_dataset import (
+        CUBE_SCALE_DECIMALS,
+        load_setups,
+        parse_episode_indices_spec,
+    )
+
+    indices = parse_episode_indices_spec(episode_indices) if episode_indices else None
+    groups: dict[float | None, list[int]] = {}
+    for setup in load_setups(dataset_path, episode_indices=indices):
+        scale = setup.get("cube_scale")
+        key = None if scale is None else round(float(scale), CUBE_SCALE_DECIMALS)
+        groups.setdefault(key, []).append(int(setup["episode_index"]))
+    return [sorted(groups[k]) for k in sorted(groups, key=lambda k: (k is None, k or 0.0))]
+
+
+def run_local_replay_groups(
+    pipeline: Path, eval_env: dict[str, str], groups: list[list[int]]
+) -> int:
+    """Run the local pipeline once per cube-scale group, then merge the group runs.
+
+    Group ``k`` gets its own task (``<TASK_SLUG>_s<k>``, generated from its episodes
+    alone, so its one env has that block size) and run id ``<timestamp>_replay_s<k>``.
+    The merged run lands in ``<RUNS_ROOT>/<TASK_SLUG>-v0/replay/<OUT_SUBDIR>/<PROBLEM_ID>/
+    <timestamp>_replay_all``.
+    """
+    runs_root = Path(os.environ.get("RUNS_ROOT", str(REPO_ROOT / "runs")))
+    slug, sub, problem = eval_env["TASK_SLUG"], eval_env["OUT_SUBDIR"], eval_env["PROBLEM_ID"]
+    rcs: list[int] = []
+    group_runs: list[Path] = []
+    for k, group in enumerate(groups):
+        print(f"===> replay group {k + 1}/{len(groups)}: {len(group)} episode(s) of one cube scale", flush=True)
+        env = {
+            **eval_env,
+            "TASK_SLUG": f"{slug}_s{k}",
+            "EPISODE_INDICES": ",".join(str(i) for i in group),
+            "RUN_ID": f"replay_s{k}",
+        }
+        rcs.append(subprocess.run(["bash", str(pipeline)], env={**os.environ, **env}).returncode)
+        runs = sorted((runs_root / f"{slug}_s{k}-v0" / "replay" / sub / problem).glob(f"*_replay_s{k}"))
+        if runs:
+            group_runs.append(runs[-1])
+    stamp = group_runs[-1].name.rsplit("_replay_", 1)[0] if group_runs else "none"
+    merged = runs_root / f"{slug}-v0" / "replay" / sub / problem / f"{stamp}_replay_all"
+    merge_rc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "merge_eval_runs.py"), "--out-dir", str(merged),
+         "--seed-dirs", *[str(r) for r in group_runs]]
+    ).returncode
+    episodes: list[dict] = []
+    for run in group_runs:
+        path = run / "eval_episodes.json"
+        if path.is_file():
+            episodes += json.loads(path.read_text())
+    ok = sum(1 for e in episodes if e.get("success_at_end"))
+    print(f"===> replay: {ok}/{len(episodes)} episodes succeeded at the end over {len(groups)} "
+          f"cube-scale group(s); merged run {merged}", flush=True)
+    return max(rcs + [merge_rc])
 
 
 # Default profile: the full queue on one eval GPU (pass --num-eval-gpus for more).
@@ -229,7 +295,7 @@ def main() -> None:
         type=int,
         default=None,
         help="--action_horizon passed to evaluate.py: actions dispensed per "
-        "policy chunk (default: 25 for maniflow / molmo2_maniflow).",
+        "policy chunk (default: 25).",
     )
     p.add_argument(
         "--use-oracle",
@@ -305,7 +371,7 @@ def main() -> None:
     maniflow_group.add_argument(
         "--action-mode",
         default=None,
-        help="Maniflow action mode: relative or absolute (default: auto-detected from the checkpoint).",
+        help="Maniflow action mode: relative or absolute (default: auto-detected from the checkpoint config).",
     )
 
     # -- Policy server seed --
@@ -331,7 +397,8 @@ def main() -> None:
         default=False,
         help="--policy molmo2_maniflow with a play-mode LL: query the Molmo2 HL only at "
         "episode start and when the LL ends a skill (play mode -1), as sim2real's "
-        "async_molmo; default queries it at every chunk boundary.",
+        "async_molmo; default queries it at every chunk boundary. With the oracle HL "
+        "(--policy maniflow): hold the oracle's command from one LL -1 to the next.",
     )
     p.add_argument(
         "--go-home",
@@ -406,8 +473,7 @@ def main() -> None:
         default=True,
         help="Record every env's rollout as a LeRobot dataset in the eval workers "
         "(default on; --no-save-lerobot to disable). Frames go to sharded writer "
-        "processes that encode as they arrive, unlike --save-sensor-obs-video, "
-        "which buffers each episode's frames in RAM.",
+        "processes that encode as they arrive.",
     )
     lerobot_group.add_argument(
         "--lerobot-dataset-name",
@@ -450,7 +516,7 @@ def main() -> None:
         help="Also tick a client-side comparison oracle and draw a "
         "model | oracle side-by-side HL overlay panel (forwards "
         "--oracle_comparison to evaluate.py). Requires "
-        "--policy molmo2_maniflow and --save-hl-overlay-video.",
+        "--policy molmo2_maniflow.",
     )
 
     # -- First-batch dump --
@@ -489,19 +555,11 @@ def main() -> None:
         "those plots under diagnostic_plots/ regardless of this flag.",
     )
     p.add_argument(
-        "--save-sensor-obs-video",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="Pass --save_sensor_obs_video to evaluate.py ("
-        "use --no-save-sensor-obs-video to disable).",
-    )
-    p.add_argument(
         "--save-hl-overlay-video",
         action=argparse.BooleanOptionalAction,
         default=False,
         help="Pass --save_hl_overlay_video to evaluate.py: record the HL overlay "
-        "as a video stream in the LeRobot dataset (needs --save-lerobot and an HL; "
-        "independent of --save-sensor-obs-video).",
+        "as a video stream in the LeRobot dataset (needs --save-lerobot and an HL).",
     )
     p.add_argument(
         "--save-step-metrics",
@@ -541,12 +599,11 @@ def main() -> None:
         "goal's ori_of atoms when judging goal success; raise it to relax orientation.",
     )
     p.add_argument(
-        "--post-place-lift",
-        type=float,
-        default=0.0,
-        help="evaluate.py --post_place_lift: after a play-mode LL releases a block "
-        "(-1 with the gripper open), raise the held arm this many meters before the "
-        "next LL query (0.035 = vecgen's lift_traj); 0 disables.",
+        "--ll-done-rotate-until-success",
+        action="store_true",
+        help="Pass --ll_done_rotate_until_success to evaluate.py (--episode-end ll_done "
+        "with the oracle HL): a final rotate whose settle ends with the goal not met is "
+        "re-issued once (privileged sim goal check; two tries at most).",
     )
 
     # -- High-level latency (update interval K + age M) --
@@ -557,25 +614,26 @@ def main() -> None:
         "--hl-update-interval-ms",
         type=float,
         default=0.0,
-        help="K (ms): HL invocation interval; see 'HL latency' in docs/source/user_guide/workflows/evals/launch_eval.md. 0 = every step.",
+        help="K (ms): HL invocation interval; see eval README. 0 = every step.",
     )
     hl_latency_group.add_argument(
         "--hl-update-interval-jitter-ms",
         type=float,
         default=0.0,
-        help="Resampled U(-j, +j) ms added to each HL interval; see 'HL latency' in docs/source/user_guide/workflows/evals/launch_eval.md. 0 = fixed K.",
+        help="Resampled U(-j, +j) ms added to each HL interval; see eval README. 0 = fixed K.",
     )
     hl_latency_group.add_argument(
         "--estimated-hl-inference-time-ms",
         type=float,
         default=0.0,
-        help="M (ms): assumed HL inference time; see 'HL latency' in docs/source/user_guide/workflows/evals/launch_eval.md. 0 = latest.",
+        help="M (ms): assumed HL inference time; see eval README. 0 = latest.",
     )
     hl_latency_group.add_argument(
         "--save-hl-latency-video",
         action="store_true",
         default=False,
-        help="Write per-episode side-by-side latency MP4; requires --save-sensor-obs-video.",
+        help="Record the side-by-side HL latency video (fresh HL | aged HL the LL acted on) "
+        "as a stream in the LeRobot dataset; requires --save-hl-overlay-video.",
     )
 
     # -- Sizing / queue / profile overrides --
@@ -601,9 +659,9 @@ def main() -> None:
         "--num-eval-gpus",
         type=int,
         default=None,
-        help="Eval clients. The policy server runs on GPU 0 and client i on GPU i; with "
-        "fewer visible GPUs the clients share them round-robin (client 1 with the server). "
-        "Under --replay there is no server. Default: 1.",
+        help="Eval-client GPUs (GPU 0 serves the policy, GPUs 1..N run the eval workers; "
+        "under --replay there is no server, so GPUs 0..N-1). With fewer GPUs, workers "
+        "share them round-robin. Default: 1.",
     )
     p.add_argument(
         "--episode-length-s",
@@ -617,7 +675,7 @@ def main() -> None:
         default=0.0,
         help="Give each episode its own timeout, set to this multiple of that "
         "episode's expert demonstration (150%% of the expert episode = 1.5). "
-        "The pipeline raises --episode-length-s to cover the queue's longest "
+        "The container raises --episode-length-s to cover the queue's longest "
         "expert so the per-episode budget is what binds. Default 0 = off, one "
         "shared --episode-length-s for every episode.",
     )
@@ -637,6 +695,24 @@ def main() -> None:
         "(e.g. -0.02 to lower the table by 2 cm).",
     )
     p.add_argument(
+        "--camera-renderer",
+        "--camera_renderer",
+        choices=("isaac_rtx",),
+        default=None,
+        help="--env-cfg.camera-renderer passed to evaluate.py: render every camera with "
+        "Isaac RTX instead of each camera config's own renderer (the Newton Warp "
+        "rasterizer on Isaac Lab 3). Default: unset.",
+    )
+    p.add_argument(
+        "--control-mode",
+        choices=("arm_joint_gripper_binary", "arm_joint_gripper_position"),
+        default=None,
+        help="--control_mode passed to evaluate.py. Unset: evaluate.py picks it, the raw "
+        "finger_joint gripper target (arm_joint_gripper_position) for checkpoints trained on "
+        "action.gripper_raw and for replays of datasets that record it, else "
+        "arm_joint_gripper_binary.",
+    )
+    p.add_argument(
         "--enable-crop",
         action="store_true",
         help="Maniflow policies only: client-side target_front_crop_rgb (training parity).",
@@ -652,7 +728,7 @@ def main() -> None:
         "--use_render_params",
         action="store_true",
         help="Replay each episode's recorded camera pose and look (HDRI, table "
-        "material, lights, exposure, backdrop) from a rendered --dataset-path "
+        "material, lights, exposure, backdrop) from a rerendered --dataset-path "
         "(evaluate.py --use_render_params). Block glyphs/colours are replayed by "
         "--replay-block-identity. Needs --no-use-calibrated-cameras; with --num-envs > 1 "
         "add --wave-resets so each wave shares one episode's scene-global lighting.",
@@ -662,7 +738,7 @@ def main() -> None:
         "--replay_block_identity",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="On a glyph/colour-rendered --dataset-path, paint each episode's recorded "
+        help="On a glyph/colour-rerendered --dataset-path, paint each episode's recorded "
         "block letters and colours and prompt the policies with the recorded goal "
         "(evaluate.py --replay_block_identity). Success is graded on the source block "
         "names either way. On by default; --no-replay-block-identity keeps the "
@@ -674,8 +750,18 @@ def main() -> None:
         action="store_true",
         help="Start episodes in waves (evaluate.py --wave_resets): a finished env holds "
         "its reset pose until every active env has finished, so each wave shares the "
-        "dataset's recorded scene lighting. Needs a rendered --dataset-path and "
+        "dataset's recorded scene lighting. Needs a rerendered --dataset-path and "
         "--num-envs > 1; not with --replay or --use-calibrated-cameras.",
+    )
+    p.add_argument(
+        "--reset-settle-steps",
+        "--reset_settle_steps",
+        type=int,
+        default=None,
+        help="evaluate.py --reset_settle_steps: hold each env at its reset pose for this "
+        "many unrecorded, unclocked steps before the policy / Molmo2 acts, so blocks "
+        "settle and the previous episode's ghost blocks leave the RTX image. "
+        "Default: 100, or 0 under --replay (which must start at recorded frame 0). 0: off.",
     )
     p.add_argument(
         "--out-subdir",
@@ -761,10 +847,8 @@ def main() -> None:
 
     if args.save_hl_overlay_video and not args.save_lerobot:
         raise SystemExit("--save-hl-overlay-video records into the LeRobot dataset: needs --save-lerobot")
-    if args.oracle_comparison and not args.save_hl_overlay_video:
-        raise SystemExit(
-            "--oracle-comparison only renders into the HL overlay video: needs --save-hl-overlay-video"
-        )
+    if args.save_hl_latency_video and not args.save_hl_overlay_video:
+        raise SystemExit("--save-hl-latency-video is drawn with the HL overlay: needs --save-hl-overlay-video")
 
     if args.episode_end == "ll_done" and (args.replay or args.policy != "maniflow"):
         raise SystemExit(
@@ -822,6 +906,7 @@ def main() -> None:
     )
     if args.ll_oracle:
         action_horizon = 0  # every Molmo2 query reaches the server (no chunk broker)
+    uv_group = pol.get("uv_group", "")
 
     # Maniflow model paths: derive defaults from --model-path and --dataset-path
     model_path = args.model_path or pol["model_path"]
@@ -878,6 +963,13 @@ def main() -> None:
             "--use-render-params needs --no-use-calibrated-cameras: calibrated cameras "
             "turn render params off in evaluate.py"
         )
+    if args.reset_settle_steps is None:
+        args.reset_settle_steps = 0 if args.replay else 100
+    if args.replay and args.reset_settle_steps:
+        raise SystemExit(
+            "--reset-settle-steps is not supported with --replay: the replayed recording "
+            "would advance through the held steps"
+        )
     if args.wave_resets and not args.use_render_params:
         raise SystemExit(
             "--wave-resets only shares recorded scene lighting across a wave, so it "
@@ -925,13 +1017,12 @@ def main() -> None:
         f"--episode_end {episode_end} --collision {args.collision}"
         f" --goal_ori_yaw_tol_deg {args.goal_ori_yaw_tol_deg}"
     )
-    if args.post_place_lift > 0:
-        terminate_on_success_arg += f" --post_place_lift {args.post_place_lift}"
+    if args.ll_done_rotate_until_success:
+        terminate_on_success_arg += " --ll_done_rotate_until_success"
 
     # Client-side HL source forwarded to evaluate.py. The oracle is the default
     # for the batchable maniflow LL path; it doesn't apply to molmo2_maniflow
-    # (learned server-side HL model) or replay
-    # (no policy to condition).
+    # (learned server-side HL model) or replay (no policy to condition).
     use_oracle = bool(args.use_oracle) and args.policy == "maniflow" and not args.replay
     hl_flag = "--use_oracle" if use_oracle else ""
     # The learned server-side HL: tells evaluate.py to pull the server's
@@ -951,6 +1042,7 @@ def main() -> None:
         "scene_preset": scene_preset,
         "action_mode": action_mode,
         "action_horizon": action_horizon,
+        "uv_group": uv_group,
         "use_oracle": use_oracle,
         "unbatched": unbatched,
         "hl_from_model": hl_from_model,
@@ -984,17 +1076,19 @@ def main() -> None:
         "use_render_params": args.use_render_params,
         "replay_block_identity": args.replay_block_identity,
         "wave_resets": args.wave_resets,
+        "reset_settle_steps": args.reset_settle_steps,
         "eval_table_z_offset": args.eval_table_z_offset,
+        "camera_renderer": args.camera_renderer,
+        "control_mode": args.control_mode,
         "num_eval_gpus": num_eval_gpus,
         "wandb_project": args.wandb_project,
         "save_expert_video": args.wandb,
         "save_first_batch_data": args.save_first_batch_data,
-        "save_sensor_obs_video": args.save_sensor_obs_video,
         "save_hl_overlay_video": args.save_hl_overlay_video,
         "episode_end": episode_end,
         "collision": args.collision,
         "goal_ori_yaw_tol_deg": args.goal_ori_yaw_tol_deg,
-        "post_place_lift": args.post_place_lift,
+        "ll_done_rotate_until_success": args.ll_done_rotate_until_success,
         "deterministic_cuda": args.deterministic_cuda,
         "policy_seed": args.policy_seed,
         "allow_duplicate_episodes": args.allow_duplicate_episodes,
@@ -1023,6 +1117,7 @@ def main() -> None:
         "CONFIG_PATH": config_path,
         "TRAIN_CONFIG_PATH": train_config_path,
         "STATS_PATH": stats_path,
+        "UV_GROUP": uv_group,
         "ACTION_MODE": action_mode,
         "POLICY_SEED": str(args.policy_seed),
         "DETERMINISTIC_CUDA": "1" if args.deterministic_cuda else "",
@@ -1074,17 +1169,17 @@ def main() -> None:
         "USE_RENDER_PARAMS": "1" if args.use_render_params else "",
         "REPLAY_BLOCK_IDENTITY": "1" if args.replay_block_identity else "",
         "WAVE_RESETS": "1" if args.wave_resets else "",
+        "RESET_SETTLE_STEPS": str(args.reset_settle_steps) if args.reset_settle_steps else "",
         "EVAL_TABLE_Z_OFFSET": (
             str(args.eval_table_z_offset) if args.eval_table_z_offset is not None else ""
         ),
+        "CAMERA_RENDERER": args.camera_renderer or "",
+        "CONTROL_MODE": args.control_mode or "",
         "FIRST_BATCH_ARG": (
             "--save_first_batch_data" if args.save_first_batch_data else ""
         ),
         "DIAGNOSTIC_PLOTS_ARG": (
             "--save_diagnostic_plots" if args.save_diagnostic_plots else ""
-        ),
-        "SENSOR_OBS_VIDEO_ARG": (
-            "--save_sensor_obs_video" if args.save_sensor_obs_video else ""
         ),
         "HL_OVERLAY_VIDEO_ARG": (
             "--save_hl_overlay_video" if args.save_hl_overlay_video else ""
@@ -1108,6 +1203,10 @@ def main() -> None:
             args.output.write_text(invocation)
             print(f"[dry-run] Wrote {args.output}", file=sys.stderr)
         raise SystemExit(0)
+    if args.replay:
+        groups = replay_cube_scale_groups(args.dataset_path, args.episode_indices)
+        if len(groups) > 1:
+            raise SystemExit(run_local_replay_groups(pipeline, eval_env, groups))
     rc = subprocess.run(["bash", str(pipeline)], env={**os.environ, **eval_env}).returncode
     raise SystemExit(rc)
 

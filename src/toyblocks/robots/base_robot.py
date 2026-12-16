@@ -53,7 +53,7 @@ class BaseRobot:
     def __init__(self, cfg: BaseRobotCfg, env: BaseEnv):
         self._env = env
         self.cfg = cfg
-        self.articulation = Articulation(cfg.articulation)
+        self.articulation = env.scene["robot"]
 
     @property
     def control_mode(self):

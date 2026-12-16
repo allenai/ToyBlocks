@@ -111,7 +111,7 @@ def render_params_payload(job: Dict[str, Any], flags: dict, fps: int, use_physic
         "flags_sha256": _flags_file_digest((args or {}).get("flags_file")),
         "flags_resolved_sha256": _resolved_flags_digest(flags),
         # Which DR seeding path produced these values. Top-level (not just inside args) because a
-        # consumer must branch on it: 'stream' episodes are only reproducible by rendering the
+        # consumer must branch on it: 'stream' episodes are only reproducible by re-rendering the
         # same episode LIST, while 'indexed' episodes reproduce standalone from (seed, index).
         # Mixing the two inside one dataset would silently mix two different randomizations.
         "dr_seeding": (args or {}).get("dr_seeding", "stream"),
@@ -165,7 +165,7 @@ def write_render_params(out_dir: str, job: Dict[str, Any], flags: dict, fps: int
         #   completed=true,  video_defects=[]   -> whole and usable
         #   completed=true,  video_defects=[..] -> USABLE BUT INCOMPLETE; the listed (episode,
         #                                          feature) videos are absent and need a patch pass
-        #   completed=false                     -> the problem must be rendered
+        #   completed=false                     -> the problem must be re-rendered
         # Carrying the exact list here is what lets the orchestrator patch automatically instead of
         # someone re-deriving it from a 115k-object listing later.
         defects = [d for d in (video_defects or [])

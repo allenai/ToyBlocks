@@ -10,6 +10,7 @@ Domain actions and their positional parameters (see ``src/toyblocks/tamp/blocks/
     rotate           g b d o o2 t     -> rotate(b d o o2)
     move_to_side     g b t            -> pick(b) place_side(b)
     move_to_center   g b t            -> pick(b) place_table(b <current ori>)
+    push_align_<s>   g b1 b2 t        -> push_align(b1 b2 s)   (s: front / back / left / right)
     init / move_to / done / stop      -> ignored
 """
 
@@ -17,9 +18,11 @@ from __future__ import annotations
 
 from toyblocks.vecgen.program import Program, SkillCall
 from toyblocks.vecgen.symbolic.pddl import Fact
+from toyblocks.vecgen.symbolic.sides import SIDES
 
 IGNORED = {"init", "move_to", "done", "reach-goal", "stop"}
 UNSUPPORTED = {"push_to_right", "push_next_to", "isolate"}
+PUSH_ALIGN_PREFIX = "push_align_"
 
 
 class UnsupportedAction(ValueError):
@@ -56,6 +59,9 @@ def skills_for_action(action: Fact) -> list[SkillCall]:
     if name == "move_to_center":
         _, b, _t = a
         return [SkillCall("pick", (b,)), SkillCall("place_table", (b, ""))]
+    if name.startswith(PUSH_ALIGN_PREFIX) and name[len(PUSH_ALIGN_PREFIX) :] in SIDES:
+        _, b1, b2, _t = a
+        return [SkillCall("push_align", (b1, b2, name[len(PUSH_ALIGN_PREFIX) :]))]
     raise UnsupportedAction(name)
 
 

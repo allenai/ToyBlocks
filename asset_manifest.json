@@ -3,7 +3,8 @@
         "train_blocks": {"usd": "20260527"},
         "train_blocks_legacy_match":  {"usd": "20260527"},
         "robot_workstation":  {"usd": "20260527"},
-        "train_blocks_large": {"usd": "20260925"}
+        "train_blocks_large": {"usd": "20260925"},
+        "train_blocks_large_no_transparency": {"usd": "20261211"}
     },
     "robots": {
         "franka_droid": {"usd": "20260609"},

@@ -15,6 +15,11 @@ FRANKA_ROBOTIQ_NEW_USD_FILEPATH = (
     ROBOT_ASSET_DIR / "franka_droid" / "usd" / "fr3_model_full_robotiq_2f85.usd"
 )
 
+
+FRANKA_ROBOTIQ_NEWTON_USD_FILEPATH = (
+    Path(__file__).parent / "robots" / "usd" / "fr3_model_full_robotiq_2f85_newton.usda"
+)
+
 # this is the same as the model above, but it just adds some overrides to match the old orientation
 # of the gripper, similar to the old usd model used before for tamp and rl skills training
 FRANKA_ROBOTIQ_NEW_USD_VISUAL_ALIGNED_FILEPATH = (
@@ -49,9 +54,9 @@ PACKAGE_ASSETS_DIR = Path(__file__).parent / "assets"
 SIM2REAL_SCENE_FILEPATH = PACKAGE_ASSETS_DIR / "scene.json"
 SIM2REAL_SCENE_ASSETS_DIR = SCENE_ASSET_DIR / "toyblocks_real" / "usd"
 
-# HDRI skybox datasets under `assets/environments/<dataset>/` (each a dataset.json manifest + *.hdr);
-# polyhaven comes with `get-toyblocks-assets --asset-manifest asset_manifest.json`, see
-# docs/source/user_guide/workflows/datagen/local.md#hdri-backdrops. Single source of
+# HDRI skybox datasets, downloaded by the asset manager
+# (`get-toyblocks-assets --asset-manifest asset_manifest.json`) as
+# `assets/environments/<dataset>/` (each with a dataset.json manifest + *.hdr). Single source of
 # truth so the pool can be relocated without touching code/yamls; render resolves skybox `set:`
 # routes under this dir and it is overridable via the RENDER_HDRI_DIR env var.
 ENVIRONMENT_ASSET_DIR = ASSET_DIR / "environments"

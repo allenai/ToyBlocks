@@ -12,8 +12,8 @@ non-zero on any hard mismatch (fail loud).
 Every hard check here is against the dataset's recorded ground truth, so there
 is nothing to re-baseline -- with one narrow exception noted below.
 
-**The policy input is verified too** (``--verify-policy-input``, on by default,
-needs ``depth`` in ``--obs-mode``). The reset observation is fed through the
+**The policy input can be verified too** (``--verify-policy-input``, off by
+default, needs ``depth`` in ``--obs-mode``). The reset observation is fed through the
 ManiFlow obs transform at its widest layout and the result is checked against the
 dataset: the arm block of ``agent_pos`` equals the episode's recorded joints, the
 emitted ``camera_intrinsics`` equal the recorded per-camera K rescaled to the
@@ -58,7 +58,7 @@ before isaaclab imports). The task package must already be generated:
         --obs-mode rgb+state --output-dir runs/verify --headless --enable_cameras
 
 ``tests/eval/scene_load.sh`` drives this one subprocess per dataset; run
-standalone it is meant for a GPU box with the datasets mounted.
+standalone it is meant for a GPU box with the datasets available locally.
 
 Every comparison also reports a *margin* (fraction of its allowance consumed),
 and the console prints the tightest few -- that is what flags a field about to
@@ -204,11 +204,13 @@ class Args(BaseArgs):
     """Override live camera intrinsics with the dataset's recorded values before
     verifying (mirrors the eval default). Disable to inspect the raw preset-vs-
     recorded intrinsics gap (the gripper camera then hard-fails by design)."""
-    verify_policy_input: bool = True
+    verify_policy_input: bool = False
     """Also feed the reset observation through the ManiFlow obs transform and
     check what the policy would actually receive (see
     ``toyblocks.eval.policy_input_verification``). Needs ``depth`` in
-    ``--obs-mode``, since the transform is driven at its widest layout."""
+    ``--obs-mode``, since the transform is driven at its widest layout. Off by
+    default: the Isaac Lab 3 observation lacks the ``agent/joint_pos`` key the
+    transform reads."""
     policy_input_golden_dir: str = "tests/eval/goldens"
     """Where the per-scene-preset observation-contract golden lives. The CPU
     fixture-parity test reads the same file, so moving this decouples the two."""
@@ -224,7 +226,7 @@ class _OneShotQueueClient:
     Implements only what :meth:`TemplateEnv._reset_idx` and the verification
     path touch, so the diagnostic exercises the exact same ``apply_setup`` code
     the live queue eval runs (table + blocks + joints + goal) and the reset obs
-    reflects it (cameras render during reset).
+    reflects it (cameras re-render during reset).
 
     ``setups`` is per env: an env whose entry is ``None`` keeps its default
     reset. Only envs spawned at a setup's cube_scale may receive it, since

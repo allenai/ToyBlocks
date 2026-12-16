@@ -672,8 +672,9 @@ def _pick_camera_video_key(expert_videos: dict[str, dict], substring: str) -> st
 class EpisodeResultsTable:
     """One row per finished queue-eval episode, logged as ``videos/episodes_table``.
 
-    Column order: video, source episode (full expert demo clip when
-    ``save_expert_video`` is set), per-camera expert first frames
+    Column order: source episode (full expert demo clip when
+    ``save_expert_video`` is set), the HL overlay / HL latency videos from the
+    output LeRobot dataset, per-camera expert first frames
     (``expert_first_frame_front``/``_gripper``; see
     :data:`_EXPERT_FIRST_FRAME_CAMERAS`), prompt (english), pddl_goal (raw),
     outcome (``success_once``/``success_at_end``),
@@ -687,24 +688,21 @@ class EpisodeResultsTable:
     Logged once at end of eval. Also writes ``output_dir/eval_episodes.json``
     with the full multi-camera ``expert_videos`` dict preserved (provenance
     ``expert_video_path``/``_start_s`` track the front-preferred camera via
-    :func:`_pick_primary_video_key`). The mp4 path is reconstructed from
-    ``output_dir/sensor_obs_videos/env<i>_episode_<j:04d>.mp4``.
+    :func:`_pick_primary_video_key`).
     """
 
     def __init__(
         self,
         output_dir: str | Path,
         *,
-        save_sensor_obs_video: bool,
         save_expert_video: bool = False,
-        save_hl_latency_video: bool = False,
         hl_overlay_video_key: str | None = None,
+        hl_latency_video_key: str | None = None,
     ) -> None:
         self._output_dir = Path(output_dir)
-        self._save_sensor_obs_video = bool(save_sensor_obs_video)
         self._save_expert_video = bool(save_expert_video)
-        self._save_hl_latency_video = bool(save_hl_latency_video)
         self._hl_overlay_video_key = hl_overlay_video_key
+        self._hl_latency_video_key = hl_latency_video_key
         self._records: list[dict] = []
 
     @property
@@ -860,7 +858,7 @@ class EpisodeResultsTable:
         import wandb
 
         # Group columns by usefulness; emit only those at least one record carries.
-        leading = ["video"]
+        leading: list[str] = []
         if self._save_expert_video and any(
             self._source_episode_video_path(r) is not None
             and self._source_episode_video_path(r).exists()
@@ -873,7 +871,7 @@ class EpisodeResultsTable:
             for r in self._records
         ):
             leading.append("hl_overlay_prev_action")
-        if self._save_hl_latency_video and any(
+        if any(
             self._hl_latency_video_path(r) is not None
             and self._hl_latency_video_path(r).exists()
             for r in self._records
@@ -931,9 +929,7 @@ class EpisodeResultsTable:
         for rec in self._records:
             row: list = []
             for col in columns:
-                if col == "video":
-                    row.append(self._video_cell(rec, fps=fps))
-                elif col == "source_episode":
+                if col == "source_episode":
                     row.append(self._source_episode_cell(rec, fps=fps))
                 elif col == "hl_overlay_prev_action":
                     row.append(self._hl_overlay_prev_action_cell(rec, fps=fps))
@@ -967,11 +963,9 @@ class EpisodeResultsTable:
         """Write the buffered rows to ``output_dir/eval_episodes.json``."""
         out: list[dict] = []
         for rec in self._records:
-            mp4 = self._video_path(rec)
             overlay = self._hl_overlay_prev_action_video_path(rec)
             latency = self._hl_latency_video_path(rec)
             entry = {k: v for k, v in rec.items() if k not in self._JSON_SKIP_KEYS}
-            entry["video_path"] = str(mp4) if mp4 is not None and mp4.exists() else None
             source_mp4 = self._source_episode_video_path(rec)
             if source_mp4 is not None and source_mp4.exists():
                 entry["source_episode_video_path"] = str(source_mp4)
@@ -1009,15 +1003,6 @@ class EpisodeResultsTable:
                 "%d of %d episodes have no LeRobot episode index (recorded episodes: %d)",
                 unmatched, len(self._records), len(episode_index_map),
             )
-
-    def _video_path(self, rec: dict) -> Path | None:
-        if not self._save_sensor_obs_video:
-            return None
-        return (
-            self._output_dir
-            / "sensor_obs_videos"
-            / f"env{rec['sim_env_idx']}_episode_{rec['episode_idx_for_sim_env']:04d}.mp4"
-        )
 
     def _source_episode_video_path(self, rec: dict) -> Path | None:
         path = rec.get("source_episode_video_path")
@@ -1064,19 +1049,24 @@ class EpisodeResultsTable:
             ),
         )
 
-    def _hl_overlay_prev_action_video_path(self, rec: dict) -> Path | None:
-        """The episode's HL overlay MP4 in the output LeRobot dataset (one file per episode)."""
+    @staticmethod
+    def _lerobot_video_path(rec: dict, key: str | None) -> Path | None:
+        """The episode's MP4 for video ``key`` in the output LeRobot dataset (one file per episode)."""
         root = rec.get("output_lerobot_dataset_dir")
         index = rec.get("output_lerobot_episode_index")
-        if self._hl_overlay_video_key is None or root is None or index is None:
+        if key is None or root is None or index is None:
             return None
         return (
             Path(root)
             / "videos"
-            / self._hl_overlay_video_key
+            / key
             / f"chunk-{index // 1000:03d}"
             / f"file-{index % 1000:03d}.mp4"
         )
+
+    def _hl_overlay_prev_action_video_path(self, rec: dict) -> Path | None:
+        """The episode's HL overlay MP4 in the output LeRobot dataset."""
+        return self._lerobot_video_path(rec, self._hl_overlay_video_key)
 
     def _hl_overlay_prev_action_cell(self, rec: dict, *, fps: int) -> Any:
         import wandb
@@ -1092,13 +1082,8 @@ class EpisodeResultsTable:
         )
 
     def _hl_latency_video_path(self, rec: dict) -> Path | None:
-        if not self._save_hl_latency_video:
-            return None
-        return (
-            self._output_dir
-            / "hl_latency_videos"
-            / f"env{rec['sim_env_idx']}_episode_{rec['episode_idx_for_sim_env']:04d}.mp4"
-        )
+        """The episode's HL latency MP4 in the output LeRobot dataset."""
+        return self._lerobot_video_path(rec, self._hl_latency_video_key)
 
     def _hl_latency_cell(self, rec: dict, *, fps: int) -> Any:
         import wandb
@@ -1147,19 +1132,6 @@ class EpisodeResultsTable:
             if frame is None:
                 raise RuntimeError(f"Failed to extract expert first frame from {vpath}")
             rec[f"expert_first_frame_{cam}"] = frame
-
-    def _video_cell(self, rec: dict, *, fps: int) -> Any:
-        import wandb
-
-        mp4 = self._video_path(rec)
-        if mp4 is None or not mp4.exists():
-            return None
-        return wandb.Video(
-            str(mp4),
-            fps=fps,
-            format="mp4",
-            caption=f"env{rec['sim_env_idx']} · episode {rec['episode_idx_for_sim_env']}",
-        )
 
     @staticmethod
     def _expert_frame_cell(rec: dict, col: str) -> Any:

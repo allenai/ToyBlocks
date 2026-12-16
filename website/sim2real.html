@@ -4,7 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ToyBlocks Sim-to-real Toolkit</title>
-<meta name="description" content="Policies trained only on ToyBlocks data, run on a real Franka FR3.">
+<meta name="description" content="Policies trained only on ToyBlocks data run zero-shot on a real Franka FR3: system identification, randomization, deployment with stereo depth, and results.">
+<link rel="canonical" href="https://allenai.github.io/ToyBlocks/sim2real.html">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ToyBlocks">
+<meta property="og:title" content="ToyBlocks sim-to-real toolkit">
+<meta property="og:description" content="Policies trained only on ToyBlocks data run zero-shot on a real Franka FR3: system identification, randomization, deployment with stereo depth, and results.">
+<meta property="og:url" content="https://allenai.github.io/ToyBlocks/sim2real.html">
+<meta property="og:image" content="https://allenai.github.io/ToyBlocks/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The ToyBlocks logo over a grid of simulated tabletop scenes with lettered blocks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ToyBlocks sim-to-real toolkit">
+<meta name="twitter:description" content="Policies trained only on ToyBlocks data run zero-shot on a real Franka FR3: system identification, randomization, deployment with stereo depth, and results.">
+<meta name="twitter:image" content="https://allenai.github.io/ToyBlocks/media/og.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -12,14 +29,15 @@
 </head>
 <body>
 <nav class="nav"><div class="col">
-  <a class="home" href="index.html"><img src="assets/toyblocks-logo.svg" alt="ToyBlocks" width="1313" height="329"></a>
+  <a class="home" href="index.html"><img src="assets/toyblocks-logo.svg" alt="ToyBlocks" width="2194" height="528"></a>
   <div class="links"><a href="index.html">Overview</a><a href="datagen.html">Data generation</a><a href="evals.html">Training and evaluation</a><a href="sim2real.html">Sim-to-real Toolkit</a><a href="agentic.html">Agentic Framework</a><a href="experiments.html">Experiments</a></div>
   <div class="ext"><a href="https://allenai.github.io/ToyBlocks/docs/">Docs</a><a href="https://github.com/allenai/ToyBlocks">GitHub</a><a class="ai2" href="https://allenai.org"><img src="assets/ai2-logo.svg" alt="Ai2" width="665" height="211"></a></div>
 </div></nav>
 <header class="ptitle"><div class="col">
   <div class="label">Sim-to-real Toolkit</div>
   <h1>Trained in simulation, tested on a real arm</h1>
-  <p class="sub">We trained Molmo 2 (high level) and ManiFlow (low level) only on ToyBlocks data, with no real-world demonstrations, and ran them on a Franka FR3 with a Robotiq gripper.</p>
+  <p class="sub">We trained Molmo2-4B (high level) and ManiFlow (low level) only on ToyBlocks data, with no real-world demonstrations and no fine-tuning, and ran them zero-shot on a Franka FR3 with a Robotiq 2F-85 gripper, a ZED stereo camera in front of the robot, a ZED Mini on the wrist, and 4 cm wooden alphabet and number blocks.</p>
+  <div class="toc"><a href="#results">Results</a><a href="#policy">How the policy runs</a><a href="#gap">Closing the gap</a><a href="#repo">What's in the repo</a></div>
 </div></header>
 
 <section style="border-top:0;padding-top:8px"><div class="col">
@@ -29,24 +47,48 @@
   </figure>
 </div></section>
 
-<section><div class="col">
+<section id="results"><div class="col">
   <h2>Results</h2>
-  <a class="results-link" href="experiments.html#real"><b>Results</b><span>Single skills and full spelling tasks succeeded about as often on the real robot as in simulation. See the numbers and the chart.</span><em>Real-robot results →</em></a>
+  <p>Zero-shot, ManiFlow with RGB input succeeds on <span data-verify="Yejin">69.2%</span> of <span data-verify="Yejin">52</span> real skill attempts, against <span data-verify="Yejin">82.1%</span> in simulation, and ManiFlow with RGB-D input on <span data-verify="Yejin">73.6%</span>, against <span data-verify="Yejin">85.0%</span>. The ranking of the policies in simulation is the same as on the real robot, and depth helps in both.</p>
+  <a class="results-link" href="experiments.html#real"><b>Results</b><span>Success on unseen blocks in simulation and on the real robot, for single skills and for three-letter stacking.</span><em>Sim-to-real results →</em></a>
 </div></section>
 
-<section><div class="col side">
+<section id="policy"><div class="col side">
   <div>
     <h2>How the policy runs</h2>
-    <p>Molmo 2 looks at the front camera and decides what to do next: which skill, and a point in the image that marks the block. ManiFlow takes that command and controls the arm. Both were trained on renders with heavy domain randomization (lighting, backgrounds, table materials, camera poses and intrinsics), which is a big part of why the real lab doesn't look out of place to them.</p>
-    <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/render.html">rendering</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/imitation_learning.html">training ManiFlow</a></p>
+    <p>Molmo2-4B looks at the front camera and decides what to do next: which skill, and a point in the image that marks the block. ManiFlow takes that command, sees it as a heat map on each camera image, and controls the arm at 25 Hz with joint position targets. Both were trained on renders with heavy domain randomization, which is a big part of why the real lab doesn't look out of place to them.</p>
+    <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#render-passes">render passes</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/evaluation.html#molmo2-high-level-with-maniflow">Molmo2 + ManiFlow</a></p>
   </div>
   <figure><video data-src="media/s2r_real.mp4" poster="media/s2r_real.jpg" muted loop playsinline></video><figcaption>The real robot stacking green on N on X.</figcaption></figure>
 </div></section>
 
-<section><div class="col">
+<section id="gap"><div class="col">
+  <h2>Closing the gap</h2>
+  <p>The blocks are simple, so the sources of mismatch that remain can each be handled on its own: the dynamics of the arm, the look of the scene, and the depth sensor.</p>
+  <figure>
+    <img src="media/s2r_aligned_strip.jpg" alt="Top row: the real robot stacks green on N on X. Bottom row: the same task in a similar simulated scene, with matching skill labels" width="1600" height="359" style="height:auto">
+    <figcaption data-verify="Naman">Molmo2-4B + ManiFlow, trained only on ToyBlocks data. Top: the real robot stacks green on N on X. Bottom: the same task in a similar simulated scene, with L in place of X and the same high-level model, re-timed so grasps and releases line up. The label in each frame gives the current skill, and the pink ring marks the high-level model's target.</figcaption>
+  </figure>
+  <h3>System identification</h3>
+  <p>The simulated and the real FR3 run the same joint-space PD controller at 25 Hz with the same gains. The gains were chosen during data generation to make the skills work and are used unchanged on the robot, so only the arm's joint dynamics are left to identify. We record the real arm tracking a 40 s free-space trajectory, in which each joint follows a sum of six sine waves, and fit the armature and the static, dynamic and viscous friction of every joint (28 parameters) in Isaac Sim with CMA-ES. Each of 512 parallel environments is reset to the real state at a different time step, given the recorded target and stepped once. Calibration lowers the mean one-step joint position error from <span data-verify="Yejin">0.131°</span> to <span data-verify="Yejin">0.029°</span>.</p>
+  <div class="tbl-wrap"><table data-verify="Yejin">
+    <tr><th>Controller (sim and real)</th><th>J1</th><th>J2</th><th>J3</th><th>J4</th><th>J5</th><th>J6</th><th>J7</th></tr>
+    <tr><td>Stiffness k<sub>p</sub></td><td>300</td><td>300</td><td>300</td><td>300</td><td>150</td><td>100</td><td>50</td></tr>
+    <tr><td>Damping k<sub>d</sub></td><td>35</td><td>35</td><td>35</td><td>35</td><td>20</td><td>15</td><td>10</td></tr>
+    <tr><td>Armature (kg m²), fitted</td><td>0.48</td><td>0.49</td><td>0.50</td><td>0.47</td><td>0.31</td><td>0.31</td><td>0.17</td></tr>
+  </table></div>
+  <h3>Randomization</h3>
+  <p><b>Physics.</b> Scene profiles randomize what affects contact: block edge length (<span data-verify="Yejin">3–5 cm</span>), block friction (<span data-verify="Yejin">0.1–0.4</span>) and table height (<span data-verify="Yejin">0–4 cm</span> offset). The skills read their environment's profile, so the flip presses harder on low-friction blocks and every demonstration stays consistent with its physics.</p>
+  <p><b>Appearance.</b> Each episode is rendered under an indoor HDRI with a random rotation, in an <i>open</i> scenario with diffuse light or a <i>sun</i> scenario with a directional light and hard shadows. The visible background is a second HDRI from Poly Haven or the Laval Indoor dataset, and the table is one of seven textures with a random tint, offset, scale and rotation.</p>
+  <p><b>Cameras.</b> To cover calibration error and drifting mounts, each camera's pose is perturbed per episode, by up to <span data-verify="Yejin">3 cm</span> and <span data-verify="Yejin">5°</span> for the front camera and <span data-verify="Yejin">0.5 cm</span> and <span data-verify="Yejin">1°</span> for the wrist camera, and the field of view by up to <span data-verify="Yejin">3°</span> and <span data-verify="Yejin">0.5°</span>. The applied intrinsics and extrinsics are recorded with each episode.</p>
+  <h3>Deployment and depth</h3>
+  <p>On the real robot, the FR3 is controlled through Robot Control Stack, and policies are served through the VLAgents policy server. The policy runs at 25 Hz and outputs joint position targets, tracked by the same PD controller as in simulation.</p>
+  <p>Simulated depth comes from an ideal pinhole camera, so it is exact and sharp at the edges of objects. Real stereo depth has holes on textureless and shiny surfaces, smears across object boundaries and is noisy, and all of that is worst at the edges of small blocks. Instead of modeling these artifacts in simulation, we compute depth on the robot from each camera's rectified stereo pair with Fast Foundation Stereo, and set values outside 0.1–1.0 m to zero, as in training. The RGB-D ManiFlow turns this depth into a point map for each camera.</p>
+</div></section>
+
+<section id="repo"><div class="col">
   <h2>What's in the repo</h2>
-  <p>The simulation side is in the repo today: generated environments start from a calibrated copy of our real workcell.</p>
-  <p class="note"><b>Coming soon:</b> a toolkit for sim-to-real transfer, including the code that runs policies on the real robot and a guide to performing system identification.</p>
+  <p>Both sides of the transfer are in the repository: the simulated copy of our workcell that data generation uses, and the code that runs the policies on the real robot.</p>
   <figure>
     <div class="pair">
       <img src="media/s2r_scene_real.jpg" alt="The real workcell from the front camera" width="960" height="540">
@@ -55,8 +97,9 @@
     <figcaption>The real workcell (left) and the <code>sim2real</code> scene in simulation (right), both seen from the front camera.</figcaption>
   </figure>
   <ul>
-    <li><b>The <code>sim2real</code> scene</b> is the default scene for every generated environment. It reproduces the real cell, including calibrated front-camera extrinsics and intrinsics, and datasets record it as their <code>scene_id</code>. <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/env_generation.html#flags">Scene and robot flags</a></li>
-    <li><b><code>fr3_robotiq_gripper_sysid</code></b> is an FR3 with a Robotiq gripper and system-identified joint armature and friction values. <a href="https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/robots/configs/fr3_sysid_isaac_rcs.py">Robot config</a></li>
+    <li><b>The real-robot client.</b> Runs ManiFlow and Molmo2 checkpoints on an FR3 through Robot Control Stack, from a browser GUI, with a dry-run mode that checks the cameras, the server and the prompts before the arm moves. It also starts the Molmo2 and Fast Foundation Stereo servers. It installs with the <code>deployment</code> extra, in its own environment. <a href="https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/serving/sim2real/README.md">Sim-to-real guide</a></li>
+    <li><b>System identification.</b> Collects the excitation trajectory on the real arm and fits armature and friction in Isaac Sim or MuJoCo, with the controller gains held fixed. <a href="https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/serving/sim2real/sysid/SYSID.md">System identification guide</a></li>
+    <li><b>The <code>sim2real</code> scene</b> reproduces the real cell, including calibrated front-camera extrinsics and intrinsics. <a href="https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/scenes/sim2real.py">Scene</a></li>
     <li><b><code>--use-calibrated-cameras</code></b> is on by default in evals and gives every environment the real cameras' intrinsics. <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/evals/launch_eval.html#evaluating-on-rendered-datasets">Cameras in evaluation</a></li>
   </ul>
   <div class="thumbs">
@@ -66,6 +109,7 @@
     <img src="media/rg_front_camera_2_2.jpg" alt="Randomized render of the tabletop"><img src="media/rg_front_camera_3_3.jpg" alt="Randomized render of the tabletop">
   </div>
   <p class="docs" style="margin-top:8px">Frames from two randomized render passes of the training data.</p>
+  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/installation.html#install-extras">install extras</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/index.html#code-organization">code organization</a></p>
 </div></section>
 
 <section><div class="col pager"><a href="evals.html">← Training and evaluation</a><a href="agentic.html">Agentic Framework →</a></div></section>

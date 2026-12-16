@@ -114,7 +114,7 @@ class DRSession:
 
     def apply_cameras(self, sim, wave, active, *, dt: float, camera_base: str = "scene",
                       rtx_warmup_frames: int = 1):
-        """The cameras, with their prender and post-warm-up ordering. Must be called too --
+        """The cameras, with their pre-render and post-warm-up ordering. Must be called too --
         apply_wave deliberately does not touch cameras."""
         return _interp.apply_wave_cameras(
             self.ir, sim, wave, active, dt=dt, camera_base=camera_base,

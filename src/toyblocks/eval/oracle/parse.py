@@ -38,3 +38,12 @@ def parse_oracle_action(action_str: str) -> tuple[str, np.ndarray | None]:
     lang = _ORACLE_UV.sub("", s)
     lang = re.sub(r"\s+", " ", lang).strip()
     return lang, xy
+
+
+def parse_oracle_second_xy(action_str: str) -> np.ndarray | None:
+    """The second ``u,v`` of an oracle action string, or None: push_align's
+    ``push <side> u,v tu,tv`` carries the block it ends up beside as ``tu,tv``."""
+    matches = _ORACLE_UV.findall(action_str or "")
+    if len(matches) < 2:
+        return None
+    return np.array([float(matches[1][0]), float(matches[1][1])], dtype=np.float32)

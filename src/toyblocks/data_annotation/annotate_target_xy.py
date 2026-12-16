@@ -31,6 +31,7 @@ Usage::
 """
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -48,6 +49,9 @@ import pyarrow.parquet as pq
 from toyblocks.data_annotation.annotation_utils import (
     _PUSH_HL_ACTIONS,
     LIFT_LL_ACTIONS,
+    PUSH_ALIGN_ALIGN_LL_ACTIONS,
+    PUSH_ALIGN_PUSH_LL_ACTIONS,
+    PUSH_ALIGN_SIDES,
     SEGMENT_END_TARGET_LABELS,
     FrameCameraModel,
     build_action_goal_str,
@@ -58,6 +62,15 @@ from toyblocks.data_annotation.annotation_utils import (
 
 _ACTION_GOAL_STR_COL = "goal.action"
 _SECONDARY_ACTION_COL = "goal.action_secondary"
+# --label-done-hold: recordings made before vecgen labelled its final hold "done" end on the
+# last skill's labels; relabel that hold (at most this many frames before the final one)
+_DONE_HOLD_MAX = 26
+_DONE_ACTION = {
+    "action.high_level_action": "done",
+    "action.high_level_args": "",
+    "action.low_level_action": "done",
+    "action.low_level_args": '{"ll_action_name": "done"}',
+}
 _TARGET_XY_COL = "goal.position"
 _TARGET2_XY_COL = "goal.position_target"
 _TARGET_XY_GRIPPER_COL = "goal.position_gripper"
@@ -239,6 +252,27 @@ def compute_action_goals(
             seg_last[j] = i - 1
         seg_start = i
 
+    # push_align_<side>: each frame reads the RL phase it leads into, found by walking
+    # each action backwards (its push is skipped when the block starts near the goal,
+    # so the approach can lead straight into the align). A retract ends its attempt:
+    # it finishes the align even when a retry's push follows.
+    push_align_verbs: list[str | None] = [None] * n
+    nxt: str | None = None
+    for i in range(n - 1, -1, -1):
+        if hl_actions[i] not in PUSH_ALIGN_SIDES:
+            continue
+        if (
+            i == n - 1
+            or (hl_actions[i + 1], args_raw[i + 1]) != (hl_actions[i], args_raw[i])
+            or ll_actions[i] == "push_align_retract_traj"
+        ):
+            nxt = None
+        if ll_actions[i] in PUSH_ALIGN_PUSH_LL_ACTIONS:
+            nxt = "push"
+        elif ll_actions[i] in PUSH_ALIGN_ALIGN_LL_ACTIONS:
+            nxt = "align"
+        push_align_verbs[i] = nxt or "align"
+
     # The post-grasp lift of a pnp carries the block with the gripper, so its
     # per-frame pixel would drift upward through the segment. The goal is where
     # the block was grasped: resolve the whole lift at its first frame, i.e. the
@@ -262,7 +296,8 @@ def compute_action_goals(
             continue
 
         primary_action, secondary_action, target_obj, target_obj2 = build_action_goal_str(
-            hl_action, ll_actions[i], parsed_args[i], push_direction=push_dirs[i]
+            hl_action, ll_actions[i], parsed_args[i], push_direction=push_dirs[i],
+            push_align_verb=push_align_verbs[i],
         )
 
         result[i] = primary_action
@@ -310,8 +345,136 @@ class SkippedParquet(Exception):
     """
 
 
-def _process_single_parquet(pf: Path) -> tuple[Path, int] | None:
+def _done_tail(pf: Path) -> dict[int, tuple[np.ndarray, np.ndarray, bool]]:
+    """{episode: (frame_index, joint_target rows, already has 'done')} for the last
+    _DONE_HOLD_MAX + 1 rows of every episode in this file (it may continue in another file)."""
+    names = pq.read_schema(pf).names
+    if "action.joint_target" not in names or "action.high_level_action" not in names:
+        return {}
+    df = pq.read_table(pf, columns=["episode_index", "frame_index", "action.joint_target",
+                                    "action.high_level_action"]).to_pandas()
+    out = {}
+    for ep, g in df.groupby("episode_index", sort=False):
+        g = g.sort_values("frame_index").tail(_DONE_HOLD_MAX + 1)
+        out[int(ep)] = (g["frame_index"].to_numpy(), np.stack(g["action.joint_target"].to_numpy()),
+                        bool((df.loc[df["episode_index"] == ep, "action.high_level_action"]
+                              == "done").any()))
+    return out
+
+
+def done_hold_starts(parquet_files: list[Path], num_workers: int = 1,
+                     native: set[int] | None = None
+                     ) -> tuple[dict[Path, dict[int, int]], dict[str, int], list[int]]:
+    """First frame_index of each episode's done step, per file, a summary, and the episodes
+    left alone because they were recorded with their own "done" step.
+
+    The done step is the trailing run of frames holding the same action.joint_target before
+    the final frame (at most _DONE_HOLD_MAX), plus the final frame. ``native`` names the
+    recorded-"done" episodes; None (no earlier run) means every episode that has a "done" frame.
+    Any other "done" frames came from an earlier run of this relabel and are re-derived: the
+    rule reads only action.joint_target, which it never changes. Tails are joined across files,
+    so split episodes are exact.
+    """
+    if num_workers > 1 and len(parquet_files) > 1:
+        with ProcessPoolExecutor(max_workers=num_workers) as pool:
+            tails = list(pool.map(_done_tail, parquet_files))
+    else:
+        tails = [_done_tail(pf) for pf in parquet_files]
+    merged: dict[int, list] = {}
+    for t in tails:
+        for ep, (fr, jt, has) in t.items():
+            merged.setdefault(ep, []).append((fr, jt, has))
+    starts: dict[int, int] = {}
+    hist: dict[str, int] = {}
+    natives: list[int] = []
+    for ep, parts in merged.items():
+        if (ep in native) if native is not None else any(has for _, _, has in parts):
+            natives.append(ep)
+            continue
+        fr = np.concatenate([p[0] for p in parts])
+        jt = np.concatenate([p[1] for p in parts])
+        order = np.argsort(fr)
+        fr, jt = fr[order][-(_DONE_HOLD_MAX + 1):], jt[order][-(_DONE_HOLD_MAX + 1):]
+        k = 0
+        while k < _DONE_HOLD_MAX and len(fr) - 2 - k >= 0 and np.array_equal(jt[-2 - k], jt[-2]):
+            k += 1
+        starts[ep] = int(fr[-1]) - k
+        hist[str(k + 1)] = hist.get(str(k + 1), 0) + 1
+    per_file = {pf: {ep: starts[ep] for ep in t if ep in starts}
+                for pf, t in zip(parquet_files, tails)}
+    summary = {"episodes_labelled": len(starts), "episodes_already_done": len(natives),
+               "frames_labelled": int(sum(int(k) * v for k, v in hist.items())),
+               "frames_per_episode_hist": dict(sorted(hist.items(), key=lambda kv: int(kv[0])))}
+    return per_file, summary, sorted(natives)
+
+
+_DONE_RECORD = "done_label.json"
+
+
+def _done_record(status: str, **extra: object) -> dict:
+    return {
+        "status": status,
+        "definition": (f"Per episode, the trailing frames with a constant action.joint_target "
+                       f"before the final frame (at most {_DONE_HOLD_MAX}) plus the final frame "
+                       f"are relabelled as the high-level 'done' step; episodes recorded with a "
+                       f"'done' step are left alone, and a rerun re-derives what this wrote."),
+        "columns_set": {**_DONE_ACTION, _ACTION_GOAL_STR_COL: "done",
+                        _SECONDARY_ACTION_COL: "move_robot"},
+        "columns_nan": [_TARGET_XY_COL, _TARGET2_XY_COL, _TARGET_XY_GRIPPER_COL,
+                        _TARGET2_XY_GRIPPER_COL],
+        **extra,
+    }
+
+
+def _write_done_record(path: Path, record: dict) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with open(tmp, "w") as fh:
+        json.dump(record, fh, indent=1)
+    os.replace(tmp, path)
+
+
+def _read_done_record(path: Path) -> dict | None:
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def _done_labelled(traj_dir: Path) -> bool:
+    """A finished --label-done-hold run that skipped no file is recorded for this dataset."""
+    try:
+        with open(_blocks_dir(traj_dir) / "meta" / _DONE_RECORD) as fh:
+            rec = json.load(fh)
+        return rec.get("status", "complete") == "complete" and not rec.get("files_skipped")
+    except (OSError, ValueError):
+        return False
+
+
+def _label_done(table: pa.Table, df: pd.DataFrame, done_from: dict[int, int]
+                ) -> tuple[pa.Table, pd.DataFrame]:
+    """Relabel each episode's frames from its done start as the high-level "done" step."""
+    start = df["episode_index"].map(done_from)
+    mask = (df["frame_index"] >= start).to_numpy()
+    if not mask.any():
+        return table, df
+    for col, value in _DONE_ACTION.items():
+        if col not in df.columns:
+            continue
+        vals = df[col].astype(object).to_numpy(copy=True)
+        vals[mask] = value
+        df[col] = vals
+        i = table.column_names.index(col)
+        table = table.set_column(i, table.schema.field(i),
+                                 pa.array(vals, type=table.schema.field(i).type))
+    return table, df
+
+
+def _process_single_parquet(pf: Path, done_from: dict[int, int] | None = None
+                            ) -> tuple[Path, int] | None:
     """Process one parquet file: compute goal columns, write back.
+
+    ``done_from`` (episode -> first frame of its done step) relabels those frames first.
 
     Raises:
         SkippedParquet: the file is unreadable or carries no object poses, so no
@@ -324,6 +487,8 @@ def _process_single_parquet(pf: Path) -> tuple[Path, int] | None:
     except Exception as exc:
         raise SkippedParquet(f"unreadable parquet: {exc}") from exc
     df = table.to_pandas()
+    if done_from:
+        table, df = _label_done(table, df, done_from)
     pixel_arrays, obj_names, world_positions = compute_pixel_projections(df)
     if not obj_names:
         raise SkippedParquet("no observation.state.object_pose.* columns")
@@ -386,7 +551,15 @@ def _process_single_parquet(pf: Path) -> tuple[Path, int] | None:
             _HL_PROMPT_COL, pa.array([_hl_prompt_value] * n, type=pa.string())
         )
 
-    pq.write_table(table, str(pf), compression="snappy")
+    # atomic: a write cut short in place would leave a truncated file a rerun then skips
+    tmp = pf.with_name(f".{pf.name}.{os.getpid()}.tmp")
+    try:
+        pq.write_table(table, str(tmp), compression="snappy")
+        os.replace(tmp, pf)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
     return (pf, len(df))
 
 
@@ -494,12 +667,12 @@ def _front_camera_columns_status(blocks_dir: Path, sample_parquet: Path) -> tupl
         f"video is present for {video_cams} but the parquet carries no front-camera {miss} "
         f"column, so goal.position would be projected through the NOMINAL fallback camera "
         f"(fx 527.36 and one fixed pose) rather than the camera that rendered these frames. "
-        f"An execution that recorded no cameras writes no camera columns; the render that "
+        f"An execution run with --no-video writes no camera columns; the re-render that "
         f"produced the video must supply them."
     )
 
 
-def process_trajectory(traj_dir: str | Path, num_workers: int = 1) -> bool:
+def process_trajectory(traj_dir: str | Path, num_workers: int = 1, label_done: bool = False) -> bool:
     blocks_dir = _blocks_dir(Path(traj_dir))
     data_dir = blocks_dir / "data"
 
@@ -523,12 +696,43 @@ def process_trajectory(traj_dir: str | Path, num_workers: int = 1) -> bool:
         tqdm.write(f"  WARNING: {traj_dir}: {cam_detail}"
                    " -- proceeding because --allow-nominal-camera was given")
 
+    done_from: dict[Path, dict[int, int]] = {}
+    done_summary: dict[str, int] = {}
+    record_path = blocks_dir / "meta" / _DONE_RECORD
+    if label_done and blocks_dir.name == "blocks_failure":
+        tqdm.write("  --label-done-hold: not labelling blocks_failure (only successes end 'done')")
+        label_done = False
+    natives: list[int] = []
+    if label_done:
+        # an earlier run's record (finished or interrupted) says which "done" frames were
+        # recorded natively; all others are ours and are re-derived, never mistaken for native
+        # (a record without the list predates it and was only written by a finished run)
+        prev = _read_done_record(record_path)
+        if prev is not None and "native_episodes" not in prev and prev.get("files_skipped"):
+            tqdm.write(f"  ERROR: {traj_dir}: {record_path.name} is from an older relabel that "
+                       f"skipped {prev['files_skipped']} file(s), so its 'done' steps may be partial "
+                       f"and cannot be told from recorded ones. Add \"native_episodes\": [...] "
+                       f"(the episodes recorded with their own 'done' step, usually []) and rerun.")
+            return False
+        native = (None if prev is None or "native_episodes" not in prev
+                  else set(prev["native_episodes"]))
+        try:
+            done_from, done_summary, natives = done_hold_starts(parquet_files, num_workers, native)
+        except Exception as e:
+            # a partial view cuts split episodes' done steps short and loses natives: all or nothing
+            tqdm.write(f"  ERROR: {traj_dir}: cannot read every data file to find the done steps "
+                       f"({type(e).__name__}: {e}); dataset left untouched")
+            return False
+        tqdm.write(f"  done hold: {done_summary}")
+        _write_done_record(record_path, _done_record("in_progress", native_episodes=natives))
+
     pbar = tqdm(total=len(parquet_files), desc="Parquet", unit="file", leave=False)
     failed: list[tuple[Path, str]] = []
     if num_workers > 1 and len(parquet_files) > 1:
         with ProcessPoolExecutor(max_workers=num_workers) as pool:
             futures = {
-                pool.submit(_process_single_parquet, pf): pf for pf in parquet_files
+                pool.submit(_process_single_parquet, pf, done_from.get(pf)): pf
+                for pf in parquet_files
             }
             for future in as_completed(futures):
                 pf = futures[future]
@@ -540,7 +744,7 @@ def process_trajectory(traj_dir: str | Path, num_workers: int = 1) -> bool:
     else:
         for pf in parquet_files:
             try:
-                _process_single_parquet(pf)
+                _process_single_parquet(pf, done_from.get(pf))
             except Exception as e:
                 failed.append((pf, str(e)))
             pbar.update()
@@ -559,6 +763,15 @@ def process_trajectory(traj_dir: str | Path, num_workers: int = 1) -> bool:
         return False
 
     _update_info_json(blocks_dir)
+    if label_done:
+        if failed:
+            # a skipped file holds part of some episodes' done steps: the in-progress record makes
+            # the rerun re-derive them all
+            tqdm.write(f"  ERROR: {traj_dir}: done relabel incomplete ({len(failed)} file(s) "
+                       f"skipped); rerun to finish it")
+            return False
+        _write_done_record(record_path, _done_record("complete", files_skipped=0,
+                                                     **done_summary, native_episodes=natives))
     return True
 
 
@@ -610,6 +823,12 @@ def main() -> None:
              "do not use, so the pixel goals come out wrong by tens of pixels. Only correct for "
              "the legacy table / color_only_blocks_table presets.",
     )
+    parser.add_argument(
+        "--label-done-hold",
+        action="store_true",
+        help="relabel each episode's final hold as the high-level 'done' step (recordings made "
+             "before vecgen labelled it); episodes that already have 'done' are left alone",
+    )
     args = parser.parse_args()
 
     global _hl_prompt_value, _allow_nominal_camera
@@ -624,9 +843,10 @@ def main() -> None:
 
     if _is_dataset_root(path):
         print(f"Processing single dataset: {path.name}  (workers={num_workers})")
-        if args.skip_existing and _is_annotated(path):
+        if args.skip_existing and _is_annotated(path) and (
+                not args.label_done_hold or _done_labelled(path)):
             print("  Already annotated, skipping (--skip-existing)")
-        elif not process_trajectory(path, num_workers=num_workers):
+        elif not process_trajectory(path, num_workers=num_workers, label_done=args.label_done_hold):
             print(f"ERROR: {path.name} was not annotated")
             sys.exit(1)
     else:
@@ -640,7 +860,8 @@ def main() -> None:
         to_process = []
         skipped = 0
         for traj_dir in traj_dirs:
-            if args.skip_existing and _is_annotated(traj_dir):
+            if args.skip_existing and _is_annotated(traj_dir) and (
+                    not args.label_done_hold or _done_labelled(traj_dir)):
                 skipped += 1
             else:
                 to_process.append(traj_dir)
@@ -656,7 +877,7 @@ def main() -> None:
         if num_workers > 1 and len(to_process) > 1:
             with ProcessPoolExecutor(max_workers=num_workers) as pool:
                 futures = {
-                    pool.submit(process_trajectory, td, 1): td for td in to_process
+                    pool.submit(process_trajectory, td, 1, args.label_done_hold): td for td in to_process
                 }
                 for future in as_completed(futures):
                     td = futures[future]
@@ -669,7 +890,8 @@ def main() -> None:
                     pbar.update()
         else:
             for traj_dir in to_process:
-                if not process_trajectory(traj_dir, num_workers=num_workers):
+                if not process_trajectory(traj_dir, num_workers=num_workers,
+                                          label_done=args.label_done_hold):
                     unannotated.append(traj_dir.name)
                 pbar.update()
         pbar.close()

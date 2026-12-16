@@ -248,10 +248,7 @@ class PolicyInputDebugRecorder:
             fig,
             axes[col],
             model_depth,
-            title=(
-                f"{depth_title}"
-                f"{zeroed:.1f}% zeroed ({invalid_note})"
-            ),
+            title=(f"{depth_title}{zeroed:.1f}% zeroed ({invalid_note})"),
         )
         col += 1
 

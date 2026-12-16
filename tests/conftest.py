@@ -1,12 +1,11 @@
-"""Shared pytest configuration for ToyBlocks tests.
+r"""Shared pytest configuration for ToyBlocks tests.
 
 `pytest_addoption` must live in the rootdir conftest, so the `--scene`,
 `--rollout-case`, `--write-rollout-golden` and `--write-policy-input-golden`
 options and the `scene_id` / `rollout_case` fixtures stay here even though each
 is consumed by a single test directory. Isaac Sim is launched by
 `tests/env_randomization/conftest.py`
-instead of here, so that the CPU-only tiers (`tests/serving`, `tests/tamp`,
-`tests/eval`) are collectable without Isaac Lab installed -- which is also why
+instead of here, so that the CPU tiers (see below) are collectable without Isaac Lab installed -- which is also why
 the choices below are spelled out rather than imported from the test modules
 that own them.
 
@@ -16,12 +15,9 @@ GPU tests:
     pytest tests/env_randomization -v --scene sim2real
     pytest tests/env_randomization -v --rollout-case softer_pd_stiff
 
-CPU tests:
-    pytest tests/serving tests/tamp tests/eval -v
-
-Installation checks (tests/install; the GPU tier is opt-in):
-    pytest tests/install
-    pytest tests/install --install-gpu
+CPU tests, as CI runs them:
+    pytest tests/serving tests/tamp tests/eval tests/render \
+        tests/test_recorder_state_action_alignment.py src/toyblocks/domain_randomization -v
 """
 
 import pytest
@@ -62,14 +58,6 @@ def pytest_addoption(parser):
             "checkpoint -- it reruns the same pure functions the tests call -- so "
             "the diff is reviewable text. CI never passes it: a job that "
             "re-recorded its own baseline would report success against itself."
-        ),
-    )
-    parser.addoption(
-        "--install-gpu", action="store_true", default=False,
-        help=(
-            "Also run the GPU tier of tests/install: start Isaac Sim, run vecgen with and "
-            "without videos, import the agentic skill servers. Takes several minutes and "
-            "needs OMNI_KIT_ACCEPT_EULA=YES."
         ),
     )
 

@@ -3,7 +3,7 @@ name = "toyblocks"
 version = "0.0.1"
 description = "ToyBlocks tasks"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "tyro>=1.0.13",
     "viser>=1.0.29",
@@ -11,10 +11,9 @@ dependencies = [
     "wandb",
     "gymnasium",
     "molmospaces-resources==0.0.1b13",
-    "usd-core",
-    # cv2 for everyone (isaaclab imports it): the headless build lerobot pulls is overridden away
-    # (see override-dependencies). <4.12: 4.12+ needs NumPy 2, numpy is pinned to 1.26.4.
-    "opencv-python<4.12",
+    # policy server / client transport (evaluate.py imports toyblocks.serving)
+    "msgpack",
+    "websockets",
 ]
 
 [build-system]
@@ -25,38 +24,49 @@ build-backend = "uv_build"
 dev = [
     "ipython",
     "ipdb",
-    "ruff",
+    "ruff==0.15.9", # the version .pre-commit-config.yaml runs
     "ty",
     "pre-commit",
     "types-usd",
     "pytest",
 ]
 
+rl = [
+    # the versions the vecgen extra pins (the shipped SAC skill checkpoints and the Dec 2026 datagen)
+    "torchrl==0.14.0",
+    "dacite",
+    "tensordict==0.14.2",
+    "muon-optimizer",
+    "imageio-ffmpeg",
+]
+
 isaac = [
-    "isaaclab[isaacsim,all]==2.3.2.post1",
+    "isaaclab-dev[isaacsim]",
+    # isaacsim-core 6.1 pin, only on pypi.nvidia.com; direct so the index source applies
+    "opencv-python-headless-noffmpeg==4.14.0.94rc1",
+    # isaacsim-core 6.1 pins this pre-release; uv only takes a pre-release that is named directly
+    "tinyobjloader==2.0.0rc13",
 ]
 
-torch-cu128 = [
-    "torch>=2.7.0",
-    "torchvision>=0.22.0",
-    "torchaudio>=2.7.0",
+# The overrides below pin torch for every env; PyPI's Linux torch wheels are CUDA 13 builds
+# (2.15: CUDA 13.2, NVIDIA driver 580+). The isaac extra already pulls torch; this extra is for
+# envs without Isaac (e.g. a policy server).
+torch = [
+    "torch==2.15.0",
+    "torchvision==0.29.2",
 ]
 
-tamp = [
-    "setuptools<81",
-    "nvidia-curobo[cu12]",
-    "rerun-sdk",
-    "flask",
-    "av",
-    "lerobot==0.4.3",
-]
-
-# vecgen datagen (scripts/vecgen): the tamp extra without its debug viewers (rerun, flask)
+# vecgen datagen (scripts/vecgen): the tamp extra without the TAMP planner itself
 vecgen = [
     "setuptools<81",
-    "nvidia-curobo[cu12]",
+    "nvidia-curobo[cu13]",
     "av",
     "lerobot==0.4.3",
+    # the RL flip / rotate / push-align skills (run.py's default --rl-skills flip,rotate), at the
+    # versions the Dec 2026 Isaac 6 datasets ran
+    "torchrl==0.14.0",
+    "tensordict==0.14.2",
+    "dacite",
 ]
 
 none = [] # just a hacky default for buildx arg when building docker image
@@ -68,38 +78,27 @@ maniflow = [
     "scikit-image",
     "msgpack",
     "websockets",
-    # <26: pyarrow 26.0.0 (2026-10-09) requires NumPy >= 2.0 at import, and this project
-    # pins numpy==1.26.4 below. Unconstrained, every fresh install resolved 26 and died
-    # with "pyarrow requires NumPy 2.0 or newer, found 1.26.4" -- it broke ci-unit
-    # (2 collection errors in tests/eval) and ci-datagen (task gen crashed at import,
-    # which then surfaced as a missing reset_states.pkl). Lift together with the numpy pin.
-    "pyarrow<26",
-    # <3 for the same reason: pandas 3.x (pulled in by `datasets`) needs NumPy >= 2.0.2, and a
-    # fresh install resolved pandas 3.1.0, so every test importing it failed at collection
-    # ("Please upgrade numpy to >= 2.0.2 to use this pandas version"). Lift with the numpy pin.
-    "pandas<3",
     "huggingface_hub>=1.3.4",
-    # <5.18: transformers 5.18.0 (2026-09-30) needs huggingface_hub >= 1.31, but the
-    # huggingface_hub override below replaces that requirement and resolves 1.16.1, so a
-    # fresh install died at import ("cannot import name 'ResolvedRevision'"), e.g. the
-    # ManiFlow policy server. Lift once the hub override allows 1.31.
-    "transformers<5.18",
     "maniflow-tb",
+    # maniflow-tb imports numba (episode filters) without declaring it; without Isaac Lab, which
+    # also pulls it in, the ManiFlow server (e.g. the sim2real robot env) fails at import
+    "numba",
     "ai2-molmo2",
     "torchmetrics",
     "click==8.1.7",
     "deepspeed"
 ]
 
-# Agentic robotics (the agentic_robotics submodule): a vision-language model drives the robot through
-# MCP tools, one per skill (the scripted vecgen skills or ManiFlow); see
-# docs/source/user_guide/workflows/agentic_robotics.md. Needs the vecgen extra for the scripted skills.
-agentic = [
-    "agentic-robotics[toyblocks]",
-    # toyblocks.serving (reached by the scripted skills through toyblocks.eval.ll_oracle, and by
-    # the ManiFlow skills' policy client); the maniflow extra has them too.
-    "msgpack",
-    "websockets",
+# Real-robot side of sim2real (src/toyblocks/serving/sim2real): the RCS robot stack
+# and the vlagents client/server. Install it in its own env with --no-config and
+# src/toyblocks/serving/sim2real/deployment-overrides.txt (see that README): rcs-core
+# is built against libmujoco 3.10, which the mujoco~=3.12 override below breaks.
+deployment = [
+    "vlagents==0.3.0",
+    "rcs-core==0.7.4",
+    "rcs-fr3==0.7.4",
+    "rcs-zed==0.7.4",
+    "rcs-robotiq2f85==0.7.4",
 ]
 
 docs = [
@@ -108,85 +107,83 @@ docs = [
     "sphinx-autobuild==2025.8.25",
     "myst-parser==5.1.0",
     "sphinx-copybutton>=0.5.2",
-    "sphinx-design==0.7.0",
 ]
 
 [tool.uv]
 override-dependencies = [
-    # jax 0.10.x, jaxlib, tensorstore and onnx all require ml_dtypes>=0.5; pinning 0.4.1 makes
-    # `import jax` raise, which transformers 4.x hits via image_transforms when flax is present.
-    "ml-dtypes>=0.5.1",
+    "ml-dtypes==0.4.1",
     "tensorstore==0.1.74",
     "typing-extensions>=4.13.0",
     "pywin32==306; sys_platform == 'win32'", # just for microslop and windowze
-
-    # In some cases, it install the latest one, that breaks things
-    "warp-lang<1.13",
 
     # NOTE: if using isaacsim|lab from nvidia's index, we need to force to use our version
     # as the isaacsim|lab packages will require to install an old version of tyro, viser, and websockets
     "tyro>=1.0.13",
     "viser>=1.0.29",
-    "websockets>=13.1",
+    "websockets>=13.1,<17",
     "lerobot==0.4.3",
-    # isaaclab pins gymnasium 1.2.0 and lerobot needs >=1.1.1.
-    "gymnasium==1.2.0",
-    # lerobot pulls opencv-python-headless, which overwrites the same cv2/ directory as the
-    # opencv-python every install gets (see dependencies), breaking cv2.imshow (no GTK backend).
-    # A never-true marker drops the headless requirement entirely.
-    "opencv-python-headless; sys_platform == 'never'",
     "huggingface_hub>=1.3.4",
-    "numpy==1.26.4",
-    # pyarrow 26+ and pandas 3+ require NumPy 2.x; keep aligned with the numpy pin above.
-    "pyarrow<26",
-    "pandas<3",
-    "packaging==23.0",
-    # The agentic extra's MCP SDK needs newer web-server packages than Isaac Sim pins (isaaclab:
-    # starlette==0.45.3; isaacsim-kernel: fastapi==0.115.7, uvicorn==0.29.0, idna==3.10). Those pins
-    # only serve Isaac's livestream / web services, which headless runs do not load. The floors are
-    # the MCP SDK's (sse-starlette, uvicorn, httpx2); starlette stays below 0.51 and fastapi moves
-    # to the releases that accept it (0.115.7 breaks on starlette 1.x). uv applies overrides to
-    # every install, extra or not.
-    "starlette>=0.49.1,<0.51",
-    "fastapi>=0.123,<0.126",
-    "uvicorn>=0.31.1",
-    "idna>=3.18",
+    #"packaging==23.0", # breaks rcs
     # NOTE: these overrides are needed for molmo2
     "fsspec==2024.6.1",
     # molmo2 pins transformers<5.0; keep molmo_flow's >=4.37.1 floor (plus the maniflow <5.18 cap) instead.
     "transformers>=4.37.1,<5.18",
+
+    # Isaac Lab 3.0 root pyproject overrides (isaacsim 6.1 pins older versions of these)
+    # <2.5: isaacsim-core pins llvmlite 0.46, so numba stays at 0.64, which needs NumPy < 2.5 (an
+    # override replaces numba's own bound; with NumPy 2.5 `import numba` fails, e.g. in maniflow-tb)
+    "numpy>=2,<2.5",
+    "mujoco~=3.12.0",
+    "mujoco-warp~=3.12.0",
+    "newton[sim]==1.6.0",
+    "newton-usd-schemas>=0.5.0",
+    "usd-exchange==3.0.0",
+    # newer than Isaac Lab's torch 2.12 pin; the release's datagen, RL skills and eval were checked on it
+    "torch==2.15.0",
+    "torchvision==0.29.2",
+    # isaacsim-core / Isaac Lab pin torchaudio 2.11.0, a CUDA 13.0 build that fails to import against
+    # torch 2.15 (CUDA 13.2), and transformers imports it when installed; 2.11.1 is the CUDA 13.2 build
+    "torchaudio==2.11.1",
+    # lerobot 0.4.3 caps torchcodec <0.6, a build for torch 2.7 that fails to load against torch 2.15
+    # (lerobot then cannot decode dataset videos); 1.0.0 is built on torch's stable ABI, a cu132 build
+    # like torchaudio 2.11.1, so revisit both pins if torch's CUDA build changes
+    "torchcodec==1.0.0",
+    "packaging>=20,<27",
+    # rcs-core 0.7.4 (deployment) caps gymnasium <0.30; lerobot needs >=1.1.1. This is
+    # lerobot's own range, so the sim env resolves as before.
+    "gymnasium>=1.1.1,<2",
 ]
 
 [tool.uv.sources]
-# NOTE: uhmmm, seems this lerobot version is way too old (from 2025 T_T)
+# NOTE: this lerobot version looks quite old (from 2025)
 # lerobot = { git = "https://github.com/huggingface/lerobot", rev = "0cf864870cf29f4738d3ade893e6fd13fbd7cdb5" }
 dlimp = { git = "https://github.com/kvablack/dlimp", rev = "ad72ce3a9b414db2185bc0b38461d4101a65477a" }
+# NOTE: the muon-optimizer 0.1.0 wheel on PyPI predates the `update.reshape(p.shape)`
+# fix, so it cannot step conv filters (d4pg_cnn); pin the repo instead
+muon-optimizer = { git = "https://github.com/KellerJordan/Muon", rev = "f98f1cacc0263b04290753e32be8d498c1efc806" }
 
 isaacsim = { index = "nvidia" }
-isaaclab = { index = "nvidia" }
+opencv-python-headless-noffmpeg = { index = "nvidia" }
+isaaclab-dev = { editable = true, path = "./IsaacLab/" }
+isaaclab = { editable = true, path = "./IsaacLab/source/isaaclab/" }
+isaaclab-assets = { editable = true, path = "./IsaacLab/source/isaaclab_assets/" }
+isaaclab-contrib = { editable = true, path = "./IsaacLab/source/isaaclab_contrib/" }
+isaaclab-experimental = { editable = true, path = "./IsaacLab/source/isaaclab_experimental/" }
+isaaclab-newton = { editable = true, path = "./IsaacLab/source/isaaclab_newton/" }
+isaaclab-ov = { editable = true, path = "./IsaacLab/source/isaaclab_ov/" }
+isaaclab-physx = { editable = true, path = "./IsaacLab/source/isaaclab_physx/" }
+isaaclab-ppisp = { editable = true, path = "./IsaacLab/source/isaaclab_ppisp/" }
+isaaclab-rl = { editable = true, path = "./IsaacLab/source/isaaclab_rl/" }
+isaaclab-tasks = { editable = true, path = "./IsaacLab/source/isaaclab_tasks/" }
+isaaclab-tasks-experimental = { editable = true, path = "./IsaacLab/source/isaaclab_tasks_experimental/" }
+isaaclab-visualizers = { editable = true, path = "./IsaacLab/source/isaaclab_visualizers/" }
 nvidia-curobo = { editable = true, path = "./curobo/" }
 maniflow-tb = { editable = true, path = "./maniflow-tb/" }
 ai2-molmo2 = { editable = true, path = "./molmo2/" }
-agentic-robotics = { editable = true, path = "./agentic_robotics/" }
-
-torch = [
-    { index = "pytorch-cu128", extra = "torch-cu128" },
-]
-torchvision = [
-    { index = "pytorch-cu128", extra = "torch-cu128" },
-]
-torchaudio = [
-    { index = "pytorch-cu128", extra = "torch-cu128" },
-]
 
 [[tool.uv.index]]
 name = "nvidia"
 url = "https://pypi.nvidia.com/"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch-cu128"
-url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [tool.ruff]

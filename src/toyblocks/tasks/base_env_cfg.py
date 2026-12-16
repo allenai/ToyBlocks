@@ -1,64 +1,181 @@
-from dataclasses import MISSING
+from dataclasses import MISSING, field
+from typing import Literal
 
+import gymnasium as gym
+import numpy as np
 from isaaclab.envs.common import ViewerCfg
 from isaaclab.envs.direct_rl_env_cfg import DirectRLEnvCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import FrameTransformerCfg
 from isaaclab.sensors.sensor_base_cfg import SensorBaseCfg
 from isaaclab.sim import SimulationCfg
-from isaaclab.sim.simulation_cfg import PhysxCfg
 from isaaclab.utils import configclass
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonShapeCfg
+
+
+@configclass
+class BaseEnvInitRandomization:
+    ### ROBOT ###
+    robot_init_qpos_noise: float = 0.2
+    # NOTE: for now, we remove to avoid vel obs in real. maybe add again later
+    randomize_init_joint_vel: float = 0.0
+
+    # Moving starts: with this probability an episode starts with the arm already moving, as
+    # when vecgen hands a motion plan over to the policy before the plan ends. Arm joint
+    # velocities are drawn uniformly from +-moving_start_joint_vel (rad/s) and accelerations
+    # from +-moving_start_joint_acc (rad/s^2). The acceleration is realized by leading the PD
+    # target by (M qdd + kd qd) / kp, the same target feed-forward vecgen commands along a plan.
+    moving_start_prob: float = 0.0
+    moving_start_joint_vel: float = 0.0
+    moving_start_joint_acc: float = 0.0
+
+    # Number of end-effector IK candidates sampled per env for init 
+    # TODO: is this enough?
+    ee_ik_candidates: int = 8
+
+    ### ACTORS ###
+    randomize_table_height: bool = True
+    table_height_range: float = 0.15
+
+    randomize_table_orientation: bool = True
+    table_pitch_range: float = np.deg2rad(5.0)
+    table_roll_range: float = np.deg2rad(5.0)
+
+
+@configclass
+class DomainRandomization:
+    ### ROBOT ###
+    randomize_pd_gains: bool = True
+    pd_gain_scale_range: tuple[float, float] = (0.5, 1.5)
+
+    randomize_ctrl_delay: bool = False
+    ctrl_delay_step_range: tuple[float, float] = (0, 1)
+
+    randomize_link_mass: bool = True
+    link_mass_range: tuple[float, float] = (0.8, 1.2)
+
+    randomize_torque_rfi: bool = True
+    rfi_lim: float = 0.025
+    randomize_rfi_lim: bool = True
+    rfi_lim_range: tuple[float, float] = (0.8, 1.2)
+
+    randomize_actuation_offset: bool = True
+    actuation_offset_range: tuple[float, float] = (-0.05, 0.05)
+
+    ### ACTORS ###
+    randomize_friction: bool = True
+    static_friction_ranges: dict[str, tuple[float, float]] = {
+        "table+block": (0.38, 0.70),
+        "robot::inner_finger$": (0.55, 0.6),
+    }
+    dynamic_friction_ranges: dict[str, tuple[float, float]] = {
+        "table+block": (0.75, 1.0),
+        "robot::inner_finger$": (0.75, 1.0),
+    }
+
+    randomize_restitution: bool = False
+    restitution_ranges: dict[str, tuple[float, float]] = {
+        "table": (0.0, 0.0),
+        "block": (0.0, 0.0),
+    }
+
+    randomize_density: bool = True
+    density_ranges: dict[str, tuple[float, float]] = {}
+
+    randomize_com: bool = True
+    com_offset_ranges: dict[str, float] = {}
+
+    # NOTE: now this is the only setup DR, rest is episodic
+    randomize_block_size: bool = True
+    block_size: tuple[float, float, float] = (0.04, 0.04, 0.04)
+    block_size_range: tuple[float, float] = (0.03, 0.05)
+    block_size_num_buckets: int = 64
+
+
+# TODO: config overhaul, with this in obs config
+@configclass
+class ObsConfig:
+    @configclass
+    class ObsKeyNoiseCfg:
+        range: tuple[float, float] = MISSING
+        applicator: Literal["add", "mul"] = MISSING
+
+    noise_scales: dict[str, ObsKeyNoiseCfg] = {
+        "agent.joint_pos_arm": ObsKeyNoiseCfg(range=(-0.01, 0.01), applicator="add"),
+        "agent.joint_pos_gripper": ObsKeyNoiseCfg(range=(-0.01, 0.01), applicator="add"),
+        "agent.joint_vel_arm": ObsKeyNoiseCfg(range=(0.5, 1.5), applicator="mul"),
+        "agent.joint_vel_gripper": ObsKeyNoiseCfg(range=(0.5, 1.5), applicator="mul"),
+    }
+
+
+# TODO: config overhaul, with this read live into the env
+# TODO: maybe this comes from the file with the robot stuff directly. FR3RobotConfig, etc, need to decide when doing config overhaul
+@configclass
+class RobotConfig:
+    robot_id: str | tuple[str] | None = "fr3_robotiq_gripper_softer"
+    """The id(s) of the robot(s) to use. Must be one of the pre-defined robot configurations in `toyblocks.robots`. If none, `robot_cfg` should be provided instead.
+    The robot_id provided may also add any number of mounted cameras to the environment (e.g. wrist cameras)."""
+    control_mode: str | None = "arm_relative_joint_target_gripper_binary"
+    """The control mode to use. Must be one of the pre-defined control modes for the given robot. If none, `control_cfgs` should be provided instead."""
+
+    # TODO: more hardcoded robot stuff here
+    gripper_close_fraction: float = 0.8
+    ee_tip_width: float = 0.022
+    # pad end plane of the robotiq 2f-85 closed to 0.8 travel, in the ik body (panda_link7) frame; the TCP sits at 0.2418
+    ee_tip_offset: tuple[float, float, float] = (0.0, 0.0, 0.2806)
 
 
 @configclass
 class BaseEnvCfg(DirectRLEnvCfg):
+    init_randomization: BaseEnvInitRandomization = BaseEnvInitRandomization()
+    domain_randomization: DomainRandomization = DomainRandomization()
+    obs: ObsConfig = ObsConfig()
+    robot: RobotConfig = RobotConfig()
+
     # env
     decimation = 4
-    gripper_close_decimation: int = 0
-    """Extra physics substeps to run when the gripper transitions to close.
-    When > 0, if the gripper action changes from open to close on a given step,
-    the environment runs this many additional substeps (on top of the normal
-    decimation) with the arm holding its current position target and only the
-    gripper target active. 0 disables (default)."""
-    gripper_settle_steps: int = 0
-    """When > 0, on any gripper open/close transition the arm is frozen at its
-    current joint positions and only the gripper command is applied for this many
-    full env steps *before* the normal action (with arm motion) executes.
-    This guarantees the gripper fully closes/opens before the arm moves."""
     episode_length_s = 1.0
     """Duration of each episode in seconds. Equals to (episode_length_s / sim.dt / decimation) in discrete steps."""
+
     auto_reset: bool = True
     """Whether to automatically reset the environment when the episode is done. If False, the environment will need to be reset manually."""
     ignore_terminations: bool = True
     """Whether termination condition (success/fail) should be ignored when determining if the episode is done."""
-    num_renders_on_reset: int = 1
-    """Extra ``sim.render()`` calls after every reset so RTX cameras reflect
-    the post-reset state before ``_get_observations``. IsaacLab's upstream
-    default is ``0`` (stale RGB until the next render-decimation step). Set to
-    ``0`` for state-only pipelines (existing ``rotate``/``push`` configs do)."""
+
     # simulation
     sim: SimulationCfg = SimulationCfg(
-        dt=1 / 100, render_interval=decimation, physx=PhysxCfg(gpu_max_rigid_patch_count=2**22)
+        dt=1 / 100,
+        render_interval=decimation,
+        # newton will (if possible) make all decimation graphable. minimal perf benefit, and messes up rfi dr, so disable it
+        use_newton_actuators=False,
+        # physics=PhysxCfg(
+        #     gpu_max_rigid_patch_count=2**22,
+        #     friction_correlation_distance=0.0005,
+        #     max_position_iteration_count=192,
+        #     max_velocity_iteration_count=1,
+        #     friction_offset_threshold=0.01,
+        #     bounce_threshold_velocity=0.02,
+        # ),
+        # implicitfast + 4 substeps: euler at 10 ms explodes, 1 substep leaves the Robotiq mimics unconverged (isaaclab_3_test)
+        physics=NewtonCfg(
+            solver_cfg=MJWarpSolverCfg(
+                integrator="implicitfast", use_mujoco_contacts=False, njmax=1024, # cone="elliptic", impratio=10.0
+            ),
+            num_substeps=4,
+            # MuJoCo solref = (2 / kd, kd / (2 * sqrt(ke))) = (0.01 s, 1.0); the default ke=2500, kd=100 is (0.02 s, 1.0)
+            default_shape_cfg=NewtonShapeCfg(ke=1.0e4, kd=200)
+        ),
     )
 
-    # robot configuration
-    robot_id: str | tuple[str] | None = "franka_robotiq_gripper"
-    """The id(s) of the robot(s) to use. Must be one of the pre-defined robot configurations in `toyblocks.robots`. If none, `robot_cfg` should be provided instead.
-    The robot_id provided may also add any number of mounted cameras to the environment (e.g. wrist cameras)."""
-    control_mode: str | None = "arm_relative_joint_gripper_binary"
-    """The control mode to use. Must be one of the pre-defined control modes for the given robot_id. If none, `control_cfgs` should be provided instead."""
-    scene_preset_id: str | None = "droid_with_box_table"
-    """The scene preset to use which pre-fills the environment with static assets and cameras (not mounted).
-    These are based on typically used reproducible real-world robot workstations/setups.
-    Must be one of the pre-defined scene presets in `toyblocks.scenes`.
-    If none, user must add objects like the ground plane/table etc., and must add cameras to `camera_cfgs` themselves"""
+    robot_self_collisions: bool = True
+    """Whether to enable collisions between the robot's own links."""
+
     obs_mode: str = "state"
-    """The observation mode to use. It can be one of "state" or "rgb" or "rgb+state". Observations are always a dictionary
+    """Whether to include RGB camera observations.
 
-    - "state": observations includes ground truth information from the environment like object poses (defined by `_get_obs_extra`)
-    - "rgb": observations include all rgb images from all configured cameras.
-
-    in all cases, agent information (defined by `_get_obs_agent`) is included in the observations.
+    Robot, task, goal, and privileged state dictionaries are always returned.
+    Existing values ``"state"``, ``"rgb"``, and ``"rgb+state"`` remain accepted;
+    only the presence of ``"rgb"`` changes the raw observation dictionary.
     """
     always_spawn_cameras: bool = False
     """Cameras are spawned only when obs_mode contains any image based modality like "rgb". If this is set to True,
@@ -72,50 +189,40 @@ class BaseEnvCfg(DirectRLEnvCfg):
     (e.g. a preview video) can drop the others instead of paying to render them.
     ``None`` spawns every configured camera."""
 
-    actuator_profile: str | None = None
-    """Optional actuator profile name (e.g. ``'tamp'``) that overrides the
-    default robot actuator configs at env creation time.  Profiles are defined
-    in :mod:`toyblocks.robots.actuator_profiles`.  CLI usage::
+    camera_renderer: str | None = None
+    """Renderer for every spawned camera: ``None`` keeps each camera config's own
+    ``renderer_cfg`` (the Newton Warp rasterizer); ``"isaac_rtx"`` renders them with Isaac
+    RTX (Kit / Replicator) instead, matching the RTX look the rendered datasets were made
+    with (eval)."""
 
-        --env-cfg.actuator-profile tamp
-    """
+    rtx_env_spacing: float = 0.0
+    """Env spacing [m] with ``camera_renderer="isaac_rtx"`` and per-env RTX scene partitioning
+    (Isaac Lab's default), in place of widening the spacing to the cameras' far clip. Each
+    camera only sees its own env's partition, Newton simulates each env in its own world, and
+    RTX renders cloned envs worse the further they are from env_0 (washed-out glyph decals at
+    2 m with 64 envs, broken at 100 m)."""
 
-    actuator_gains_ckpt_config: str | None = None
-    """Optional path to an RL run's ``config.json`` (or its directory, or a ``.pt``
-    checkpoint inside it). The PD gains recorded there under ``actuator_gains`` by
-    ``scripts/ppo_fast.py`` override the robot config's own gains, so a checkpoint is
-    rolled out under the physics it was trained with.  ``scripts/evaluate.py`` wires
-    this automatically from ``--checkpoint``.  Applied after ``actuator_profile``.
-    """
+    rtx_texture_lod_bias: float | None = -16.0
+    """``/rtx/textures/lodBias`` for the Isaac RTX cameras (``None`` keeps the renderer default).
+    RTX picks too coarse a texture mip level in cloned envs, and the glyph decals' 0.5 alpha
+    cutout of a blurred mip draws dark halos or drops strokes; a large negative bias samples the
+    full-resolution texture."""
 
-    actuator_gains_json: str | None = None
-    """Optional JSON object mapping **actuator group name** (keys of
-    ``ArticulationCfg.actuators``, e.g. ``panda_shoulder``) to partial gain updates.
-    Same schema as the recorded ``actuator_gains``; fields may be a scalar or a
-    ``{joint regex: value}`` object.  Applied after ``actuator_gains_ckpt_config``::
+    num_rerenders_on_reset: int = 1
+    """avoid stale images when using rtx sensors"""
 
-        --env-cfg.actuator-gains-json '{"panda_shoulder": {"stiffness": 60.0, "damping": 15.0}}'
-    """
-
-    actuator_stiffness: dict[str, float] = dict()
-    """Per-actuator-group stiffness overrides, applied last (they win over
-    ``actuator_profile`` / ``actuator_gains_json`` / recorded checkpoint gains).
-    The key ``'*'`` targets every group::
-
-        --env-cfg.actuator-stiffness panda_shoulder 60.0 panda_forearm 60.0
-        --env-cfg.actuator-stiffness '*' 60.0
-    """
-
-    actuator_damping: dict[str, float] = dict()
-    """Per-actuator-group damping overrides. Same semantics as
-    :attr:`actuator_stiffness`."""
+    scene_preset_id: str | None = "sim2real"
+    """The scene preset to use which pre-fills the environment with static assets and cameras (not mounted).
+    These are based on typically used reproducible real-world robot workstations/setups.
+    Must be one of the pre-defined scene presets in `toyblocks.scenes`.
+    If none, user must add objects like the ground plane/table etc., and must add cameras to `camera_cfgs` themselves"""
 
     # events
     # add isaac lab event configs to perform randomizations
 
     # scene
     scene: InteractiveSceneCfg = InteractiveSceneCfg(
-        num_envs=1, env_spacing=5.0, replicate_physics=False
+        num_envs=1, env_spacing=10.0, replicate_physics=True
     )
     viewer: ViewerCfg = ViewerCfg(
         eye=(1.8, 1.2, 1.2),
@@ -132,78 +239,6 @@ class BaseEnvCfg(DirectRLEnvCfg):
     success/fail at end refer to success/fail at the end of an episode. once refers to success/fail occuring at least once during an episode.s
     """
 
-    track_joint_metrics: bool = False
-    """Track per-step joint position, velocity, and acceleration norms via :class:`~toyblocks.utils.metrics.MetricsTracker`."""
-
-    track_ee_metrics: bool = False
-    """Track per-step end-effector position, velocity, and acceleration via :class:`~toyblocks.utils.metrics.MetricsTracker`.
-    Requires at least one ``FrameTransformer`` (typically the ``ee`` frame) to be configured."""
-
-    track_collisions: bool = False
-    """Track per-step collision forces and cumulative collision counts via an Isaac Lab ``ContactSensor``.
-    When enabled, a contact sensor is automatically added to the robot during scene setup."""
-
-    # table / friction randomization (used by :meth:`~toyblocks.tasks.base_env.BaseEnv._reset_idx`)
-    table_height_range: float = 0.0
-    """If > 0, randomize workspace table height by ±this many metres on each reset."""
-    randomize_friction: bool = False
-    table_static_friction_range: tuple[float, float] = (0.1, 0.4)
-    table_dynamic_friction_range: tuple[float, float] = (0.1, 0.4)
-    table_restitution_range: tuple[float, float] = (0.0, 0.0)
-    block_static_friction_range: tuple[float, float] = (0.1, 0.4)
-    block_dynamic_friction_range: tuple[float, float] = (0.1, 0.4)
-    block_restitution_range: tuple[float, float] = (0.0, 0.0)
-    make_consistent: bool = True
-
-    rl_agent_obs_keys: list[str] = ["joint_pos", "joint_targets"]
-    """Which of the ``agent`` observation keys the *flat* RL observation vector
-    consumes.  ``_get_obs_robot`` always emits every key (see
-    :attr:`~toyblocks.tasks.base_env.BaseEnv.AGENT_OBS_KEYS`) so dict-observation
-    consumers -- the ManiFlow / DROID obs transforms -- can read any of them; only the
-    flat path selects a subset, because its width is baked into RL checkpoints.
-
-    Order is ignored: :meth:`~toyblocks.tasks.base_env.BaseEnv.rl_agent_obs` always
-    concatenates in canonical emission order, so reordering this list cannot silently
-    misalign an existing checkpoint.
-
-    Must be a ``list``, not a ``tuple``: ``ppo_fast.py`` records
-    ``dataclasses.asdict(env_cfg)`` through ``strip_invalid_json``, which recurses into
-    dicts and lists only -- a tuple would be dropped from every checkpoint's
-    ``config.json`` and the value could never be recovered at eval time."""
-
-    legacy_ee_pos: bool = False
-    """Compute the ``ee_pos`` observation with the pre-``ee_body_name`` convention:
-    the *last* articulation body, expressed in the robot base frame.
-
-    Temporary A/B switch. Eval resolves the EE link via the robot config's
-    ``ee_body_name`` (``robotiq_arg2f_base_link``), while
-    :mod:`toyblocks.vecgen.recording.lerobot_recorder` still records
-    ``observation.state.ee_position`` -- the distribution the ManiFlow state
-    normalizer is fit to -- from ``len(body_names) - 1``. The two links differ by
-    roughly a gripper length, so checkpoints trained on that data see ``ee_pos``
-    off-distribution. This flag exists to measure that gap; remove it once the
-    recorder and the env agree on one link."""
-
-    randomize_init_joint_vel: bool = False
-    """If enabled, add uniform noise to the initial joint velocities (see _reset_idx in BaseEnv)"""
-
-    asymmetric_critic: bool = False
-    """If True (and state is included in observations), an additional ``privileged`` observation group
-    (defined per-task by :meth:`~toyblocks.tasks.base_env.BaseEnv._get_obs_privileged`) is appended as the
-    last obs group. The critic consumes the full observation while the actor slices off this privileged tail,
-    enabling asymmetric actor-critic training."""
-
-    collision_filter_prim_paths: list[str] = list()
-    """Optional list of prim path expressions to filter collision reporting against (e.g. ``["{ENV_REGEX_NS}/Object"]``).
-    Used to populate the ``ContactSensorCfg.filter_prim_paths_expr`` when ``track_collisions`` is True."""
-
-    collision_filter_body_names: list[str] = list()
-    """Robot body names to create per-body filter sensors for (e.g. ``["panda_link7", "panda_link8"]``).
-    When non-empty and ``collision_filter_prim_paths`` is set, lightweight single-body contact
-    sensors are created for each listed body so that per-body-per-filter pair forces
-    (``contact_pair/`` metrics) are reported correctly.  If empty, only aggregate contact
-    metrics are tracked (no ``contact_pair/`` breakdown)."""
-
     # robot_cfg: ArticulationCfg = MISSING
     # """The robot configuration to use. Filled depending on the robot_id property, but can be customized here as well to override robot_id"""
     # control_cfgs: dict[str, JointActionCfg] = MISSING
@@ -217,55 +252,9 @@ class BaseEnvCfg(DirectRLEnvCfg):
     ``i % MAX_NON_SIM_STATE_RANDOMIZATIONS``. Queue-driven eval fills it so each
     slot gets envs in proportion to its queued workload."""
 
-    drop_cameras: tuple[str, ...] = ()
-    """Camera names removed from ``camera_cfgs`` once the scene preset and robot
-    cameras are merged, so they are never spawned or rendered (e.g. an eval whose
-    policy never reads ``left_camera``). Names the scene does not have are ignored."""
-
-    instance_layout_json_path: str | None = None
-    """Optional path to a per-instance JSON (e.g. ``apr15_pnp/envs/.../1000.json``) with
-    ``block_positions``, ``block_quaternions``, and optional ``gripper_camera_*`` fields.
-    Parsed in generated PDDL envs via :meth:`~toyblocks.tasks.base_env.BaseEnv._merge_instance_layout_json_into_cfg`
-    before ``camera_overrides_json`` is applied."""
-
-    camera_overrides_json: str | None = None
-    """Optional JSON object mapping **camera name** (keys in ``camera_cfgs``) to partial
-    updates. Applied after the scene preset and robot cameras are merged (before
-    ``replace_env_regex_ns``). Examples::
-
-        --env-cfg.camera-overrides-json '{"gripper_camera": {"pos": [0.04, 0, 0.08], "rot": [0.7, -0.09, -0.09, 0.7]}}'
-        --env-cfg.camera-overrides-json '{"external_camera": {"pos": [1.3, 0.0, 0.6], "rot": [0.5, 0.5, 0.5, 0.5]}}'
-        --env-cfg.camera-overrides-json '{"front_camera": {"spawn": {"focal_length": 30.0, "clipping_range": [0.5, 2.4]}}}'
-
-    Each camera value is an object with any of:
-
-    - ``pos`` / ``rot`` — same as :attr:`CameraCfg.offset` (3 and 4 floats; convention matches that camera).
-    - ``spawn`` — partial :class:`~isaaclab.sim.spawners.sensors.sensors_cfg.PinholeCameraCfg` (or subclass)
-      fields, e.g. ``focal_length``, ``focus_distance``, ``horizontal_aperture``, ``clipping_range`` (2 floats),
-      ``vertical_aperture`` (number or JSON ``null``). Only for cameras whose ``spawn`` is not ``None``.
-
-    Unknown camera names are skipped. """
-
-    replay_block_side_length: float | None = None
-    """TAMP replay only: when set with ``num_envs=1``, spawn every block at this
-    isotropic side length (metres), matching ``observation.state.cube_scale`` from
-    the dataset instead of randomization slot 0."""
-
     replay_gripper_close_target: float | None = None
-    """TAMP replay only: override ``BinaryJointPositionAction`` close target for
-    ``finger_joint`` (radians). TAMP datagen commands ~0.7; robot configs vary
-    (``fr3_robotiq_gripper_sysid`` / ``fr3_robotiq_gripper_softer`` close to 0.72,
-    ``droid_franka`` to pi/4), so set this when they differ from the dataset."""
-
-    eval_table_z_offset: float = 0.0
-    """Queue eval only: extra world-frame Z offset (metres) applied to
-    ``workspace_table`` and rigid blocks after the dataset table height is
-    reconstructed. Negative values lower the table (e.g. ``-0.02`` for 2 cm). Block
-    local Z is shifted by the same amount so blocks stay on the table surface."""
-
-    use_calibrated_cameras: bool = False
-    """Queue eval only: apply fixed sim2real+robot preset camera K instead of
-    per-episode recorded ``camera_intrinsics`` from the queue setup."""
+    """Override the ``BinaryJointPositionAction`` close target for ``finger_joint``
+    (radians); None keeps the robot config's (0.72 for fr3_softer)."""
 
     frame_transformers: dict[str, FrameTransformerCfg] = MISSING
     """The frame transformations to use. Filled depending on the robot_id property as each robot has pre-defined frame transforms
@@ -275,28 +264,7 @@ class BaseEnvCfg(DirectRLEnvCfg):
     """Whether to enable visual markers for the environment. Used primarily for debugging and visualization."""
 
     # placeholders, auto-filled upon environment creation
-    observation_space = 1
-    action_space = 1
-
-
-def rl_agent_obs_keys_from_recorded_env_cfg(recorded_env_cfg: dict) -> list[str]:
-    """Derive :attr:`BaseEnvCfg.rl_agent_obs_keys` from a checkpoint's recorded ``env_cfg``.
-
-    Takes the ``env_cfg`` dict out of an RL run's ``config.json`` (not a live config
-    object) so it can read fields that no longer exist on :class:`BaseEnvCfg`.
-    Checkpoints trained before ``rl_agent_obs_keys`` recorded up to three booleans
-    instead; ``joint_targets`` was unconditional before ``include_joint_targets_in_obs``
-    existed, hence its ``True`` default here.
-    """
-    recorded = recorded_env_cfg.get("rl_agent_obs_keys")
-    if recorded is not None:
-        return list(recorded)
-    extended = bool(recorded_env_cfg.get("include_extended_state_in_obs", False))
-    keys = ["joint_pos"]
-    if recorded_env_cfg.get("include_joint_targets_in_obs", True):
-        keys.append("joint_targets")
-    if extended or recorded_env_cfg.get("include_joint_vel_obs", False):
-        keys.append("joint_vel")
-    if extended:
-        keys.append("ee_pos")
-    return keys
+    observation_space: gym.spaces.Box = field(init=False)
+    single_observation_space: gym.spaces.Box = field(init=False)
+    action_space: gym.spaces.Box = field(init=False)
+    single_action_space: gym.spaces.Box = field(init=False)

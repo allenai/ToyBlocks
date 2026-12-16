@@ -445,6 +445,10 @@ _HL_ARG_COUNTS: dict[str, int] = {
     "push_next_to": 4,
     "rotate": 6,
     "reorient": 6,
+    "push_align_front": 4,
+    "push_align_back": 4,
+    "push_align_left": 4,
+    "push_align_right": 4,
 }
 
 # Index of the destination *block* in each pnp variant's HL args.  The place
@@ -494,6 +498,24 @@ _GRIPPER_OPEN_LL_ACTIONS = frozenset({"gripper_open_traj", "init_gripper_open_tr
 # push_to_right's effect is (on_right ?b1 ?b2), so it is always 'right'.
 _PINNED_PUSH_DIRECTIONS: dict[str, str] = {"push_to_right": "right"}
 
+# vecgen's push_align_<side> (robot, a, b, table): one HL action that runs a push RL skill
+# (skipped when a starts near its goal) and then an align RL skill, ending with a on <side> of
+# b (in b's edge frame), so the side is pinned by the action name.
+PUSH_ALIGN_SIDES: dict[str, str] = {
+    f"push_align_{side}": side for side in ("front", "back", "left", "right")
+}
+
+# Its RL phases. A frame of any other phase is labelled by the RL phase it leads into
+# (approach + close before the push read 'push'; the post-push lift and re-approach read
+# 'align', like push_to_right's pre_nudge), which annotate_target_xy resolves per action.
+PUSH_ALIGN_PUSH_LL_ACTIONS = frozenset({"detour_traj", "push_traj"})
+PUSH_ALIGN_ALIGN_LL_ACTIONS = frozenset({"align_traj"})
+
+# Without that look-ahead (live annotation): the phases from the post-push lift on are the align.
+_PUSH_ALIGN_ALIGN_PHASE_LL_ACTIONS = frozenset(
+    {"push_lift_traj", "align_approach_traj", "align_traj", "push_align_retract_traj"}
+)
+
 
 def cardinal_direction(obj_pos, target_pos) -> str | None:
     """Return where *obj_pos* sits relative to *target_pos* as a cardinal name.
@@ -527,6 +549,7 @@ def build_action_goal_str(
     ll_action: str,
     hl_args: list,
     push_direction: str | None = None,
+    push_align_verb: str | None = None,
 ) -> tuple[str, str, str | None, str | None]:
     """Build primary and secondary action-goal annotations for one frame.
 
@@ -543,12 +566,14 @@ def build_action_goal_str(
         rotate <direction>       reorient with *_rotate / cw / ccw direction
         push <direction>         push-skill phase of push_to_right / push_next_to
         align <direction>        nudge-skill phase of push_to_right / push_next_to
+        push <side>              push_align_<side> up to its push RL skill
+        align <side>             push_align_<side> from the post-push lift on
 
     Secondary encoding (immediate sub-task)::
 
         move_robot               grasp_traj, grasp_delta_traj, place_traj, place_delta_traj,
                                  lift_traj, pre_isolate_traj
-        gripper_close            gripper_close_traj
+        gripper_close            gripper_close_traj, push_align_close_traj
         gripper_open             gripper_open_traj, init_gripper_open_traj
 
     Args:
@@ -560,6 +585,9 @@ def build_action_goal_str(
                         geometrically by the caller (see :func:`cardinal_direction`).
                         Ignored for actions whose direction is pinned by their
                         PDDL effect, and unused by non-push actions.
+        push_align_verb: ``'push'`` or ``'align'``: the RL phase of a push_align_<side>
+                        frame, resolved over the whole action by the caller (the push
+                        can be skipped). None falls back to the ll_action alone.
 
     Returns:
         ``(goal_action, secondary_goal_action, target_obj, target_obj2)`` where
@@ -668,6 +696,19 @@ def build_action_goal_str(
         )
         # goal.position tracks the block being pushed, goal.position_target the
         # block it is pushed against — both for the whole HL action.
+        target = obj_name
+        target2 = str(hl_args[2])
+
+    elif hl_action in PUSH_ALIGN_SIDES and len(hl_args) > 2:
+        # Same labels as push_to_right: goal.position tracks the pushed block,
+        # goal.position_target the block it ends up beside, for the whole HL action.
+        verb = push_align_verb or (
+            "align" if ll_action in _PUSH_ALIGN_ALIGN_PHASE_LL_ACTIONS else "push"
+        )
+        primary_str = f"{verb} {PUSH_ALIGN_SIDES[hl_action]}"
+        secondary_str = (
+            "gripper_close" if ll_action == "push_align_close_traj" else "move_robot"
+        )
         target = obj_name
         target2 = str(hl_args[2])
 

@@ -1,12 +1,12 @@
-"""Replay a rendered dataset's recorded camera pose and appearance in eval.
+"""Replay a rerendered dataset's recorded camera pose and appearance in eval.
 
-The render stage gives every episode its own camera offsets and look (HDRI, table
+The rerender stage gives every episode its own camera offsets and look (HDRI, table
 material, local lights, exposure, hidden backdrop) and records the applied values per
 episode in ``meta/render_params.json``. A merged dataset keeps one such file per source
 problem, reachable through ``meta/provenance.json`` ``sources[].source_dataset``.
 
 :class:`RecordedRenderReplay` maps each queue setup to its record and re-applies it with
-the same DR tools the render used (``interpreter.setup_prims`` / ``apply_record``,
+the same DR tools the rerender used (``interpreter.setup_prims`` / ``apply_record``,
 ``camera._apply_camera_local_offsets``):
 
 * the merged episode's local index is its rank among the merged episodes that share its
@@ -82,7 +82,7 @@ _BALANCED_KIT_KEYS: frozenset[str] = frozenset({
     "/rtx/post/aa/op",
 })
 # Tiled cameras spawned directly under the env Xform; their USD local pose is env-local.
-_ENV_PARENT_RE = re.compile(r"(.*/env_(\.\*|\d+)|\{ENV_REGEX_NS\})$")
+_ENV_PARENT_RE = re.compile(r"(.*/env_(\.\*|\[\^/\]\+|\d+)|\{ENV_REGEX_NS\})$")
 _CAMERA_SENSOR_PREFIX = "camera:"
 
 
@@ -160,7 +160,7 @@ class _RootRecords:
     """Lazily loaded render_params records for one LeRobot root.
 
     ``render_params`` maps problem name to its file; the single key ``None`` means the
-    root itself is one render output (no merge, every episode in one file).
+    root itself is one rerender output (no merge, every episode in one file).
     """
 
     root: Path
@@ -274,7 +274,7 @@ class RecordedRenderReplay:
         self._roots = roots
         self.flags: dict[str, Any] = flags
         self._render_args: dict[str, Any] = dict(render_args or {})
-        # HDRI roots searched before the repo's assets/environments (render's --assets_paths).
+        # HDRI roots searched before the repo's assets/environments (rerender's --assets_paths).
         self._assets_paths: tuple[str, ...] = tuple(str(p) for p in assets_paths)
         self._warned_textures: set[str] = set()
         self._base_env: Any = None
@@ -396,7 +396,7 @@ class RecordedRenderReplay:
 
     # ---- build time -------------------------------------------------------------------
     def configure_build(self, env_cfg: Any) -> None:
-        """Render's build-time scene config (env spacing, GI, render mode, AA). Before gym.make."""
+        """Rerender's build-time scene config (env spacing, GI, render mode, AA). Before gym.make."""
         from toyblocks.domain_randomization.build import apply_build_flags
 
         for name in _UNREPLAYED_FLAGS:
@@ -410,7 +410,7 @@ class RecordedRenderReplay:
         if lost:
             logger.warning(
                 "render replay: carb_settings %s are re-applied by balanced.kit after launch, "
-                "so the render's values are lost", lost,
+                "so the rerender's values are lost", lost,
             )
         apply_build_flags(
             env_cfg,
@@ -421,7 +421,7 @@ class RecordedRenderReplay:
         )
 
     def bind(self, base_env: Any) -> None:
-        """Create the DR prims and run render's post-build stage mutators. Sim must exist."""
+        """Create the DR prims and run rerender's post-build stage mutators. Sim must exist."""
         from toyblocks.domain_randomization import build as dr_build
         from toyblocks.domain_randomization.assets import AssetPaths
         from toyblocks.domain_randomization.camera import _is_link_mounted
@@ -562,19 +562,16 @@ class RecordedRenderReplay:
         if by_offset:
             wave = [{"episode_index": key} for _ in range(env_idx + 1)]
             _apply_camera_local_offsets(
-                by_offset, wave, [env_idx], {key: offsets}, self._base_env.device
+                by_offset, wave, [env_idx], {key: offsets}, self._base_env.device,
+                env_origins=self._base_env.scene.env_origins,
             )
 
     def _set_static_camera_pose(
         self, env_idx: int, cam_key: str, cam: Any, pose: Sequence[float]
     ) -> bool:
-        """USD local pose of an env-mounted camera from a robot-base-frame recorded pose."""
+        """World pose of an env-mounted camera from a robot-base-frame recorded pose (wxyz)."""
         import torch
-        from isaaclab.utils.math import (
-            convert_camera_frame_orientation_convention,
-            quat_apply,
-            quat_mul,
-        )
+        from isaaclab.utils.math import quat_apply, quat_mul
 
         parent = str(getattr(cam.cfg, "prim_path", "")).rpartition("/")[0]
         arr = np.asarray(pose, dtype=np.float32).reshape(-1)
@@ -587,16 +584,12 @@ class RecordedRenderReplay:
             return False
         env = self._base_env
         device = env.device
-        root = env.robot.articulation.data.root_pose_w[env_idx : env_idx + 1]
-        p_root = root[:, :3] - env.scene.env_origins[env_idx : env_idx + 1]
-        q_root = root[:, 3:7]
+        root = env.robot.articulation.data.root_pose_w.torch[env_idx : env_idx + 1]
+        p_root, q_root = root[:, :3], root[:, 3:7]
         p_rec = torch.tensor(arr[:3], device=device, dtype=torch.float32).unsqueeze(0)
-        q_rec = torch.tensor(arr[3:], device=device, dtype=torch.float32).unsqueeze(0)
-        pos = p_root + quat_apply(q_root, p_rec)
-        quat_gl = convert_camera_frame_orientation_convention(
-            quat_mul(q_root, q_rec), origin="world", target="opengl"
-        )
-        cam._view.set_local_poses(pos, quat_gl, indices=[env_idx])
+        q_rec = torch.tensor(arr[[4, 5, 6, 3]], device=device, dtype=torch.float32).unsqueeze(0)
+        pos_w = p_root + quat_apply(q_root, p_rec)
+        cam.set_world_poses(pos_w, quat_mul(q_root, q_rec), env_ids=[env_idx], convention="world")
         return True
 
     def _apply_default_cameras(self, env_idx: int) -> None:
@@ -608,7 +601,8 @@ class RecordedRenderReplay:
         zero = {"position_offset_cm": [0.0, 0.0, 0.0], "quat_delta": [1.0, 0.0, 0.0, 0.0]}
         wave = [{"episode_index": -1} for _ in range(env_idx + 1)]
         _apply_camera_local_offsets(
-            cams, wave, [env_idx], {-1: {k: dict(zero) for k in cams}}, self._base_env.device
+            cams, wave, [env_idx], {-1: {k: dict(zero) for k in cams}}, self._base_env.device,
+            env_origins=self._base_env.scene.env_origins,
         )
 
 

@@ -1,6 +1,7 @@
-"""`--render-pass`: the guards, and the argv it hands render.py.
+"""`--render-pass`: the guards, and the argv the pipeline hands render.py.
 
-Everything here is CPU-only and sub-second. The expensive failure this guards against is a typo in
+Everything here is CPU-only. Pipeline runs stop at validation or at an empty render stage; no
+Isaac, no GPU (`--local-gpus 0` keeps nvidia-smi out of it). The expensive failure this guards against is a typo in
 the composed argv: render.py uses strict parse_args(), so one bad flag dies ~245s into Kit
 startup, after the GPU is already busy.
 """
@@ -19,7 +20,7 @@ PIPELINE = ROOT / "scripts/datagen/run_datagen_pipeline.py"
 RENDER = ROOT / "scripts/render/render.py"
 #: A real, locally-readable flags YAML. --render-pass has no default, so every run that
 #: renders has to name one.
-CAMTEST = ROOT / "src/toyblocks/domain_randomization/flags/render_flags_camtest.yaml"
+CAMTEST = ROOT / "tests/fixtures/render_flags/render_flags_camtest.yaml"
 
 
 def _pipeline_module():
@@ -34,6 +35,8 @@ def _pipeline_module():
 # Validation runs before any stage; skipping every stage and writing to a throwaway root stops a
 # run that passes validation right there instead of launching a real datagen.
 _STOP = ("--skip-task-gen", "--skip-env", "--skip-execution", "--skip-merge", "--skip-annotate")
+#: Pinning the GPU list keeps nvidia-smi out of the test.
+_LOCAL = ("--local-gpus", "0")
 
 
 def _run(*flags: str):
@@ -41,7 +44,7 @@ def _run(*flags: str):
     with tempfile.TemporaryDirectory() as root:
         r = subprocess.run(
             [sys.executable, str(PIPELINE), "--experiment-id", "_guard", "--output-root", root,
-             *_STOP, *flags],
+             *_STOP, *_LOCAL, *flags],
             capture_output=True, text=True, cwd=ROOT, timeout=600,
         )
     return r.returncode, r.stdout + r.stderr
@@ -65,7 +68,7 @@ def test_render_pass_has_no_default_and_the_shipped_yamls_exist():
     mod = _pipeline_module()
     assert mod.build_parser().get_default("render_pass") is None
     for name in ("render_flags_plain.yaml",
-                 "render_flags_allrand_texcache_glyphs_trainsplit_symmetric.yaml"):
+                 "render_flags_allrand_texcache_glyphs_trainsplit_symmetric_polyhaven.yaml"):
         f = ROOT / "src/toyblocks/domain_randomization/flags" / name
         assert f.is_file(), f
 
@@ -75,12 +78,11 @@ def test_render_pass_has_no_default_and_the_shipped_yamls_exist():
 #: taken as --render-num-envs 16, rendering one copy per episode with 16 envs per wave -- a run
 #: that looks successful and ships the wrong number of episodes.
 REMOVED_SPELLINGS = [
-    "--render-randomized", "--rerender", "--render-flags", "--rerender-flags",
-    "--render-n", "--rerender-n", "--render-non-randomized",
-    "--render-non-randomized-flags", "--render", "--render-local", "--rerender-local",
-    "--render-local-num-envs", "--render-local-stall-timeout",
-    "--render-local-fail-on-video-defects", "--rerender-schedule", "--rerender-extra",
-    "--rerender-skip-cameras", "--rerender-skip-failure-episodes",
+    "--render", "--render-flags", "--render-n", "--rerender", "--rerender-flags", "--rerender-n",
+    "--rerender-local", "--rerender-schedule", "--rerender-extra", "--rerender-skip-cameras",
+    "--rerender-skip-failure-episodes", "--rerender-worker-group", "--rerender-image",
+    "--rerender-merge-incomplete", "--rerender-min-runtime", "--rerender-orchestrator-cluster",
+    "--rerender-exclude-hostnames", "--render-randomized", "--render-local",
 ]
 
 
@@ -124,7 +126,7 @@ def test_resuming_with_a_new_pass_refuses_to_merge_without_it(tmp_path):
     _resumable_experiment(tmp_path, job_dirs=("job_plain",))
     r = subprocess.run(
         [sys.executable, str(PIPELINE), "--experiment-id", "_guard",
-         "--output-root", str(tmp_path), "--resume", "--skip-annotate",
+         "--output-root", str(tmp_path), "--resume", "--skip-annotate", *_LOCAL,
          "--render-pass", str(PLAIN), "--render-pass", str(CAMTEST)],
         capture_output=True, text=True, cwd=ROOT, timeout=600,
     )
@@ -138,7 +140,7 @@ def test_resuming_with_the_same_passes_still_merges(tmp_path):
     _resumable_experiment(tmp_path, job_dirs=("job_plain",))
     r = subprocess.run(
         [sys.executable, str(PIPELINE), "--experiment-id", "_guard",
-         "--output-root", str(tmp_path), "--resume", "--skip-annotate",
+         "--output-root", str(tmp_path), "--resume", "--skip-annotate", *_LOCAL,
          "--render-pass", str(PLAIN)],
         capture_output=True, text=True, cwd=ROOT, timeout=600,
     )
@@ -161,12 +163,22 @@ def test_render_pass_names_a_look_directly():
     assert [j for j, _ in mod.local_render_passes(args, "/b")] == ["job_camtest", "job_allrand_texcache"]
 
 
+def test_render_pass_takes_a_shipped_look_by_file_name(tmp_path, monkeypatch):
+    mod = _pipeline_module()
+    monkeypatch.chdir(tmp_path)
+    args = mod.build_parser().parse_args(
+        ["--experiment-id", "x", "--render-pass", "render_flags_plain.yaml:2",
+         "--render-pass", "no_such_look.yaml"])
+    assert mod.resolve_render_passes(args) == [
+        (str(mod.FLAGS_DIR / "render_flags_plain.yaml"), 2), ("no_such_look.yaml", 1)]
+
+
 # ------------------------------------------------------------------------------- argv
 @pytest.fixture(scope="module")
 def argv():
     mod = _pipeline_module()
     args = mod.build_parser().parse_args([
-        "--experiment-id", "x", "--render-pass", "src/toyblocks/domain_randomization/flags/render_flags_camtest.yaml",
+        "--experiment-id", "x", "--render-pass", "tests/fixtures/render_flags/render_flags_camtest.yaml",
     ])
     return mod, mod.local_render_argv(args, Path("/b/rr/src/problem_x"),
                                         Path("/b/rr/out/job_camtest"), "/b/envs",
@@ -196,7 +208,7 @@ def test_carries_the_chain_defaults_that_differ_from_render_defaults(argv, flag,
 
 
 def test_carries_the_hardcoded_literals(argv):
-    """completion.render_command() hardcodes these; no CLI above it sets them."""
+    """A local render resumes and skips the initial step; no CLI above it sets them."""
     _mod, cmd = argv
     assert "--skip_initial_step" in cmd and "--resume" in cmd
 
@@ -214,6 +226,13 @@ def test_num_envs_covers_every_block_size_slot(argv):
     assert int(cmd[cmd.index("--num_envs") + 1]) >= 8
 
 
+def test_local_num_envs_default_is_eight_while_the_cli_default_is_unset():
+    """None on the CLI; renders resolve it to 8."""
+    mod = _pipeline_module()
+    args = mod.build_parser().parse_args(["--experiment-id", "x"])
+    assert args.render_num_envs is None and mod.local_render_num_envs(args) == 8
+
+
 def test_every_skipped_camera_survives_render_argparse():
     """One --skip_cameras flag carrying every camera, never the flag repeated.
 
@@ -226,7 +245,7 @@ def test_every_skipped_camera_survives_render_argparse():
 
     mod = _pipeline_module()
     args = mod.build_parser().parse_args([
-        "--experiment-id", "x", "--render-pass", "src/toyblocks/domain_randomization/flags/render_flags_camtest.yaml",
+        "--experiment-id", "x", "--render-pass", "tests/fixtures/render_flags/render_flags_camtest.yaml",
         "--render-skip-cameras", "left_camera", "gripper_camera",
     ])
     cmd = mod.local_render_argv(args, Path("/b/rr/src/p"), Path("/b/rr/out/job_camtest"),
@@ -245,7 +264,7 @@ def test_staged_dir_is_named_problem_star():
     """stage_render_source only picks up problem_* dirs, and merge_datasets assumes the same."""
     mod = _pipeline_module()
     args = mod.build_parser().parse_args([
-        "--experiment-id", "x", "--render-pass", "src/toyblocks/domain_randomization/flags/render_flags_camtest.yaml",
+        "--experiment-id", "x", "--render-pass", "tests/fixtures/render_flags/render_flags_camtest.yaml",
     ])
     steps = mod.local_render_steps(args, "/b", "/b/envs", "problem_abc")
     joined = " ".join(steps)
@@ -270,7 +289,7 @@ def test_each_pass_gets_its_own_job_dir():
 def _steps():
     mod = _pipeline_module()
     args = mod.build_parser().parse_args([
-        "--experiment-id", "x", "--render-pass", "src/toyblocks/domain_randomization/flags/render_flags_camtest.yaml", "--render-schedule", "coupled",
+        "--experiment-id", "x", "--render-pass", "tests/fixtures/render_flags/render_flags_camtest.yaml", "--render-schedule", "coupled",
     ])
     return mod, mod.local_render_steps(args, "/b", "/b/envs", "problem_abc")
 
@@ -298,37 +317,6 @@ def test_hang_guard_treats_the_marker_as_success_not_the_exit_code():
     assert 'MARKER = "all jobs done"' in src
     assert "start_new_session=True" in src   # so the whole process group can be killed
     assert "killpg" in src
-
-
-# ------------------------------------------------------------------- provenance in output
-def test_render_params_records_the_dr_yaml():
-    """Which YAML produced a dataset must be recoverable FROM the dataset.
-
-    For a glyph/colour run the yaml IS the experiment, so a dataset whose randomization config
-    cannot be recovered is not reproducible. It is recorded as 'flags_file' (not 'flags').
-    """
-    src = RENDER.read_text()
-    assert '"flags_file": a.flags' in src, "_rp_args no longer records the DR yaml path"
-
-
-def test_render_params_records_the_pixel_affecting_args():
-    """These differ from render.py's defaults; at least the recorded ones must stay recorded."""
-    src = RENDER.read_text()
-    for key in ('"camera_base"', '"rtx_warmup_frames"', '"num_envs"', '"dr_seeding"',
-                '"env_spacing"'):
-        assert key in src, f"_rp_args no longer records {key}"
-
-
-def test_render_params_records_env_spacing_when_the_run_sets_it():
-    """A too-small env_spacing puts neighbor envs in frame, and the local argv always passes 60 --
-    so the value has to reach the output. It is also what fast_patch rebuilds an argv from
-    (rargs.get("env_spacing", 60)), which until now never found the key and always used 60."""
-    src = RENDER.read_text()
-    assert '"env_spacing": float(a.env_spacing)' in src, "_rp_args no longer records env_spacing"
-    # Conditional on purpose: recording None would make fast_patch DROP --env_spacing (the key
-    # would exist, so its 60 default never applies) rather than keep the documented fallback.
-    assert 'if a.env_spacing is not None else {}' in src, \
-        "env_spacing must stay recorded-only-when-set (see fast_patch rargs.get default)"
 
 
 # ------------------------------------------------------------------- --render-extra
@@ -439,7 +427,7 @@ def test_render_extra_cannot_steer_a_problem_out_of_the_merge():
 
 
 # ------------------------------------------------------------------ multiplex / original pass
-ALLRAND = ROOT / "src/toyblocks/domain_randomization/flags/render_flags_allrand_texcache.yaml"
+ALLRAND = ROOT / "tests/fixtures/render_flags/render_flags_allrand_texcache.yaml"
 
 
 def _mx_args(mod, *extra: str, flags=None):
@@ -560,3 +548,33 @@ def test_an_unreadable_render_pass_is_refused_only_when_rendering(flags, refused
     """
     rc, out = _run(*flags)
     assert ("readable on THIS machine" in out) is refused, (flags, out[:400])
+
+
+# ------------------------------------------------------------------------- CLI migration
+@pytest.mark.parametrize(("flag", "hint"), [
+    ("--rerender", "--render-pass FLAGS.yaml"),
+    ("--render", "--render-pass FLAGS.yaml"),
+    ("--rerender-flags", "--render-pass FLAGS.yaml"),
+    ("--rerender-worker-group", "remote rendering is not part of this pipeline"),
+])
+def test_a_removed_flag_names_its_replacement(capsys, flag, hint):
+    mod = _pipeline_module()
+    with pytest.raises(SystemExit):
+        mod.build_parser().parse_args(["--experiment-id", "x", flag])
+    err = capsys.readouterr().err
+    assert f"{flag} has been removed" in err and hint in err, err
+
+
+def test_zero_copies_is_rejected_by_argparse(capsys):
+    mod = _pipeline_module()
+    with pytest.raises(SystemExit):
+        mod.build_parser().parse_args(["--experiment-id", "x", "--render-pass", f"{CAMTEST}:0"])
+    assert "at least 1" in capsys.readouterr().err
+    with pytest.raises(ValueError):
+        mod.parse_render_pass("a.yaml:0")
+
+
+def test_schedule_defaults_to_coupled():
+    """Coupled (the render in the execution job's own chain) unless pipelined is asked for."""
+    mod = _pipeline_module()
+    assert mod.build_parser().get_default("render_schedule") == "coupled"

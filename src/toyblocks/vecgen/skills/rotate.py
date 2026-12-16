@@ -14,9 +14,12 @@ import torch
 from torch import Tensor
 
 from toyblocks.vecgen.engine import EngineContext
-from toyblocks.vecgen.math import quat_mul, quat_yaw
+from toyblocks.vecgen.math import quat_apply, quat_mul, quat_yaw
+from toyblocks.vecgen.segments import limit_timed_steps, min_jerk_rows
+from toyblocks.vecgen.sim import GRIPPER_WAIT_TICKS
 from toyblocks.vecgen.skills._tamp_adapters import SlotRobot, SlotSim, run_per_env
 from toyblocks.vecgen.skills.base import PhaseRequest, Skill
+from toyblocks.vecgen.skills.pnp import open_ticks
 from toyblocks.vecgen.skills.rotate_trajectory import RotateTrajectory
 from toyblocks.vecgen.symbolic.predicates import (
     AXIS_TOL_DEG,
@@ -28,8 +31,8 @@ from toyblocks.vecgen.symbolic.predicates import (
 START_HEIGHT = 0.2048
 START_OFFSETS = [(x, y) for x in (-0.01, 0.0, 0.01) for y in (-0.01, 0.0, 0.01)]
 START_BASE_QUAT = (0.0, -0.7071, 0.7071, 0.0)
-GRIP_TICKS = RotateTrajectory.ROTATE_GRIPPER_CLOSE_WAIT_STEPS // 4  # 5
-OPEN_TICKS = RotateTrajectory.ROTATE_GRIPPER_OPEN_WAIT_STEPS // 4  # 5
+GRIP_TICKS = GRIPPER_WAIT_TICKS  # Newton gripper (RotateTrajectory waited 20 physics steps on PhysX)
+OPEN_TICKS = GRIPPER_WAIT_TICKS
 SETTLE_TICKS = 3
 MAX_SUBSTEPS = 2
 # The wrist (joint 7: kp 50, 12 Nm in the medium profile) trails large joint-7 moves by up to
@@ -40,10 +43,34 @@ MAX_SUBSTEPS = 2
 WRIST_SETTLE_TOL = math.radians(2.0)
 WRIST_SETTLE_MAX_TICKS = 75  # 3 s
 # A rotate counts as done only within this of the target yaw (the shared ori_of tolerance, 40 deg,
-# accepted those short rotates); anything wider fails the effect check and is retried. 15, not
-# tighter: joint 7 parks ~7.5 deg short of its target (friction deadband), and 10 deg failed
-# rotates that could never get closer.
-VERIFY_YAW_TOL_DEG = 15.0
+# accepted short rotates); anything wider fails the effect check and is retried. The 15 deg this
+# was worked around a wrist that parked degrees short of its targets: panda_link7's authored
+# inertia (10^4 too small) with no armature. With the FR3 link-7 inertia rotates end within ~2 deg.
+VERIFY_YAW_TOL_DEG = 5.0
+# gripper rotation cap for limit-timed free sub-segments (min-jerk peak 1.875 * angle / T)
+FREE_MAX_GRIPPER_ANGULAR_SPEED = 2.0
+
+
+def _pad_ff(ff: tuple[list[Tensor], list[Tensor]], targets: list[Tensor], n: int) -> None:
+    """Zero feed-forward for the ``n`` rows just appended to ``targets`` (stock segments)."""
+    for r in targets[len(targets) - n :]:
+        z = torch.zeros_like(r)
+        ff[0].append(z)
+        ff[1].append(z)
+
+
+def _face_yaw(quat: Tensor) -> Tensor:
+    """World yaw (rad) of a block's faces ``[B]`` from wxyz quats ``[B, 4]``: the heading of a block axis
+    lying in the table plane. ``2 atan2(qz, qw)`` returns 0 for an upside-down block (o9-o12) whatever its
+    yaw, so the gripper came down unrotated onto the block's edges (missed grasps)."""
+    axes = torch.stack(
+        [quat_apply(quat, torch.eye(3, device=quat.device, dtype=quat.dtype)[k].expand_as(quat[:, :3])) for k in range(3)],
+        dim=1,
+    )  # [B, 3 block axes, 3 world]
+    up = axes[:, :, 2].abs().argmax(dim=1)
+    flat = torch.where(up == 0, 1, 0)  # any block axis other than the vertical one
+    h = axes[torch.arange(quat.shape[0], device=quat.device), flat]
+    return torch.atan2(h[:, 1], h[:, 0])
 
 
 def _substep_phases(s: int) -> list[str]:
@@ -62,11 +89,52 @@ class Rotate(Skill):
     """``rotate(block, direction, ori, ori2)``."""
 
     name = "rotate"
-    phases = ["open", "start", *_substep_phases(0), *_substep_phases(1)]
     async_phases = frozenset({"descend_0", "descend_1"})
 
     def __init__(self) -> None:
         self.executor = RotateTrajectory("rotate_traj")
+
+    phases = ["open", "start", *_substep_phases(0), *_substep_phases(1)]
+
+    def _append_free(
+        self,
+        targets: list[Tensor],
+        q0: Tensor,
+        q1: Tensor,
+        duration_s: float,
+        robot: SlotRobot,
+        ff: tuple[list[Tensor], list[Tensor]],
+        release: bool = False,
+    ) -> None:
+        """A contact-free sub-segment: limit-timed minimum-jerk rows with ``timing`` (their
+        velocity / acceleration appended to ``ff``), else the executor's stock linear segment
+        (zero feed-forward)."""
+        ex = self.executor
+        t = self.timing
+        if t.free_max_accel is None:
+            n0 = len(targets)
+            ex._append_segment(targets, q0, q1, duration_s, robot)
+            _pad_ff(ff, targets, len(targets) - n0)
+            return
+        if release and t.release_fraction > 0:
+            # the open fingers still straddle the block: leave at the stock rate first
+            f = min(0.9, t.release_fraction)
+            q_mid = q0 + f * (q1 - q0)
+            n0 = len(targets)
+            ex._append_segment(targets, q0, q_mid, f * duration_s, robot)
+            _pad_ff(ff, targets, len(targets) - n0)
+            q0, duration_s = q_mid, (1.0 - f) * duration_s
+        rate = ex._gripper_rotation_per_alpha(robot, q0, q1)
+        a, b = q0.reshape(-1), q1.reshape(-1)  # anchors may carry a batch dim / extra joints
+        steps = limit_timed_steps(
+            a[:7], b[:7], ex._duration_to_steps(duration_s), t.free_max_accel, t.free_max_vel,
+            ex.ROTATE_TARGET_PERIOD, min_time=1.875 * rate / FREE_MAX_GRIPPER_ANGULAR_SPEED,
+        )
+        pos, vel, acc = (x[0] for x in min_jerk_rows(a[None], b[None], steps, ex.ROTATE_TARGET_PERIOD))
+        k = 1 if targets else 0
+        targets.extend(r.detach().clone() for r in pos[k:])
+        ff[0].extend(vel[k:])
+        ff[1].extend(acc[k:])
 
     # ------------------------------------------------------------------ begin
     def begin(self, ctx: EngineContext, env_ids: Tensor, args: list[tuple[str, ...]]) -> Tensor:
@@ -78,8 +146,7 @@ class Rotate(Skill):
         blk = poses[ar, j]
         q_now = ctx.sim.joint_pos()[env_ids]
         # start pose: 0.2048 above the block, gripper yawed by the block's residual yaw
-        qz, qw = blk[:, 6], blk[:, 3]
-        world_yaw = 2.0 * torch.atan2(qz, qw)
+        world_yaw = _face_yaw(blk[:, 3:7])
         delta = world_yaw - torch.round(world_yaw / (math.pi / 2)) * (math.pi / 2)
         base = torch.tensor(START_BASE_QUAT, device=dev).expand(b, 4)
         start_q = quat_mul(quat_yaw(delta), base)
@@ -128,28 +195,46 @@ class Rotate(Skill):
     def request(self, ctx: EngineContext, phase: str, env_ids: Tensor) -> PhaseRequest:
         envs = env_ids.tolist()
         if phase == "open":
-            return PhaseRequest("gripper", "init_gripper_open_traj", closed=False, ticks=6)
+            return PhaseRequest(
+                "gripper",
+                "init_gripper_open_traj",
+                closed=False,
+                ticks=open_ticks(self, ctx, env_ids, OPEN_TICKS),
+            )
         if phase == "start":
             # The descend anchors take the gripper's yaw from the CURRENT pose: arriving with the
             # wrist still lagging (~15-40 deg) grasps the block skewed and the fingers twist it.
             goals = torch.stack([ctx.params[e]["start_pose"] for e in envs])
+            opened = False if self.timing.gripper_while_moving else None
             return PhaseRequest(
                 "plan",
                 "rotate_start_traj",
                 goals=goals,
+                closed=opened,
                 hold=WRIST_SETTLE_MAX_TICKS,
                 settle_tol=WRIST_SETTLE_TOL,
             )
         kind, s = phase.rsplit("_", 1)
         s = int(s)
         if kind == "descend":
+            # Close only once the arm has arrived: at the edge of the workspace the joints still
+            # trail the descent by up to ~10 deg, and fingers closing there land 15-35 mm off the
+            # block (missed grasps).
             rows, ok = self._build_substep(ctx, env_ids, s)
-            return PhaseRequest("rows", "rotate_traj", rows=rows, ok=ok)
+            return PhaseRequest(
+                "rows",
+                "rotate_traj",
+                rows=rows,
+                ok=ok,
+                hold=WRIST_SETTLE_MAX_TICKS,
+                settle_tol=WRIST_SETTLE_TOL,
+            )
         if kind == "close":
             return PhaseRequest("gripper", "rotate_traj", closed=True, ticks=GRIP_TICKS)
         if kind in ("twist", "lower", "retreat"):
             key = f"_{kind}_rows"
             rows = [ctx.params[e].pop(key, None) for e in envs]
+            ffs = [ctx.params[e].pop("_retreat_ff", None) for e in envs] if kind == "retreat" else None
             ok = torch.tensor([r is not None and r.shape[0] > 0 for r in rows], device=ctx.device)
             rows = [r if r is not None else torch.zeros(0, ctx.geo.dof) for r in rows]
             label = "rotate_retract_traj" if kind == "retreat" else "rotate_traj"
@@ -161,8 +246,9 @@ class Rotate(Skill):
                     ok=ok,
                     hold=WRIST_SETTLE_MAX_TICKS,
                     settle_tol=WRIST_SETTLE_TOL,
+                    rows_ff=ffs,
                 )
-            return PhaseRequest("rows", label, rows=rows, ok=ok)
+            return PhaseRequest("rows", label, rows=rows, ok=ok, rows_ff=ffs)
         if kind == "release":
             return PhaseRequest("gripper", "rotate_traj", closed=False, ticks=OPEN_TICKS)
         if kind == "settle":
@@ -225,23 +311,29 @@ class Rotate(Skill):
                 robot,
             )
             retreat: list[Tensor] = []
-            ex._append_segment(
+            retreat_ff: tuple[list[Tensor], list[Tensor]] = ([], [])
+            self._append_free(
                 retreat,
                 anchors["q_grasp_rot"],
                 anchors["q_lift_rot"],
                 ex.ROTATE_RETREAT_DURATION,
                 robot,
+                retreat_ff,
+                release=True,
             )
             q_clear = anchors.get("q_clear_rot")
             if not is_final and q_clear is not None:
-                ex._append_segment(
+                self._append_free(
                     retreat,
                     anchors["q_lift_rot"],
                     q_clear,
                     ex.ROTATE_INTERSTAGE_LIFT_DURATION,
                     robot,
+                    retreat_ff,
                 )
+                n0 = len(retreat)
                 ex._append_hold(retreat, q_clear, ex.ROTATE_INTERSTAGE_HOLD_DURATION)
+                _pad_ff(retreat_ff, retreat, len(retreat) - n0)
 
             def to_rows(ts: list[Tensor]) -> Tensor:
                 return torch.stack([x.reshape(-1)[: ctx.geo.dof] for x in ts]).to(ctx.device)
@@ -249,6 +341,11 @@ class Rotate(Skill):
             p["_twist_rows"] = to_rows(twist)
             p["_lower_rows"] = to_rows(lower)
             p["_retreat_rows"] = to_rows(retreat)
+            p["_retreat_ff"] = (
+                (to_rows(retreat_ff[0]), to_rows(retreat_ff[1]))
+                if self.timing.free_max_accel is not None and retreat_ff[0]
+                else None
+            )
             return to_rows(descend) if descend else q_all[e : e + 1].clone()
 
         built = run_per_env(ctx.geo, envs, build)

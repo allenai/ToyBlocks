@@ -1,13 +1,16 @@
 [submodule "curobo-v2"]
 	path = curobo
 	url = https://github.com/NVlabs/curobo.git
+[submodule "IsaacLab"]
+	path = IsaacLab
+	url = https://github.com/namanpshah/IsaacLab.git
+[submodule "molmo2"]
+	path = molmo2
+	url = https://github.com/allenai/molmo2.git
 [submodule "maniflow-tb"]
 	path = maniflow-tb
 	url = https://github.com/allenai/maniflow-tb.git
 	ignore = untracked
-[submodule "molmo2"]
-	path = molmo2
-	url = https://github.com/allenai/molmo2.git
 [submodule "agentic_robotics"]
 	path = agentic_robotics
 	url = https://github.com/allenai/agentic_robotics.git

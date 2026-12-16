@@ -50,10 +50,10 @@ class DroidWithBoxTableSceneConfig(BaseSceneConfig):
     camera_cfgs = dict(
         front_camera = TiledCameraCfg(
             prim_path="{ENV_REGEX_NS}/FrontCamera",
-            update_period=0.04,
+            update_period=0.0,  # every render; 0.04 skipped every other frame (float32 clock)
             height=360,
             width=640,
-            data_types=["rgb", "distance_to_image_plane", "instance_segmentation_fast", "semantic_segmentation"],  # ADD semantic_segmentation
+            data_types=["rgb", "distance_to_image_plane", "instance_id_segmentation_fast", "semantic_segmentation"],  # ADD semantic_segmentation
             spawn=sim_utils.PinholeCameraCfg(
                 focal_length=30.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.5, 2.4)
             ),
@@ -61,10 +61,10 @@ class DroidWithBoxTableSceneConfig(BaseSceneConfig):
         ),
         left_camera = TiledCameraCfg(
             prim_path="{ENV_REGEX_NS}/LeftCamera",
-            update_period=0.04,
+            update_period=0.0,  # every render; 0.04 skipped every other frame (float32 clock)
             height=360,
             width=640,
-            data_types=["rgb", "distance_to_image_plane", "instance_segmentation_fast", "semantic_segmentation"],
+            data_types=["rgb", "distance_to_image_plane", "instance_id_segmentation_fast", "semantic_segmentation"],
             spawn=sim_utils.PinholeCameraCfg(
                 focal_length=2.12, focus_distance=0.6, horizontal_aperture=5.139, clipping_range=(0.1, 3.0)
             ),

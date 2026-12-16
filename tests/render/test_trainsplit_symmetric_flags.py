@@ -1,9 +1,9 @@
-"""render_flags_allrand_texcache_glyphs_trainsplit_symmetric.yaml must constrain glyphs the way the
-interpreter actually reads them.
+"""render_flags_allrand_texcache_glyphs_trainsplit_symmetric_polyhaven.yaml must constrain glyphs the
+way the interpreter actually reads them.
 
 The first version put the per-character mapping directly under ``randomize_task_letters``; the
 interpreter reads ``randomize_task_letters.glyphs`` (interpreter.setup: ``_rtl.get("glyphs") if
-isinstance(_rtl, dict)``), got None, and drew from all 36 glyphs -- a demo render came out with
+isinstance(_rtl, dict)``), got None, and drew from all 36 glyphs -- a demo re-render came out with
 A / I / 4 / 7 / 9. These tests resolve the file through that same lookup.
 """
 from pathlib import Path
@@ -14,7 +14,7 @@ from toyblocks.domain_randomization.block_colors import hsv_to_rgb, parse_palett
 from toyblocks.domain_randomization.glyphs import resolve_glyph_sets
 
 FLAGS = (Path(__file__).resolve().parents[2] / "src" / "toyblocks" / "domain_randomization" / "flags"
-         / "render_flags_allrand_texcache_glyphs_trainsplit_symmetric.yaml")
+         / "render_flags_allrand_texcache_glyphs_trainsplit_symmetric_polyhaven.yaml")
 UPSIDE_DOWN = set("IHNOSZX")   # scripts/task_gen/stack_three.py UPSIDE_DOWN_SYMMETRIC_LETTERS
 CASE = set("COPSUVWXZ")        # scripts/task_gen/stack_three.py CASE_SYMMETRIC_LETTERS
 TRAIN = set("CDEFGHJKLMNPQSUVWXYZ") | {"1", "3", "5"}

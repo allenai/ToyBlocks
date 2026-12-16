@@ -41,7 +41,7 @@ def test_flag_off_owns_only_the_two_index_columns():
 def test_flag_on_owns_nothing_extra():
     """OWNED means "take the RENDER's value", and for this feature nothing qualifies.
 
-    Every text column is REBUILT from the source instead, because in a render the recorder's
+    Every text column is REBUILT from the source instead, because in a re-render the recorder's
     own values are placeholders:
       * pddl_goal  -- the recorder has no PDDL problem file, so its goal is empty; owning it
                       produced an all-null column on a real run.

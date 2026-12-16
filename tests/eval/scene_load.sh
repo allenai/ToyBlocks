@@ -14,11 +14,10 @@
 # receive. Its dataset-derived checks need no golden either; the one committed
 # file is the observation *contract* (keys, dtypes, ranks, native resolution,
 # emitted wire layout), keyed per scene preset because the preset is what decides
-# camera names and native resolution. The two presets here currently agree on all
-# of it -- the committed goldens differ only in scene_preset_id -- so the second
-# dataset pins that agreement rather than covering a second layout. That is also
-# the depth in --obs-mode below, since the transform is driven at its widest
-# layout. Re-record with --write-policy-input-golden and review
+# camera names and native resolution. Both datasets here are recorded in the
+# sim2real preset, so both are compared against the sim2real golden. The
+# transform is driven at its widest layout, hence the depth in --obs-mode below.
+# Re-record with --write-policy-input-golden and review
 # `git diff tests/eval/goldens/`.
 #
 # One Isaac process per dataset, not per profile: the env is built with one
@@ -28,8 +27,8 @@
 # so their exit codes are collected and reported together at the end instead of
 # aborting on the first failure.
 #
-# Requires tests/tamp/datagen.sh to have run first (both datasets carry different
-# recorded scene_ids, which is what makes the scene reconciliation observable).
+# Requires tests/tamp/datagen.sh to have recorded the datasets first (--task all,
+# its default, records both; use --dataset to check only one).
 # Chain them with && -- a failed datagen otherwise leaves this script silently
 # verifying the previous run's datasets, which the -d check below cannot catch.
 #
@@ -71,7 +70,7 @@ Options:
   -h, --help       Display this help message
   --dataset        One of (pnp | rotate | all). Default: all
                      pnp    -> datasets/pnp_test    (sim2real scene)
-                     rotate -> datasets/rotate_test (droid_with_box_table scene)
+                     rotate -> datasets/rotate_test (sim2real scene)
   --profiles       Distinct (cube_scale, table_height_delta) profiles to cover
                    per dataset, all within that dataset's single Isaac launch.
                    Default: 2
@@ -89,8 +88,8 @@ fi
 
 mkdir -p "${OUTPUT_DIR}"
 
-# Per-dataset configuration. DATA_DIR mirrors the --data_dir that
-# tests/tamp/datagen.sh passes to execute_plans.py; blocks_success is the
+# Per-dataset configuration. DATA_DIR mirrors the --record dir that
+# tests/tamp/datagen.sh passes to scripts/vecgen/run.py; blocks_success is the
 # LeRobot root the recorder writes successful episodes into.
 select_dataset() {
     case "$1" in
@@ -165,8 +164,8 @@ run_dataset() {
 
     local case_out="${OUTPUT_DIR}/${name}"
     echo "[INFO]: verifying ${name} episodes ${episodes_arr[*]} (profile ranks ${ranks_arr[*]}, task ${EVAL_TASK_NAME}-v0) ..."
-    # depth is in obs_mode for the policy-input leg: the ManiFlow transform is
-    # driven at its widest layout, which reads depth + camera intrinsics.
+    # the policy-input leg is opt-in; depth is in obs_mode for it: the ManiFlow
+    # transform is driven at its widest layout, which reads depth + camera intrinsics.
     local golden_flag=()
     if [ "${WRITE_POLICY_INPUT_GOLDEN}" = true ]; then
         golden_flag=(--write-policy-input-golden)
@@ -177,6 +176,7 @@ run_dataset() {
         --episode-indices "${episodes_arr[@]}" \
         --profile-ranks "${ranks_arr[@]}" \
         --obs-mode rgb+state+depth \
+        --verify-policy-input \
         --output-dir "${case_out}" \
         "${golden_flag[@]}" \
         --headless \

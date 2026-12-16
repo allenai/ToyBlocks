@@ -1,8 +1,8 @@
 from typing import Any
 
 
-def replace_env_regex_ns(cfg: Any, replace: str = "/World/envs/env_.*"):
-    # go through every entry possible and if there is a property prim_path with {ENV_REGEX_NS} replace it with /World/envs/env_.*
+def replace_env_regex_ns(cfg: Any, replace: str = "/World/envs/env_[^/]+"):
+    # go through every entry possible and if there is a property prim_path with {ENV_REGEX_NS} replace it with /World/envs/env_[^/]+
     if hasattr(cfg, "__dict__"):
         for k, v in cfg.__dict__.items():
             if hasattr(v, "__dict__") or isinstance(v, dict) or isinstance(v, list):

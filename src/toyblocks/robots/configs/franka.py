@@ -62,7 +62,7 @@ FRANKA_ROBOTIQ_GRIPPER_ARTICULATION_CFG.actuators = {
         effort_limit=1.0,
         velocity_limit=1.0,
     ),
-    # NOTE:this passive thing that isaac lab uses does not work for our franka robotiq robot. I don't know why :(
+    # NOTE: this passive thing that isaac lab uses does not work for our franka robotiq robot. I don't know why :(
     # "passive": ImplicitActuatorCfg(
     #     joint_names_expr=[".*_inner_finger_joint", ".*_inner_knuckle_joint", "right_outer_knuckle_joint"],
     #     stiffness=0.0,
@@ -167,13 +167,13 @@ class FrankaRobotiqGripperCfg(BaseRobotCfg):
     cameras = {
         "gripper_camera": TiledCameraCfg(
             prim_path="{ENV_REGEX_NS}/Robot/panda/robotiq_arg2f_base_link/GripperCamera",
-            update_period=0.04,
+            update_period=0.0,  # every render; 0.04 skipped every other frame (float32 clock)
             height=360,
             width=640,
             data_types=[
                 "rgb",
                 "distance_to_image_plane",
-                "instance_segmentation_fast",
+                "instance_id_segmentation_fast",
                 "semantic_segmentation",
             ],
             spawn=sim_utils.PinholeCameraCfg(

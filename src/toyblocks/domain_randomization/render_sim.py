@@ -34,9 +34,14 @@ from typing import Any
 
 import torch
 
-from toyblocks.vecgen.math import quat_apply, quat_mul
+from toyblocks.vecgen.math import pose_from_sim, pose_to_sim, quat_apply, quat_mul
 
 logger = logging.getLogger(__name__)
+
+
+def _torch(x: Any) -> torch.Tensor:
+    """Isaac Lab 3 asset data is a ProxyArray; its tensor view is ``.torch``."""
+    return x.torch if hasattr(x, "torch") else x
 
 #: Physics steps per rendered frame (TAMP's constant; the scene update ``dt`` scales by it).
 PHYS_STEP_PER_RENDER_INTERVAL = 4
@@ -111,7 +116,8 @@ class RenderSim:
 
         self.prim_scene_obj_mapping = fix_object_name_mappings(self.scene, self.scene.rigid_objects)
         self.obj_prim_scene_mapping = {v: k for k, v in self.prim_scene_obj_mapping.items()}
-        self.sim.reset()
+        # no sim.reset(): gym.make already reset the sim, and on Isaac Lab 3 / Newton a reset is a
+        # full model re-finalize that also rebuilds the camera render products
         self.cameras: dict[str, Any] = {
             name: sensor
             for name, sensor in self.scene.sensors.items()
@@ -121,7 +127,7 @@ class RenderSim:
             self.step(num_steps=10, record_data=False)
         self._apply_motion_profile()
 
-        robot_pose = self.scene["robot"].data.root_pose_w
+        robot_pose = pose_from_sim(_torch(self.scene["robot"].data.root_pose_w))
         self.env_base_poses: dict[int, torch.Tensor] = {
             i: robot_pose[i, :] for i in self.env_indices
         }
@@ -136,7 +142,7 @@ class RenderSim:
         art = robot.articulation
         arm_ids, _ = art.find_joints(list(robot.cfg.arm_joint_names), preserve_order=True)
         env_ids = torch.arange(self.num_envs, device=self.device)
-        q = art.data.joint_pos[:, arm_ids]
+        q = _torch(art.data.joint_pos)[:, arm_ids]
         art.set_joint_position_target(q, joint_ids=arm_ids, env_ids=env_ids)
         art.set_joint_velocity_target(torch.zeros_like(q), joint_ids=arm_ids, env_ids=env_ids)
         stiffness, damping, effort, velocity = get_profile_tensors(
@@ -172,6 +178,22 @@ class RenderSim:
             if record:
                 self.data_recorder.record_step_batched(record)
 
+    def render_frame(self, dt: float, force: bool = False) -> None:
+        """Show the poses just written (FK, no physics step) in the next camera read.
+
+        ``force`` renders an RTX frame now; otherwise the next camera read renders it (Isaac
+        Lab 3 sensors update lazily and ``sim.render()`` alone only marks a new frame).
+        """
+        self.sim.forward()
+        self.sim.render()
+        self.scene.update(dt)
+        if force:
+            from isaaclab_physx.renderers.isaac_rtx_renderer_utils import (
+                ensure_isaac_rtx_render_update,
+            )
+
+            ensure_isaac_rtx_render_update(force=True)
+
     # -- frames --------------------------------------------------------------------------------
     def _get_env_base_pose(self, env_idx: int) -> torch.Tensor:
         """The robot base pose of ``env_idx`` (world frame, xyz + wxyz), cached at construction."""
@@ -192,9 +214,6 @@ class RenderSim:
         local: bool = False,
     ) -> None:
         """Teleport ``obj_name`` in ``env_idx`` (``[7]``) or in every env (``[num_envs, 7]``)."""
-        from isaaclab.assets.rigid_object.rigid_object import RigidObject
-        from isaacsim.core.prims.impl.xform_prim import XFormPrim
-
         if not isinstance(pose, torch.Tensor):
             pose = torch.tensor(pose, device=self.device, dtype=torch.float32)
         pose = pose.to(device=self.device)
@@ -204,8 +223,10 @@ class RenderSim:
         if obj_name not in self.scene.keys():  # noqa: SIM118 - InteractiveScene has keys(), no __contains__
             raise ValueError(f"Rigid object '{obj_name}' not found in the simulator.")
         obj = self.scene[obj_name]
-        if isinstance(obj, RigidObject):
-            pose = pose.to(device=obj.device)
+        # Isaac Lab 3 RigidObject is a factory (backend objects are not its instances); poses go
+        # to the sim as xyz + xyzw
+        if hasattr(obj, "write_root_pose_to_sim"):
+            pose = pose_to_sim(pose.to(device=obj.device))
             if pose.ndim == 1:
                 env_ids = torch.tensor([env_idx], device=obj.device)
                 obj.write_root_pose_to_sim(pose.unsqueeze(0), env_ids=env_ids)
@@ -219,9 +240,9 @@ class RenderSim:
                 raise ValueError(
                     f"Invalid pose shape: {tuple(pose.shape)}. Expected (7,) or ({self.num_envs}, 7)"
                 )
-        elif isinstance(obj, XFormPrim):
-            row = pose if pose.ndim == 1 else pose[0]
-            obj.set_world_poses(position=row[:3].unsqueeze(0), quaternion=row[3:].unsqueeze(0))
+        elif hasattr(obj, "set_world_poses"):
+            row = pose_to_sim(pose if pose.ndim == 1 else pose[0])
+            obj.set_world_poses(row[:3].unsqueeze(0), row[3:].unsqueeze(0))
 
     # -- lifecycle -----------------------------------------------------------------------------
     def close(self) -> None:

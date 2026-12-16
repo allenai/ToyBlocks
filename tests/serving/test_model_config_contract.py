@@ -642,5 +642,3 @@ def test_postprocess_binarizes_gripper_and_rounds_pd_mode():
     assert out[1, 8] == 0.0
     # Unbatched (T, D) keeps its axis order.
     assert out.shape == (2, 9)
-
-

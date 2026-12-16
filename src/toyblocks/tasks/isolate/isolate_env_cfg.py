@@ -49,7 +49,7 @@ class IsolateEnvCfg(BaseEnvCfg):
     success_reward_coef = 3.0
     table_collision_penalty_coef = 0.5
     
-    robot_id: str = "fr3_robotiq_gripper_sysid"
+    robot_id: str = "fr3_robotiq_gripper_softer"
     control_mode: str = "arm_relative_joint_no_gripper"
     
     

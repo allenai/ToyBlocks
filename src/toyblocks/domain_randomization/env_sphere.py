@@ -20,6 +20,8 @@ from .materials import _apply_material_to_shader
 
 
 ENV_SPHERE_ROOT = "/World/EnvSpheres"
+#: per-env RTX scene partition (Isaac Lab 3 authors the same primvar on /World/envs/env_<i>)
+SCENE_PARTITION_PRIMVAR = "primvars:omni:scenePartition"
 # Threads for the HDRI fetch + luminance pass; cv2.imread and the file copy release the GIL.
 _LUM_WORKERS = int(os.environ.get("TOYBLOCKS_HDRI_WORKERS", "16"))
 
@@ -105,12 +107,18 @@ def _setup_env_spheres(sim, spec: dict):
     far_clip = spec.get("far_clip")
     if far_clip is not None:
         _set_camera_far_clip(float(far_clip))
+    from isaaclab.utils.renderers import isaac_rtx_per_env_scene_partition_enabled
+    # envs can share one location under RTX partitions, so each sphere must join its env's partition
+    partitioned = isaac_rtx_per_env_scene_partition_enabled()
     origins = sim.scene.env_origins.cpu().numpy()
     out = []
     for i in range(sim.num_envs):
         base = f"{ENV_SPHERE_ROOT}/env_{i}"
         mesh = _make_uv_sphere_mesh(stage, f"{base}/Sphere", radius)
         prim = mesh.GetPrim()
+        if partitioned:
+            prim.CreateAttribute(SCENE_PARTITION_PRIMVAR, Sdf.ValueTypeNames.Token, True,
+                                 Sdf.VariabilityUniform).Set(f"env_{i}")
         pv = UsdGeom.PrimvarsAPI(prim)
         if no_shadow:                              # light passes through -> no occlusion/shadow
             pv.CreatePrimvar("doNotCastShadows", Sdf.ValueTypeNames.Bool,
@@ -222,8 +230,8 @@ def _sample_episode_env_spheres(spec: dict, episode_indices, seed: int, default_
         print(f"[render] env_sphere: emissive_normalize ON -> per-skybox scale = target/median_lum "
               f"(target={ei}, clamp={list(clamp)}) so dim HDRIs stay visible")
     # Draw every episode first (the rng stream is consumed in exactly the original order), then
-    # fetch + measure the unique HDRIs in parallel: serially, one copy off network storage plus
-    # one full HDR decode per episode was ~16 min of a 310-episode render's setup.
+    # fetch + measure the unique HDRIs in parallel: serially, one copy off network storage plus one full HDR
+    # decode per episode was ~16 min of a 310-episode item's setup on a cluster node.
     draws: List[Tuple[int, Optional[str], Optional[str], float, float]] = []
     for e in sorted(episode_indices):
         if indexed:
@@ -236,7 +244,7 @@ def _sample_episode_env_spheres(spec: dict, episode_indices, seed: int, default_
         draws.append((e, tex, bname, r, target))
     lums: Dict[str, Optional[float]] = {}
     if normalize:
-        # read the CACHED copy: else emissive_normalize pulls the full file off the disk
+        # read the CACHED copy: else emissive_normalize pulls the full file off network storage
         # once per unique HDRI even with the renderer already on tmpfs.
         uniq = sorted({d[1] for d in draws if d[1]})
         with ThreadPoolExecutor(max_workers=max(1, min(_LUM_WORKERS, len(uniq)))) as ex:

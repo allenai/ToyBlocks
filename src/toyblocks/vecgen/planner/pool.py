@@ -40,7 +40,7 @@ from curobo._src.types.pose import Pose
 from curobo._src.types.robot import RobotCfg
 from curobo._src.types.tool_pose import GoalToolPose
 
-from toyblocks.vecgen.planner.robot_config import build_robot_cfg_dict
+from toyblocks.vecgen.planner.robot_config import MotionLimits, build_robot_cfg_dict
 from toyblocks.vecgen.planner.solver_configs import apply_v1_world_collision_configs
 from toyblocks.vecgen.planner.types import (
     IKResult,
@@ -52,6 +52,9 @@ from toyblocks.vecgen.planner.types import (
 ATTACHED_OBJECT_LINK = "attached_object"
 #: Radius written into unused attached-object sphere slots (cuRobo ignores negative radii).
 DISABLED_SPHERE_RADIUS = -100.0
+#: Plan start states are kept this far (rad) inside the joint limits: a start exactly on a
+#: limit passes the start-state check but trajopt still fails from it.
+START_LIMIT_MARGIN = 0.005
 
 
 @dataclass
@@ -97,12 +100,15 @@ class CuroboPlannerPool:
         random_seed: int | None = None,
         num_ik_seeds: int | None = None,
         num_trajopt_seeds: int | None = None,
+        motion_limits: MotionLimits | None = None,
     ) -> None:
         """``robot_cfg_dict`` overrides the robot model built from ``robotiq`` /
         ``num_attached_spheres`` (the Isaac backend passes the dict its single-slot
         ``MotionGen`` was built from, so both planners share one kinematic model).
         ``num_ik_seeds`` / ``num_trajopt_seeds`` override cuRobo's defaults (32 / 4); every
-        batch call solves all slots x seeds, so fewer seeds make each call cheaper."""
+        batch call solves all slots x seeds, so fewer seeds make each call cheaper.
+        ``motion_limits`` overrides the robot config's joint acceleration / jerk / velocity
+        limits, which set how fast trajopt's time-optimal plans run."""
         self.num_envs = int(num_envs)
         self.robotiq = robotiq
         self.device_str = device
@@ -117,7 +123,11 @@ class CuroboPlannerPool:
         robot_dict = (
             robot_cfg_dict
             if robot_cfg_dict is not None
-            else build_robot_cfg_dict(robotiq=robotiq, num_attached_spheres=num_attached_spheres)
+            else build_robot_cfg_dict(
+                robotiq=robotiq,
+                num_attached_spheres=num_attached_spheres,
+                motion_limits=motion_limits,
+            )
         )
         self.robot_cfg: RobotCfg = RobotCfg.create(
             robot_dict, self.tensor_args, num_envs=self.num_envs
@@ -491,9 +501,22 @@ class CuroboPlannerPool:
         row per slot; each slot's world and attachment must already be loaded with
         :meth:`set_worlds_tensor` / :meth:`set_attachments_tensor`.  Rows that fail in the
         batch retry on the single graph-enabled planner.  Returns ``{env_slot: result}``.
+
+        Start states are clamped to :data:`START_LIMIT_MARGIN` inside the joint limits
+        first: the sim can leave a joint a hair past its limit (~1e-4 rad), and cuRobo's
+        start-state check is exact, so the plan would fail as ``INVALID_START_STATE_*``
+        from a pose the arm cannot leave.
         """
+        lim = self._kin_params.joint_limits.position
+        lo, hi = lim[0] + START_LIMIT_MARGIN, lim[1] - START_LIMIT_MARGIN
         reqs = [
-            _Request(kind="plan_pose", env_idx=int(k), goal_pose=goal, start_q=q, plan_config=cfg)
+            _Request(
+                kind="plan_pose",
+                env_idx=int(k),
+                goal_pose=goal,
+                start_q=torch.clamp(q.to(lim.device), min=lo, max=hi),
+                plan_config=cfg,
+            )
             for k, q, goal, cfg in rows
         ]
         if not reqs:

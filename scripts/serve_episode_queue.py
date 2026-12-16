@@ -1,6 +1,6 @@
 """Standalone HTTP queue server for episode setups.
 
-Serves a fixed list of per-episode setups (see ``docs/source/user_guide/workflows/evals/launch_eval.md`` and
+Serves a fixed list of per-episode setups (see ``docs/eval_pipeline.md`` and
 :mod:`toyblocks.utils.episode_queue`) one at a time. Multiple
 ``scripts/evaluate.py`` clients can poll the same server to consume a shared
 queue without duplicating episodes. Input is a LeRobot dataset directory;
@@ -28,10 +28,10 @@ the i-th value in :func:`~toyblocks.utils.episode_dataset.distinct_cube_scales`)
 When the loaded setups carry ``cube_scale``, this server groups them by that slot
 and serves env ``i`` (which passes the slot it was spawned at) only episodes whose
 size matches its spawned blocks. Codegen and this server derive the identical slot
-ordering from the SAME episodes, so they line up; the client sends its baked
-ordering as ``?slot_scales=`` on every fetch and any difference is a hard error
-here, since the two being built from different ``--episode-indices`` would make
-slot ``i`` mean a different block size on each side.
+ordering from the SAME episodes (``--limit`` only trims what is served), so they
+line up; the client sends its baked ordering as ``?slot_scales=`` on every fetch
+and any difference is a hard error here, since the two being built from different
+``--episode-indices`` would make slot ``i`` mean a different block size on each side.
 """
 
 from __future__ import annotations
@@ -98,6 +98,7 @@ class QueueServer(HTTPServer):
         setups: list[dict],
         *,
         expert_seconds_max: float,
+        slot_setups: list[dict] | None = None,
     ):
         super().__init__(server_address, RequestHandlerClass)
         self.total = len(setups)
@@ -114,15 +115,18 @@ class QueueServer(HTTPServer):
         self.slot_values: list[float] | None = None
         self.slots: dict[float, deque[dict]] = {}
         self.setups: deque[dict] = deque()
-        with_scale = [s for s in setups if s.get("cube_scale") is not None]
-        if with_scale and len(with_scale) != len(setups):
+        # slots come from slot_setups, the episodes the task was generated from, of
+        # which setups may be a --limit prefix
+        slot_setups = setups if slot_setups is None else slot_setups
+        with_scale = [s for s in slot_setups if s.get("cube_scale") is not None]
+        if with_scale and len(with_scale) != len(slot_setups):
             missing = [
                 s.get("episode_id", s.get("episode_index"))
-                for s in setups
+                for s in slot_setups
                 if s.get("cube_scale") is None
             ]
             raise ValueError(
-                f"{len(missing)} of {len(setups)} episodes record no cube_scale while "
+                f"{len(missing)} of {len(slot_setups)} episodes record no cube_scale while "
                 f"the rest do (e.g. {missing[:5]}). Serving these FIFO while the eval "
                 "client requests size-matched slots would run episodes on wrong-sized "
                 "blocks. Restrict --episode-indices to episodes that all record a "
@@ -133,7 +137,7 @@ class QueueServer(HTTPServer):
         # last stragglers are short ones. Stable, so equal lengths keep their order.
         setups = sorted(setups, key=lambda s: -int(s["expert_episode_length"]))
         if setups and with_scale:
-            self.slot_values = distinct_cube_scales(s["cube_scale"] for s in setups)
+            self.slot_values = distinct_cube_scales(s["cube_scale"] for s in slot_setups)
             self.slots = {v: deque() for v in self.slot_values}
             for s in setups:
                 self.slots[round(float(s["cube_scale"]), CUBE_SCALE_DECIMALS)].append(s)
@@ -260,6 +264,8 @@ def main() -> None:
     parser.add_argument("--bind", default="0.0.0.0")
     parser.add_argument("--log-level", default="INFO")
     args = parser.parse_args()
+    if args.limit is not None and args.limit < 0:
+        parser.error(f"--limit must be non-negative, got {args.limit}")
 
     logging.basicConfig(
         level=args.log_level.upper(),
@@ -275,13 +281,15 @@ def main() -> None:
         else None
     )
     init_after = (args.init_after_hl_action or "").strip() or None
-    setups = load_setups(
+    selected = load_setups(
         args.dataset_path,
-        limit=args.limit,
         episode_indices=episode_indices,
         allow_duplicate_episodes=args.allow_duplicate_episodes,
         init_after_hl_action=init_after,
     )
+    # codegen bakes the cube-scale slots from every selected episode, so --limit
+    # trims only what is served, not the slot ordering
+    setups = selected[: args.limit] if args.limit is not None else selected
     with_expert_videos = sum(1 for setup in setups if setup.get("expert_videos"))
     without_expert_videos = len(setups) - with_expert_videos
     logger.info(
@@ -317,6 +325,7 @@ def main() -> None:
         QueueHandler,
         setups,
         expert_seconds_max=expert_seconds_max,
+        slot_setups=selected,
     )
     logger.info("serving queue on %s:%d", args.bind, args.port)
     server.serve_forever()

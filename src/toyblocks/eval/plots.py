@@ -992,6 +992,146 @@ def _quat_array_to_euler(quat_wxyz: np.ndarray) -> np.ndarray:
     return np.stack([_quat_to_euler(q) for q in quat_wxyz])
 
 
+def save_t0_comparison(obs, dataset_path: str, base_env, output_dir: str) -> None:
+    """Save side-by-side sim vs training-data frame-0 images + proprioception diff."""
+    import pyarrow.parquet as pq
+    import pyarrow as pa
+    from PIL import Image
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    root = Path(dataset_path)
+
+    # --- Load training data frame 0 ---
+    parquet_files = sorted((root / "data").glob("chunk-*/file-*.parquet"))
+    table = pa.concat_tables([pq.read_table(str(p)) for p in parquet_files])
+    df = table.to_pandas()
+    row = df.iloc[0]
+    gt_joint_pos = np.array(row["observation.state.joint_position"], dtype=np.float32)[:7]
+    gt_gripper = float(np.array(row["observation.state.gripper_position"]).flat[0])
+
+    # Load training video frame 0
+    front_vids = sorted((root / "videos" / "observation.images.front_camera").rglob("*.mp4"))
+    gripper_vids = sorted((root / "videos" / "observation.images.gripper_camera").rglob("*.mp4"))
+    gt_front, gt_gripper_img = None, None
+    try:
+        import av
+        if front_vids:
+            c = av.open(str(front_vids[0]))
+            for frame in c.decode(video=0):
+                gt_front = frame.to_ndarray(format="rgb24")
+                break
+            c.close()
+        if gripper_vids:
+            c = av.open(str(gripper_vids[0]))
+            for frame in c.decode(video=0):
+                gt_gripper_img = frame.to_ndarray(format="rgb24")
+                break
+            c.close()
+    except Exception as e:
+        print(f"[t0_diag] Could not load training video frames: {e}")
+
+    # --- Sim observation at t=0 ---
+    sim_front, sim_gripper_img = None, None
+    if "images" in obs:
+        images = obs["images"]
+
+        def _to_numpy_img(t):
+            if hasattr(t, "cpu"):
+                t = t.cpu()
+            arr = np.asarray(t)
+            while arr.ndim > 3:
+                arr = arr[0]
+            if arr.dtype in (np.float32, np.float64):
+                arr = (np.clip(arr, 0, 1) * 255).astype(np.uint8)
+            return arr
+
+        for cam_name in ("front_camera",):
+            if cam_name in images and "rgb" in images[cam_name]:
+                sim_front = _to_numpy_img(images[cam_name]["rgb"])
+        for cam_name in ("gripper_camera",):
+            if cam_name in images and "rgb" in images[cam_name]:
+                sim_gripper_img = _to_numpy_img(images[cam_name]["rgb"])
+
+    sim_joint_pos = base_env.robot.articulation.data.joint_pos.torch[0, :7].detach().cpu().numpy()
+    from toyblocks.vecgen.recording.lerobot_recorder import gripper_joint_index
+
+    grip_idx = gripper_joint_index(base_env.robot.articulation.joint_names)
+    sim_gripper = (
+        float(base_env.robot.articulation.data.joint_pos.torch[0, grip_idx].detach().cpu().item())
+        if grip_idx is not None
+        else 0.0
+    )
+
+    # --- Print proprioception comparison ---
+    print("\n[t0_diag] === Proprioception at t=0 ===")
+    print(f"  GT  joint_pos: {gt_joint_pos}")
+    print(f"  Sim joint_pos: {sim_joint_pos}")
+    print(f"  Diff         : {sim_joint_pos - gt_joint_pos}")
+    print(f"  Max abs diff : {np.max(np.abs(sim_joint_pos - gt_joint_pos)):.6f} rad")
+    print(f"  GT  gripper   : {gt_gripper:.6f}")
+    print(f"  Sim gripper   : {sim_gripper:.6f}")
+
+    # --- Build comparison figure ---
+    n_rows = 0
+    if gt_front is not None and sim_front is not None:
+        n_rows += 1
+    if gt_gripper_img is not None and sim_gripper_img is not None:
+        n_rows += 1
+    if n_rows == 0:
+        print("[t0_diag] No image pair available, skipping visual comparison.")
+        return
+
+    fig, axes = plt.subplots(n_rows, 3, figsize=(18, 6 * n_rows))
+    if n_rows == 1:
+        axes = axes[None, :]
+    fig.suptitle("t=0 Visual Comparison: Training Data vs Sim", fontsize=14)
+
+    row_idx = 0
+    if gt_front is not None and sim_front is not None:
+        h = min(gt_front.shape[0], sim_front.shape[0])
+        w = min(gt_front.shape[1], sim_front.shape[1])
+        gt_r = np.array(Image.fromarray(gt_front).resize((w, h)))
+        sim_r = np.array(Image.fromarray(sim_front).resize((w, h)))
+        diff = np.abs(gt_r.astype(np.float32) - sim_r.astype(np.float32))
+        diff_norm = (diff / diff.max() * 255).astype(np.uint8) if diff.max() > 0 else diff.astype(np.uint8)
+
+        axes[row_idx, 0].imshow(gt_r)
+        axes[row_idx, 0].set_title("Training Data (front)")
+        axes[row_idx, 1].imshow(sim_r)
+        axes[row_idx, 1].set_title("Sim (front)")
+        axes[row_idx, 2].imshow(diff_norm)
+        axes[row_idx, 2].set_title(f"Pixel Diff (mean={diff.mean():.1f})")
+        for ax in axes[row_idx]:
+            ax.axis("off")
+        row_idx += 1
+
+    if gt_gripper_img is not None and sim_gripper_img is not None:
+        h = min(gt_gripper_img.shape[0], sim_gripper_img.shape[0])
+        w = min(gt_gripper_img.shape[1], sim_gripper_img.shape[1])
+        gt_r = np.array(Image.fromarray(gt_gripper_img).resize((w, h)))
+        sim_r = np.array(Image.fromarray(sim_gripper_img).resize((w, h)))
+        diff = np.abs(gt_r.astype(np.float32) - sim_r.astype(np.float32))
+        diff_norm = (diff / diff.max() * 255).astype(np.uint8) if diff.max() > 0 else diff.astype(np.uint8)
+
+        axes[row_idx, 0].imshow(gt_r)
+        axes[row_idx, 0].set_title("Training Data (gripper)")
+        axes[row_idx, 1].imshow(sim_r)
+        axes[row_idx, 1].set_title("Sim (gripper)")
+        axes[row_idx, 2].imshow(diff_norm)
+        axes[row_idx, 2].set_title(f"Pixel Diff (mean={diff.mean():.1f})")
+        for ax in axes[row_idx]:
+            ax.axis("off")
+
+    plt.tight_layout()
+    out_path = os.path.join(output_dir, "t0_visual_comparison.png")
+    plt.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"[t0_diag] Saved visual comparison to: {out_path}\n")
+
+
 def save_eval_plots(
     *,
     output_dir: str,
@@ -1006,6 +1146,7 @@ def save_eval_plots(
     all_joint_damping: Sequence[np.ndarray],
     all_joint_effort_limits: Sequence[np.ndarray],
     gt_dataset_path: Optional[str] = None,
+    reset_from_dataset: Optional[str] = None,
     gt_episode_index: int = 0,
     block_poses: Optional[dict] = None,
     cube_side_length: Optional[float] = None,
@@ -1083,7 +1224,7 @@ def save_eval_plots(
     gt_table_friction = None
     gt_table_height_delta = None
     gt_object_mass = None
-    gt_source = gt_dataset_path
+    gt_source = gt_dataset_path or reset_from_dataset
     print(
         "[INFO]: ground-truth overlay source: "
         f"{gt_source or 'none (plotting the policy rollout only)'}"

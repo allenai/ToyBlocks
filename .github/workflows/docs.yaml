@@ -22,38 +22,76 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.12'
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
       - name: Build Sphinx Documentation
         run: |
-          uv venv --python 3.13
+          uv venv --python 3.12
           source .venv/bin/activate
           uv pip install -e .[docs]
           sphinx-build ./docs/source ./docs/build/docs
 
+      # The Isaac Sim 5.1 docs stay at allenai.github.io/ToyBlocks/isaac5.1/docs/, built from the
+      # isaac5.1 tag (fetch-depth: 0 brings it) with that tree's own docs dependencies, in a venv of
+      # their own. keep_files: false below drops whatever this build lacks, so every deploy rebuilds
+      # them. The added theme options give them a banner and the version switcher.
+      - name: Build the Isaac Sim 5.1 docs from the isaac5.1 tag
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/isaac5.1"
+          V="$RUNNER_TEMP/venv-isaac5.1"
+          git worktree add --detach "$W" isaac5.1
+          python3 -c 'import sys, tomllib; print("\n".join(tomllib.load(open(sys.argv[1], "rb"))["project"]["optional-dependencies"]["docs"]))' \
+            "$W/pyproject.toml" > "$RUNNER_TEMP/docs-isaac5.1.txt"
+          uv venv --python 3.12 "$V"
+          uv pip install --python "$V/bin/python" -r "$RUNNER_TEMP/docs-isaac5.1.txt"
+          # the 5.1 pages link files on main, some of which main no longer has: pin them to the tag
+          { grep -rlE 'github\.com/allenai/ToyBlocks/(blob|tree)/main' "$W/docs/source" || true; } \
+            | xargs -r sed -i -E 's#(github\.com/allenai/ToyBlocks/(blob|tree))/main#\1/isaac5.1#g'
+          cat >> "$W/docs/source/conf.py" <<'EOF'
+
+          html_theme_options["announcement"] = (
+              'These docs are for ToyBlocks on Isaac Sim 5.1 (tag <code>isaac5.1</code>). '
+              '<a href="https://allenai.github.io/ToyBlocks/docs/">Current docs (Isaac Sim 6.1)</a>'
+          )
+          html_theme_options["switcher"] = {
+              "json_url": "https://allenai.github.io/ToyBlocks/versions.json",
+              "version_match": "isaac5.1",
+          }
+          html_theme_options["navbar_end"] = ["version-switcher", "theme-switcher", "navbar-icon-links"]
+          EOF
+          "$V/bin/sphinx-build" "$W/docs/source" ./docs/build/isaac5.1/docs
+          test -f docs/build/isaac5.1/docs/index.html
 
       # The project website (website/) is the site root: allenai.github.io/ToyBlocks/ serves it,
-      # and the Sphinx docs above stay at allenai.github.io/ToyBlocks/docs/.
+      # and the Sphinx docs above stay at allenai.github.io/ToyBlocks/docs/. Both come from this
+      # tree, so one deploy rebuilds the whole site and neither part overwrites the other.
       - name: Add the project website
         run: |
           test ! -e website/docs  # would collide with the Sphinx output
+          test ! -e website/isaac5.1  # would collide with the Isaac Sim 5.1 docs
           cp -r website/. docs/build/
 
       - name: Remove Sphinx build artifacts
         run: find docs/build -type d -name .doctrees -exec rm -rf {} +
 
+      # GitHub Pages serves the `docs` branch (Settings > Pages: docs, /). keep_files: false makes
+      # the published tree mirror the build, so a page removed from the sources stops serving.
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          # GitHub Pages is configured to serve this branch (Settings > Pages: docs, /).
-          # Publishing to gh-pages built the site into a branch nothing serves, so every
-          # docs change needed a manual build-and-push to `docs` to go live.
           publish_branch: docs
           publish_dir: ./docs/build/
-          # The published tree mirrors the build. With keep_files, a page deleted from the
-          # sources kept serving its last build forever, so a removed page stayed reachable.
           keep_files: false
+
+      - name: Check the site root is untouched
+        run: |
+          git fetch --depth 1 origin docs
+          git cat-file -e FETCH_HEAD:index.html
+          git cat-file -e FETCH_HEAD:docs/index.html
+          git cat-file -e FETCH_HEAD:isaac5.1/docs/index.html
+          git cat-file -e FETCH_HEAD:versions.json

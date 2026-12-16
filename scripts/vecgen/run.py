@@ -20,7 +20,6 @@ import argparse
 import json
 import logging
 import os
-import traceback
 import random
 import sys
 import tempfile
@@ -49,14 +48,16 @@ from toyblocks.playdata.skill_balance import (  # noqa: E402
 from toyblocks.tamp.blocks.template.codegen import extract_goal_block  # noqa: E402
 from toyblocks.vecgen.engine import Engine, EngineConfig  # noqa: E402
 from toyblocks.vecgen.geometry import Geometry  # noqa: E402
+from toyblocks.vecgen.planner.robot_config import MotionLimits  # noqa: E402
 from toyblocks.vecgen.play import PlayConfig, PlayEngine  # noqa: E402
 from toyblocks.vecgen.program import Program  # noqa: E402
-from toyblocks.vecgen.sim import PHYSICS_STEPS_PER_TICK, VecSim, make_env  # noqa: E402
-from toyblocks.vecgen.skills.base import Skill  # noqa: E402
+from toyblocks.vecgen.sim import PHYSICS_STEPS_PER_TICK, TICK_DT, VecSim, make_env  # noqa: E402
+from toyblocks.vecgen.skills.base import Skill, SkillTiming  # noqa: E402
 from toyblocks.vecgen.skills.flip import Flip  # noqa: E402
 from toyblocks.vecgen.skills.pnp import Pick, Place  # noqa: E402
 from toyblocks.vecgen.skills.rotate import Rotate  # noqa: E402
-from toyblocks.vecgen.symbolic.derived import derived_facts  # noqa: E402
+from toyblocks.vecgen.symbolic import derived  # noqa: E402
+from toyblocks.vecgen.symbolic.derived import FLIP_DIRS, derived_facts  # noqa: E402
 from toyblocks.vecgen.symbolic.ff import (  # noqa: E402
     domain_without_actions,
     plan_problems,
@@ -74,7 +75,38 @@ from toyblocks.vecgen.symbolic.programs import (  # noqa: E402
     UnsupportedAction,
     program_from_plan,
 )
+from toyblocks.vecgen.symbolic.sides import PUSH_CLEAR_MARGIN  # noqa: E402
 from toyblocks.vecgen.symbolic.state import derive_init_facts  # noqa: E402
+
+#: --motion presets for the planned-motion flags left unset on the command line. b1 is the FR3
+#: time-optimal profile every Dec 2026 Isaac 6 dataset was recorded with; stock is the
+#: conservative planner timing from before it.
+MOTION_PRESETS: dict[str, dict[str, Any]] = {
+    "b1": {
+        "fr3_limits": 0.9,
+        "fr3_time_optimal": True,
+        "fr3_velocity_box": True,
+        "interp_profile": "smooth",
+        "interp_max_accel": 4.0,
+        "interp_max_vel": 1.0,
+        "skill_free_max_accel": 9.0,
+        "skill_free_max_vel": 2.0,
+        "pregrasp_height": 0.05,
+    },
+    "stock": {
+        "fr3_limits": None,
+        "fr3_time_optimal": False,
+        "fr3_velocity_box": False,
+        "interp_profile": "linear",
+        "interp_max_accel": None,
+        "interp_max_vel": 2.0,
+        "skill_free_max_accel": None,
+        "skill_free_max_vel": 2.0,
+        "pregrasp_height": 0.0,
+    },
+}
+#: placeholder default of the preset-controlled flags (None is a real value for some of them)
+_PRESET = object()
 
 
 def parse_args() -> argparse.Namespace:
@@ -97,15 +129,42 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--profile", default="medium")
     ap.add_argument("--no-ff", action="store_true", help="disable target feed-forward")
-    # Defaults: the frictionless, armature-free arm without friction compensation that the
-    # Nov 2026 training sets (e.g. RI) were generated with.
-    ap.add_argument("--friction-comp", action=argparse.BooleanOptionalAction, default=False,
-                    help="joint-friction compensation of motion-planned arm targets")
-    ap.add_argument("--arm-joint-friction-scale", type=float, default=0.0,
-                    help="scale the arm's static / dynamic / viscous joint friction in sim; 0 = frictionless arm")
-    ap.add_argument("--arm-armature-scale", type=float, default=0.0,
-                    help="scale the arm's joint armature in sim; 0 = no armature")
+    ap.add_argument(
+        "--base-env-step",
+        action="store_true",
+        help="tick through BaseEnv.step_physics (the env's controller path, ctrl delay, "
+        "actuation offset / RFI) instead of vecgen's own physics loop",
+    )
+    ap.add_argument(
+        "--no-friction-comp",
+        action="store_true",
+        help="disable joint-friction compensation of motion-planned arm targets",
+    )
+    ap.add_argument(
+        "--arm-joint-friction-scale",
+        type=float,
+        default=1.0,
+        help="scale the arm's static / dynamic / viscous joint friction in sim; 0 = frictionless arm",
+    )
+    ap.add_argument(
+        "--arm-armature-scale",
+        type=float,
+        default=1.0,
+        help="scale the arm's joint armature in sim; 0 = no armature, as the Sep datasets' robot",
+    )
     ap.add_argument("--max-attempts", type=int, default=3)
+    ap.add_argument(
+        "--no-disturb-replan",
+        action="store_true",
+        help="keep the planned program when an action knocks a block it does not involve "
+        "(default: re-plan from the live state; see EngineConfig.disturb_replan)",
+    )
+    ap.add_argument(
+        "--fail-on-disturbance",
+        action="store_true",
+        help="end the episode as a failure when an action moves a block it does not involve by more "
+        "than 2 cm or turns it more than 15 deg (EngineConfig.fail_on_disturbance)",
+    )
     ap.add_argument("--async-workers", type=int, default=4)
     ap.add_argument(
         "--no-derived",
@@ -182,13 +241,266 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="run only these reset states, each once (implies --reset-states-once)",
     )
+    ap.add_argument(
+        "--rl-skills",
+        default="flip,rotate",
+        help="comma list of skills to run with their RL checkpoints instead of scripted "
+        "(flip,rotate,push_align; default flip,rotate; 'none' = all scripted); push_align without it "
+        "runs a scripted stand-in for both policies",
+    )
+    ap.add_argument(
+        "--push-align-ckpts",
+        nargs=2,
+        default=["push", "align"],
+        metavar=("PUSH", "ALIGN"),
+        help="checkpoint names under <domain>/checkpoints for --rl-skills push_align (default: push align)",
+    )
+    ap.add_argument(
+        "--push-clear-margin",
+        type=float,
+        default=PUSH_CLEAR_MARGIN,
+        help="push_align: blocks this close (m, beyond touching) to the path the pushed block sweeps are "
+        "moved aside before the push; negative = never clear (rely on the policies). Applies to the align "
+        f"part (staging point to goal), and to the push part unless --push-path-clear-margin. Default {PUSH_CLEAR_MARGIN}",
+    )
+    ap.add_argument(
+        "--push-path-clear-margin",
+        type=float,
+        default=-1.0,
+        help="push_align: the same clearance for the push part only (behind the block, around the target, to "
+        "the staging point); negative (the default) = never clear there, the policies push past",
+    )
+    ap.add_argument(
+        "--flip-clearance",
+        type=float,
+        default=0.07,
+        help="a flip is infeasible while a neighbour is within this much (m) of its landing spot, "
+        "laterally or ahead of it (default 0.07)",
+    )
+    ap.add_argument(
+        "--rotate-clearance",
+        type=float,
+        default=0.10,
+        help="a rotate is infeasible while a neighbour centre is within this much (m) in the table plane "
+        "(stacked neighbours: 3 cm more; default 0.10)",
+    )
+    ap.add_argument(
+        "--push-no-detour",
+        action="store_true",
+        help="a push + align whose push would have to go around its target is infeasible (line-word data)",
+    )
+    ap.add_argument(
+        "--rl-handoff-ticks",
+        type=int,
+        nargs="+",
+        default=[12, 20],
+        metavar="N",
+        help="moving handoff into the RL skills: the policy takes over N ticks before the "
+        "approach plan ends (two values LO HI: drawn per episode, uniform in [LO, HI]), with no "
+        "settle and the gripper closing over the approach's last ticks (needs checkpoints "
+        "trained with moving starts); 0 = the arm stops before RL. Default 12 20",
+    )
+    speed = ap.add_argument_group(
+        "motion speed (planned motions are time-optimal within the planner's limits)"
+    )
+    speed.add_argument(
+        "--motion",
+        choices=tuple(MOTION_PRESETS),
+        default="b1",
+        help="defaults for the flags marked [preset] below: b1 (FR3 time-optimal at 0.9 x the "
+        "joint limits + velocity box, smooth interp; the Dec 2026 datasets) or stock "
+        "(conservative planner timing). Flags given explicitly win. Default b1",
+    )
+    speed.add_argument(
+        "--fr3-limits",
+        type=float,
+        default=_PRESET,
+        metavar="MARGIN",
+        help="plan free-space moves at MARGIN x the FR3 joint limits (per-joint velocity, "
+        "10 rad/s^2, 5000 rad/s^3), slow any plan exceeding MARGIN x the FR3 "
+        "position-dependent velocity limits, and set the sim's arm velocity limits to "
+        "the FR3 values; replaces --plan-max-accel / --plan-jerk-scale / --plan-velocity-scale "
+        "[preset]",
+    )
+    speed.add_argument(
+        "--fr3-time-optimal",
+        action="store_true",
+        default=_PRESET,
+        help="with --fr3-limits: speed each planned segment up uniformly until its binding "
+        "velocity / acceleration / jerk reaches MARGIN x the FR3 limit [preset]",
+    )
+    speed.add_argument(
+        "--fr3-velocity-box",
+        action="store_true",
+        default=_PRESET,
+        help="with --fr3-limits: also cap joint velocities at Franka's suggested "
+        "rectangular limits (2.0/1.0/1.5/1.25/3.0/1.5/3.0 rad/s) [preset]",
+    )
+    speed.add_argument(
+        "--carry-j7-max-vel",
+        type=float,
+        default=None,
+        help="joint-7 velocity cap (rad/s) on plans that carry a block: the FR3 "
+        "speed-up stops at it and faster plans are slowed (a fast wrist back-drives "
+        "the Robotiq linkage open on Newton)",
+    )
+    speed.add_argument(
+        "--carry-j7-max-accel",
+        type=float,
+        default=None,
+        help="joint-7 acceleration cap (rad/s^2) on plans that carry a block",
+    )
+    speed.add_argument(
+        "--keep-sim-velocity-limits",
+        action="store_true",
+        help="with --fr3-limits: keep the stiffness profile's arm velocity limits in sim "
+        "instead of the FR3 values",
+    )
+    speed.add_argument(
+        "--pregrasp-height",
+        type=float,
+        default=_PRESET,
+        help="picks plan to this far above the grasp (m), then descend straight under the "
+        "cautious --interp-max-accel / --interp-max-vel limits [preset]",
+    )
+    speed.add_argument(
+        "--release-fraction",
+        type=float,
+        default=0.2,
+        help="leading fraction of the flip / rotate retreats kept at stock timing (contact "
+        "release) when --skill-free-max-accel is set",
+    )
+    speed.add_argument(
+        "--plan-max-accel",
+        type=float,
+        default=None,
+        help="planner joint acceleration limit, rad/s^2 (robot config: 1.0)",
+    )
+    speed.add_argument(
+        "--plan-jerk-scale",
+        type=float,
+        default=1.0,
+        help="multiplies the planner's per-joint jerk limits",
+    )
+    speed.add_argument(
+        "--plan-velocity-scale",
+        type=float,
+        default=1.0,
+        help="multiplies the URDF joint velocity limits (3.14 rad/s)",
+    )
+    speed.add_argument(
+        "--interp-speed",
+        type=float,
+        default=1.0,
+        help="ik_interp segments (descents, lifts, retreats) run this much faster",
+    )
+    speed.add_argument(
+        "--gripper-ticks-scale",
+        type=float,
+        default=1.0,
+        help="multiplies the gripper open/close wait",
+    )
+    speed.add_argument(
+        "--hold-scale",
+        type=float,
+        default=1.0,
+        help="multiplies settle holds (after places, flips, rotates) and the done hold",
+    )
+    speed.add_argument(
+        "--rows-speed",
+        type=float,
+        default=1.0,
+        help="scripted flip / rotate trajectories run this much faster",
+    )
+    speed.add_argument(
+        "--interp-profile",
+        choices=("linear", "smooth"),
+        default=_PRESET,
+        help="ik_interp rows: linear (no feed-forward) or minimum-jerk with feed-forward [preset]",
+    )
+    speed.add_argument(
+        "--interp-max-accel",
+        type=float,
+        default=_PRESET,
+        help="with --interp-profile smooth: time each ik_interp move so its peak joint "
+        "acceleration stays under this (rad/s^2) instead of using --interp-speed [preset]",
+    )
+    speed.add_argument(
+        "--interp-max-vel",
+        type=float,
+        default=_PRESET,
+        help="peak joint velocity (rad/s) for --interp-max-accel timing [preset]",
+    )
+    speed.add_argument(
+        "--skill-free-max-accel",
+        type=float,
+        default=_PRESET,
+        help="limit-time the contact-free scripted flip / rotate sub-segments (approach "
+        "to edge, retreats) as min-jerk moves under this joint acceleration (rad/s^2) [preset]",
+    )
+    speed.add_argument(
+        "--skill-free-max-vel",
+        type=float,
+        default=_PRESET,
+        help="peak joint velocity (rad/s) for --skill-free-max-accel timing [preset]",
+    )
+    speed.add_argument(
+        "--grasp-close-lead",
+        type=int,
+        default=0,
+        help="start closing the gripper this many ticks before the grasp approach ends",
+    )
+    speed.add_argument(
+        "--grasp-close-ticks",
+        type=int,
+        default=None,
+        help="at-rest gripper close wait after the grasp approach (stock 6)",
+    )
+    speed.add_argument(
+        "--gripper-while-moving",
+        action="store_true",
+        help="open before a pick / rotate during the approach move; the at-rest open "
+        "wait shrinks to one tick when the fingers are already open",
+    )
+    speed.add_argument(
+        "--flip-close-while-moving",
+        action="store_true",
+        help="close the gripper fully during the flip's start approach, not at rest",
+    )
+    speed.add_argument(
+        "--rows-ff",
+        action="store_true",
+        help="fold finite-difference feed-forward into scripted flip / rotate rows",
+    )
+    speed.add_argument(
+        "--motion-stats",
+        default=None,
+        help="write per-segment tracking errors + episode durations (JSON) here",
+    )
     ap.add_argument("--log-level", default="INFO")
     ap.add_argument("--record", default=None, help="data dir: record a LeRobot dataset (no video)")
+    ap.add_argument(
+        "--video",
+        default=None,
+        help="debug: write one mp4 per episode of the first --video-envs envs here (needs "
+        "--enable_cameras; not combinable with --record)",
+    )
+    ap.add_argument("--video-envs", type=int, default=4)
+    ap.add_argument(
+        "--video-scale",
+        type=float,
+        default=0.5,
+        help="debug video frame scale (1.0: camera resolution)",
+    )
+    ap.add_argument("--video-cameras", nargs="+", default=["front_camera", "gripper_camera"])
     ap.add_argument(
         "--record-videos",
         action="store_true",
         help="--record also writes the scene cameras as LeRobot videos (spawns the env package's "
         "cameras; pass --enable_cameras too so Isaac renders them)",
+    )
+    ap.add_argument(
+        "--debug-vis", action="store_true", help="show the env's goal / frame visual markers"
     )
     ap.add_argument(
         "--mark-complete",
@@ -197,7 +509,7 @@ def parse_args() -> argparse.Namespace:
     )
     play = ap.add_argument_group(
         "play data (--play): chains of policy-chosen goals from each reset state, no reset "
-        "between plans (TAMP-free successor of the former generate_play_data.py)"
+        "between plans (TAMP-free successor of the former TAMP play loop)"
     )
     play.add_argument("--play", action="store_true", help="collect play data instead of datagen")
     play.add_argument("--max-plans-per-env", type=int, default=None)
@@ -254,6 +566,11 @@ def parse_args() -> argparse.Namespace:
         help="override the DFA spec's params, values parsed as YAML (e.g. letter=Q flips_per_block=3)",
     )
     args, _ = ap.parse_known_args()
+    for key, value in MOTION_PRESETS[args.motion].items():
+        if getattr(args, key) is _PRESET:
+            setattr(args, key, value)
+    if args.rl_skills.strip().lower() == "none":
+        args.rl_skills = ""
     if args.dfa_spec and args.balanced_skills:
         ap.error("--dfa-spec drives the goals; it cannot be combined with --balanced-skills")
     return args
@@ -274,6 +591,10 @@ def _parse_flip_min_x(pairs: list[str] | None) -> dict[str, float]:
 
 def main() -> int:
     args = parse_args()
+    derived.configure(args.flip_clearance, args.rotate_clearance, args.push_no_detour)
+    os.environ.setdefault("TMP3_MOTION_PROFILE", args.profile)
+    os.environ.setdefault("TMP3_MOTION_UNIFORM_STIFFNESS", "1")
+    os.environ.setdefault("TMP3_MOTION_TARGET_FF", "0" if args.no_ff else "1")
     handler = logging.StreamHandler(sys.__stdout__)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
     for name in ("vecgen", "vecgen.run"):
@@ -284,19 +605,31 @@ def main() -> int:
     log = logging.getLogger("vecgen.run")
     dev = torch.device("cuda:0")
     t0 = time.time()
+    if args.video and args.record:
+        raise SystemExit("--video and --record cannot be combined")
     env = make_env(
         args.env_path,
         num_envs=args.num_envs,
         device="cuda:0",
-        cameras=args.record_videos,
+        cameras=bool(args.video) or args.record_videos,
+        spawn_cameras=tuple(args.video_cameras) if args.video else None,
+        visual_markers=args.debug_vis,
     )
     env.reset()
-    sim = VecSim(env, dev)
+    sim = VecSim(env, dev, base_env_step=args.base_env_step)
+    if (
+        args.fr3_limits is not None and not args.keep_sim_velocity_limits
+    ):  # FR3 velocity limits in sim
+        from toyblocks.vecgen.fr3_limits import QD_MAX
+
+        sim.velocity_limit_override = torch.tensor(QD_MAX, device=dev)
     if args.arm_joint_friction_scale != 1.0:
         sim.set_arm_joint_friction(args.arm_joint_friction_scale)
     if args.arm_armature_scale != 1.0:
         sim.set_arm_armature(args.arm_armature_scale)
-    log.info("arm dynamics: %s | friction_comp=%s", sim.arm_dynamics_summary(), args.friction_comp)
+    log.info(
+        "arm dynamics: %s | friction_comp=%s", sim.arm_dynamics_summary(), not args.no_friction_comp
+    )
     log.info(
         "env ready in %.1f s: %d envs, blocks %s", time.time() - t0, sim.num_envs, sim.block_names
     )
@@ -331,6 +664,13 @@ def main() -> int:
         ik_seeds=args.pool_ik_seeds,
         trajopt_seeds=args.pool_trajopt_seeds,
         build_ik_seeds=args.build_ik_seeds,
+        motion_limits=MotionLimits.fr3(args.fr3_limits, box=args.fr3_velocity_box)
+        if args.fr3_limits is not None
+        else MotionLimits(
+            max_acceleration=args.plan_max_accel,
+            jerk_scale=args.plan_jerk_scale,
+            velocity_scale=args.plan_velocity_scale,
+        ),
     )
     geo.table_top = table_top
     log.info("table collider top %.4f m above its origin", float(table_top.mean()))
@@ -414,9 +754,7 @@ def main() -> int:
     def _plan_from_facts(
         env_ids: list[int], inits: list[list[Fact]], prob: Problem
     ) -> list[Program | None]:
-        results = plan_problems(
-            ff_domain, prob, inits, workers=min(32, os.cpu_count() or 8)
-        )
+        results = plan_problems(ff_domain, prob, inits, workers=min(32, os.cpu_count() or 8))
         out: list[Program | None] = []
         for e, res in zip(env_ids, results, strict=True):
             if not res.ok:
@@ -439,6 +777,9 @@ def main() -> int:
             prob.blocks,
             engine.ctx.block_poses()[ids][:, cols],
             engine.ctx.sizes[ids][:, cols],
+            goal=list(prob.goal),
+            push_clear_margin=args.push_clear_margin,
+            push_path_clear_margin=args.push_path_clear_margin,
         )
 
     def programs_fn(env_ids: list[int], reset_state_ids: list[int]) -> list[Program | None]:
@@ -479,9 +820,39 @@ def main() -> int:
         "place_on": Place("on"),
         "place_table": Place("table"),
         "place_side": Place("side"),
-        "flip": Flip(profile=args.profile),
+        "flip": Flip(),
         "rotate": Rotate(),
     }
+    timing = SkillTiming(
+        free_max_accel=args.skill_free_max_accel,
+        free_max_vel=args.skill_free_max_vel,
+        grasp_close_lead=args.grasp_close_lead,
+        grasp_close_ticks=args.grasp_close_ticks,
+        gripper_while_moving=args.gripper_while_moving,
+        flip_close_while_moving=args.flip_close_while_moving,
+        pregrasp_height=args.pregrasp_height,
+        release_fraction=args.release_fraction,
+    )
+    for sk in skills.values():
+        sk.timing = timing
+    rl_skills = [n for n in args.rl_skills.split(",") if n]
+    from toyblocks.vecgen.skills.push_align import build_push_align
+
+    skills["push_align"] = build_push_align(sim, rl=False)
+    if rl_skills:
+        from toyblocks.vecgen.skills.rl import FlipRL, RotateRL, configure_checkpoint_dir
+
+        configure_checkpoint_dir(Path(args.domain).parent)
+        rl_classes = {"flip": FlipRL, "rotate": RotateRL}
+        if len(args.rl_handoff_ticks) > 2:
+            raise SystemExit("--rl-handoff-ticks takes N or LO HI")
+        handoff = (args.rl_handoff_ticks[0], args.rl_handoff_ticks[-1])
+        for n in rl_skills:
+            if n == "push_align":
+                skills[n] = build_push_align(sim, rl=True, ckpts=tuple(args.push_align_ckpts))
+                continue
+            skills[n] = rl_classes[n](sim, handoff_ticks=handoff)
+        log.info("RL skills: %s (handoff ticks %s)", rl_skills, handoff)
     if args.reset_state_ids is not None:
         args.reset_states_once = True
         keep = set(args.reset_state_ids)
@@ -494,8 +865,10 @@ def main() -> int:
         log.info("running reset states %s once each", sorted(keep))
     cfg = EngineConfig(
         max_attempts=args.max_attempts,
+        disturb_replan=not args.no_disturb_replan,
+        fail_on_disturbance=args.fail_on_disturbance,
         target_ff=not args.no_ff,
-        friction_comp=args.friction_comp,
+        friction_comp=not args.no_friction_comp,
         profile=args.profile,
         async_workers=args.async_workers,
         plan_gather_ticks=args.plan_gather_ticks,
@@ -506,6 +879,20 @@ def main() -> int:
         reset_states_once=args.reset_states_once,
         async_plans=not args.sync_plans,
         async_programs=not args.sync_programs,
+        interp_speed=args.interp_speed,
+        gripper_ticks_scale=args.gripper_ticks_scale,
+        hold_scale=args.hold_scale,
+        rows_speed=args.rows_speed,
+        interp_profile=args.interp_profile,
+        interp_max_accel=args.interp_max_accel,
+        interp_max_vel=args.interp_max_vel,
+        rows_ff=args.rows_ff,
+        fr3_margin=args.fr3_limits,
+        fr3_time_optimal=args.fr3_time_optimal,
+        fr3_velocity_box=args.fr3_velocity_box,
+        track_stats=args.motion_stats is not None,
+        carry_j7_max_vel=args.carry_j7_max_vel,
+        carry_j7_max_accel=args.carry_j7_max_accel,
     )
     recorder = None
     if args.record:
@@ -524,13 +911,19 @@ def main() -> int:
             else lambda rid: goal_block[problem_for(rid).name],
             episode_of_reset_state=episode_of_rid.__getitem__ if episode_of_rid else None,
             record_videos=args.record_videos,
-            # Source files copied into meta/extra/ and checksummed in provenance.json.
-            provenance={
-                "domain_pddl": args.domain,
-                "ll_env_directory": args.env_path,
-            },
         )
         log.info("recording to %s", args.record)
+    elif args.video:
+        from toyblocks.vecgen.video import VideoRecorder
+
+        recorder = VideoRecorder(
+            sim,
+            args.video,
+            list(range(min(args.video_envs, args.num_envs))),
+            tuple(args.video_cameras),
+            scale=args.video_scale,
+        )
+        log.info("writing debug videos of envs 0-%d to %s", args.video_envs - 1, args.video)
 
     def replan_fn(env_id: int) -> Program | None:
         ids = torch.tensor([env_id], device=dev)
@@ -544,6 +937,11 @@ def main() -> int:
             engine.ctx.table_pose()[ids][0],
         )
         facts = facts + _derived(prob, ids)[0]
+        # blocks pushed flush this episode stay put: no flip / rotate even if the pair drifted
+        for b in sorted(engine.states[env_id].aligned):
+            facts.append(Fact("cant_rotate", (b,)))
+            facts += [Fact("cant_flip", (b, d)) for d in FLIP_DIRS]
+        facts = list(dict.fromkeys(facts))
         res = run_ff(ff_domain, render_problem(prob, facts))
         if not res.ok:
             log.info("env %d: FF re-plan failed: %s", env_id, res.error[:200])
@@ -572,6 +970,15 @@ def main() -> int:
     )
     engine.ctx.problem_goal = list(problem.goal)
     engine.ctx.problem_goals = {name: list(pr.goal) for name, pr in problems.items()}
+
+    def push_blockers(env_id: int) -> list[str]:
+        """The blocks FF would clear from env ``env_id``'s push paths now (live ``in_push_path``)."""
+        st_prog = engine.states[env_id].program
+        prob = problems.get(st_prog.problem_id, problem) if st_prog is not None else problem
+        facts = _derived(prob, torch.tensor([env_id], device=dev))[0]
+        return [f.args[0] for f in facts if f.pred == "in_push_path"]
+
+    skills["push_align"].blockers_fn = push_blockers  # type: ignore[attr-defined]
     t0 = time.time()
     if args.profile_out:
         import cProfile
@@ -618,6 +1025,55 @@ def main() -> int:
         f"ms_per_tick={1000 * wall / max(1, engine.ticks):.1f} reasons={reasons}",
         flush=True,
     )
+    if args.motion_stats and engine.motion_stats is not None:
+        ok_ticks = [r.ticks for r in records if r.success]
+        Path(args.motion_stats).write_text(
+            json.dumps(
+                {
+                    "knobs": {
+                        k: getattr(args, k)
+                        for k in (
+                            "plan_max_accel",
+                            "plan_jerk_scale",
+                            "plan_velocity_scale",
+                            "interp_speed",
+                            "gripper_ticks_scale",
+                            "hold_scale",
+                            "rows_speed",
+                            "interp_profile",
+                            "interp_max_accel",
+                            "interp_max_vel",
+                            "rows_ff",
+                            "rl_skills",
+                            "skill_free_max_accel",
+                            "skill_free_max_vel",
+                            "grasp_close_lead",
+                            "grasp_close_ticks",
+                            "gripper_while_moving",
+                            "flip_close_while_moving",
+                            "fr3_limits",
+                            "fr3_time_optimal",
+                            "fr3_velocity_box",
+                            "keep_sim_velocity_limits",
+                            "pregrasp_height",
+                            "release_fraction",
+                            "profile",
+                        )
+                    },
+                    "episodes": len(records),
+                    "success": n_ok,
+                    "failure_reasons": reasons,
+                    "wall_s": wall,
+                    "ticks": engine.ticks,
+                    "episode_s_success": {
+                        "mean": TICK_DT * sum(ok_ticks) / max(1, len(ok_ticks)),
+                        "values": [TICK_DT * t for t in ok_ticks],
+                    },
+                    "segments": engine.motion_stats.summary(TICK_DT),
+                },
+                indent=1,
+            )
+        )
     if args.record and args.mark_complete:
         out = Path(args.record)
         out.mkdir(parents=True, exist_ok=True)
@@ -675,7 +1131,14 @@ def _run_play(
             return [[] for _ in range(int(ids.numel()))]
         ctx = engine_ref[0].ctx
         cols = torch.tensor([ctx.block_index[b] for b in prob.blocks], device=ids.device)
-        return derived_facts(prob.blocks, ctx.block_poses()[ids][:, cols], ctx.sizes[ids][:, cols])
+        return derived_facts(
+            prob.blocks,
+            ctx.block_poses()[ids][:, cols],
+            ctx.sizes[ids][:, cols],
+            goal=list(prob.goal),
+            push_clear_margin=args.push_clear_margin,
+            push_path_clear_margin=args.push_path_clear_margin,
+        )
 
     if args.dfa_spec:
         from toyblocks.playdata.dfa import DFAGoalPolicy, glyph_of, load_dfa_spec
@@ -795,15 +1258,7 @@ def _run_play(
 
 
 if __name__ == "__main__":
-    # Isaac's exit hook swallows the interpreter's own non-zero status, so an uncaught
-    # exception would end the process with 0 and the job would be reported as a success.
-    try:
-        rc = main()
-    except BaseException:
-        # Exit straight from here: simulation_app.close() terminates the process itself with
-        # status 0, so going on to the orderly shutdown below would report this as a success.
-        traceback.print_exc()
-        os._exit(1)
+    rc = main()
     # simulation_app.close() can hang in headless runs; give it a moment, then exit hard.
     import threading
 

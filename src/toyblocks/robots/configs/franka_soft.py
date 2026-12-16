@@ -70,13 +70,13 @@ class FrankaRobotiqGripperSoftCfg(BaseRobotCfg):
     cameras = {
         "gripper_camera": TiledCameraCfg(
             prim_path="{ENV_REGEX_NS}/Robot/panda/robotiq_arg2f_base_link/GripperCamera",
-            update_period=0.04,
+            update_period=0.0,  # every render; 0.04 skipped every other frame (float32 clock)
             height=360,
             width=640,
             data_types=[
                 "rgb",
                 "distance_to_image_plane",
-                "instance_segmentation_fast",
+                "instance_id_segmentation_fast",
                 "semantic_segmentation",
             ],
             spawn=sim_utils.PinholeCameraCfg(

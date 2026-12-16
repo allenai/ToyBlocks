@@ -15,7 +15,7 @@ dataset's recorded ``scene_id``; see ``_apply_table_height``). An optional
 ``BaseEnvCfg.eval_table_z_offset`` (world Z, metres) is applied after that and
 shifts block local Z by the same amount so blocks stay on the table,
 ``camera_intrinsics`` (per-camera first-frame K; applied per env so
-randomized-camera renders keep the matching lens),
+randomized-camera rerenders keep the matching lens),
 and ``pddl_problem_file`` (path to a full PDDL problem; read by
 :class:`toyblocks.eval.oracle.OracleHLController` when ``--use_oracle`` is set,
 overriding the run-wide ``--pddl_problem_file``).  Unknown keys are ignored by
@@ -33,10 +33,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 import requests
 import torch
+
+from toyblocks.vecgen.math import wxyz_to_xyzw, xyzw_to_wxyz
 
 if TYPE_CHECKING:
     from toyblocks.tasks.base_env import BaseEnv
@@ -137,7 +139,7 @@ def apply_setup(
     ep_id = setup.get("episode_id", "<unknown>")
 
     robot = base_env.robot.articulation
-    num_joints = robot.data.joint_pos.shape[1]
+    num_joints = robot.data.joint_pos.torch.shape[1]
 
     # VERBOSE-QUEUE: dump the requested setup so the diff later is obvious.
     logger.debug(
@@ -146,7 +148,7 @@ def apply_setup(
         len(base_env.scene.rigid_objects),
     )
 
-    full_joint_pos = robot.data.joint_pos[env_idx].clone().unsqueeze(0)
+    full_joint_pos = robot.data.joint_pos.torch[env_idx].clone().unsqueeze(0)
     pre_joint_pos = full_joint_pos.clone()
 
     if "robot_joint_positions" in setup:
@@ -162,7 +164,7 @@ def apply_setup(
             env_idx, jp.tolist(), jp.numel(), num_joints,
         )
 
-    # TODO - hardcoded 7-DOF; derive from env config
+    # TODO: hardcoded 7-DOF; derive from env config
     if "robot_gripper_position" in setup:
         if num_joints <= 7:
             raise ValueError(
@@ -170,7 +172,10 @@ def apply_setup(
                 f"but the robot has only {num_joints} joints (no gripper joint at index 7). "
                 f"Either drop the gripper field from the dataset or use a robot with a gripper."
             )
-        full_joint_pos[:, 7] = float(setup["robot_gripper_position"])
+        # Isaac Lab 3 joint order: finger_joint is not index 7 (it is after the arm and some
+        # passive robotiq joints)
+        gripper_ids = getattr(base_env, "_gripper_single_joint_ids", [7])
+        full_joint_pos[:, gripper_ids[0]] = float(setup["robot_gripper_position"])
         logger.debug(
             "  env=%d gripper override -> %.4f", env_idx, float(setup["robot_gripper_position"]),
         )
@@ -182,14 +187,20 @@ def apply_setup(
         n_arm = min(jv.numel(), 7, num_joints)
         joint_vel[:, :n_arm] = jv[:n_arm]
         logger.debug("  env=%d joint velocity override jv=%s", env_idx, jv[:n_arm].tolist())
-    robot.write_joint_state_to_sim(full_joint_pos, joint_vel, env_ids=env_ids)
-    robot.set_joint_position_target(full_joint_pos, env_ids=env_ids)
+    joint_pos_target = full_joint_pos.clone()
+    mimic_ids = getattr(base_env, "_gripper_mimic_joint_ids", None)
+    if mimic_ids:
+        # start the passive robotiq joints at finger_joint's angle (as BaseEnv._reset_idx does)
+        # so the mimic coupling does not snap on the first step
+        full_joint_pos[:, mimic_ids] = full_joint_pos[:, base_env._gripper_single_joint_ids]
+    robot.write_joint_state_to_sim_index(position=full_joint_pos, velocity=joint_vel, env_ids=env_ids)
+    robot.set_joint_position_target_index(target=joint_pos_target, env_ids=env_ids)
     # The velocity *target* stays zero: the controller holds the restored pose
     # while the written state carries the recorded motion.
-    robot.set_joint_velocity_target(torch.zeros_like(full_joint_pos), env_ids=env_ids)
+    robot.set_joint_velocity_target_index(target=torch.zeros_like(full_joint_pos), env_ids=env_ids)
 
     # VERBOSE-QUEUE: write_*_to_sim updates the buffer synchronously; diff should be ~0.
-    immediate_jp = robot.data.joint_pos[env_idx].clone()
+    immediate_jp = robot.data.joint_pos.torch[env_idx].clone()
     write_diff = (immediate_jp.unsqueeze(0) - full_joint_pos).abs().max().item()
     if write_diff > 1e-5:
         logger.warning(
@@ -227,13 +238,13 @@ def apply_setup(
             local_pos[0, 2] += table_z_extra
         world_pos = local_pos + base_env.scene.env_origins[env_idx]
         quat = torch.tensor(obj_data["quaternion"], device=device, dtype=torch.float32).unsqueeze(0)
-        root_pose = torch.cat([world_pos, quat], dim=-1)
-        obj.write_root_pose_to_sim(root_pose, env_ids=env_ids)
-        obj.write_root_velocity_to_sim(torch.zeros(1, 6, device=device), env_ids=env_ids)
+        root_pose = torch.cat([world_pos, wxyz_to_xyzw(quat)], dim=-1)  # sim quats are xyzw
+        obj.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
+        obj.write_root_velocity_to_sim_index(root_velocity=torch.zeros(1, 6, device=device), env_ids=env_ids)
 
         # VERBOSE-QUEUE: per-object write check (local frame for readability).
-        actual_local = (obj.data.root_pos_w[env_idx] - base_env.scene.env_origins[env_idx]).clone()
-        actual_quat = obj.data.root_quat_w[env_idx].clone()
+        actual_local = (obj.data.root_pos_w.torch[env_idx] - base_env.scene.env_origins[env_idx]).clone()
+        actual_quat = xyzw_to_wxyz(obj.data.root_quat_w.torch[env_idx].clone())
         pos_diff = (actual_local - local_pos[0]).abs().max().item()
         quat_diff = _quat_distance(actual_quat, quat[0])
         logger.debug(
@@ -266,7 +277,7 @@ def apply_setup(
             apply_camera_intrinsics_for_env(base_env, env_idx, camera_intrinsics)
 
     # Recorded camera pose + appearance (--use_render_params). USD writes only:
-    # the reset path renders afterwards (num_renders_on_reset). In wave mode the
+    # the reset path renders afterwards (num_rerenders_on_reset). In wave mode the
     # record waits for the wave release, and with several envs the scene-global
     # lighting is left alone so a reset cannot relight envs mid-episode.
     render_replay = getattr(base_env, "render_replay", None)
@@ -281,7 +292,7 @@ def apply_setup(
 
 # Attribute on ``base_env``: env index -> {"glyphs": blocks whose glyph was changed,
 # "colors": {cuboid: authored inputs:diffuseColor}} for every block a glyph/colour
-# render's identity was painted on, so a later episode can restore the rest.
+# rerender's identity was painted on, so a later episode can restore the rest.
 _BLOCK_IDENTITY_ATTR = "_block_identity_painted"
 # Attribute on ``base_env``: the generated env's ``block_specs`` (read once).
 _BLOCK_SPECS_ATTR = "_block_identity_block_specs"
@@ -409,12 +420,12 @@ def _apply_eval_table_z_offset(base_env, env_idx: int, env_ids, device) -> float
     if _TABLE_OBJ_NAME not in base_env.scene.rigid_objects:
         return dz
     table = base_env.scene.rigid_objects[_TABLE_OBJ_NAME]
-    pose = table.data.root_pose_w[env_idx].clone().unsqueeze(0)
+    pose = table.data.root_pose_w.torch[env_idx].clone().unsqueeze(0)
     before_z = float(pose[0, 2].item())
     pose[0, 2] += dz
     _record_expected_table_z(base_env, env_idx, float(pose[0, 2].item()))
-    table.write_root_pose_to_sim(pose, env_ids=env_ids)
-    table.write_root_velocity_to_sim(torch.zeros(1, 6, device=device), env_ids=env_ids)
+    table.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
+    table.write_root_velocity_to_sim_index(root_velocity=torch.zeros(1, 6, device=device), env_ids=env_ids)
     logger.debug(
         "  env=%d eval_table_z_offset=%+.4f applied to %r (z %.4f -> %.4f)",
         env_idx,
@@ -437,6 +448,21 @@ _TABLE_OBJ_NAMES = frozenset((_TABLE_OBJ_NAME, "table"))
 # base and the workspace table's underside.
 _BLOCK_GRAVEYARD_LOCAL_Z = -5.0
 _BLOCK_GRAVEYARD_Y_STRIDE = 0.1
+# Isaac Lab 3 / Newton: the ground plane is a half-space, so a body below it is launched out
+# (~4 km/s on the first step). There the graveyard rests on the ground instead, behind the robot
+# base (the table hides it from the front camera): x is this, z the ground + this clearance.
+_NEWTON_GRAVEYARD_LOCAL_X = -1.0
+_NEWTON_GRAVEYARD_CLEARANCE = 0.04
+
+
+def _graveyard_xz(base_env: "BaseEnv", x: float) -> tuple[float, float]:
+    """Env-local (x, z) of the block graveyard: ``(x, -5 m)``, or on the ground plane behind
+    the robot under Newton."""
+    if not getattr(base_env, "_is_newton", False):
+        return x, _BLOCK_GRAVEYARD_LOCAL_Z
+    ground = getattr(base_env.cfg.scene, "ground", None)
+    ground_z = float(ground.init_state.pos[2]) if ground is not None else -1.05
+    return _NEWTON_GRAVEYARD_LOCAL_X - x, ground_z + _NEWTON_GRAVEYARD_CLEARANCE
 
 
 def _park_unused_blocks(
@@ -460,18 +486,19 @@ def _park_unused_blocks(
     parked = 0
     origin = base_env.scene.env_origins[env_idx]
     zero_vel = torch.zeros(1, 6, device=device)
-    quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]], device=device, dtype=torch.float32)
+    quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=device, dtype=torch.float32)  # sim xyzw identity
     for obj_name, obj in base_env.scene.rigid_objects.items():
         if obj_name in _TABLE_OBJ_NAMES or obj_name in active_names:
             continue
+        gx, gz = _graveyard_xz(base_env, 0.0)
         local_pos = torch.tensor(
-            [0.0, float(parked) * _BLOCK_GRAVEYARD_Y_STRIDE, _BLOCK_GRAVEYARD_LOCAL_Z],
+            [gx, float(parked) * _BLOCK_GRAVEYARD_Y_STRIDE, gz],
             device=device, dtype=torch.float32,
         )
         world_pos = (local_pos + origin).unsqueeze(0)
         root_pose = torch.cat([world_pos, quat], dim=-1)
-        obj.write_root_pose_to_sim(root_pose, env_ids=env_ids)
-        obj.write_root_velocity_to_sim(zero_vel, env_ids=env_ids)
+        obj.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
+        obj.write_root_velocity_to_sim_index(root_velocity=zero_vel, env_ids=env_ids)
         parked += 1
     if parked:
         logger.debug(
@@ -505,7 +532,7 @@ def park_placed_blocks(base_env: BaseEnv) -> None:
         return
     device = base_env.device
     zero_vel = torch.zeros(1, 6, device=device)
-    quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]], device=device, dtype=torch.float32)
+    quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=device, dtype=torch.float32)  # sim xyzw identity
     parked: dict[int, list[tuple[str, torch.Tensor]]] = {}
     for env_idx, names in pending.items():
         env_ids = torch.tensor([env_idx], device=device, dtype=torch.int64)
@@ -513,19 +540,20 @@ def park_placed_blocks(base_env: BaseEnv) -> None:
         parked[env_idx] = []
         for slot, obj_name in enumerate(names):
             obj = base_env.scene.rigid_objects[obj_name]
-            parked[env_idx].append((obj_name, obj.data.root_pose_w[env_idx].clone().unsqueeze(0)))
+            parked[env_idx].append((obj_name, obj.data.root_pose_w.torch[env_idx].clone().unsqueeze(0)))
+            gx, gz = _graveyard_xz(base_env, _PLACED_BLOCK_GRAVEYARD_LOCAL_X)
             local_pos = torch.tensor(
                 [
-                    _PLACED_BLOCK_GRAVEYARD_LOCAL_X,
+                    gx,
                     float(slot) * _BLOCK_GRAVEYARD_Y_STRIDE,
-                    _BLOCK_GRAVEYARD_LOCAL_Z,
+                    gz,
                 ],
                 device=device,
                 dtype=torch.float32,
             )
             root_pose = torch.cat([(local_pos + origin).unsqueeze(0), quat], dim=-1)
-            obj.write_root_pose_to_sim(root_pose, env_ids=env_ids)
-            obj.write_root_velocity_to_sim(zero_vel, env_ids=env_ids)
+            obj.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
+            obj.write_root_velocity_to_sim_index(root_velocity=zero_vel, env_ids=env_ids)
     setattr(base_env, _PENDING_PARK_ATTR, {})
     setattr(base_env, _PARKED_ATTR, parked)
 
@@ -541,8 +569,8 @@ def restore_placed_blocks(base_env: BaseEnv) -> None:
         env_ids = torch.tensor([env_idx], device=device, dtype=torch.int64)
         for obj_name, root_pose in poses:
             obj = base_env.scene.rigid_objects[obj_name]
-            obj.write_root_pose_to_sim(root_pose, env_ids=env_ids)
-            obj.write_root_velocity_to_sim(zero_vel, env_ids=env_ids)
+            obj.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
+            obj.write_root_velocity_to_sim_index(root_velocity=zero_vel, env_ids=env_ids)
     setattr(base_env, _PARKED_ATTR, {})
 
 
@@ -619,6 +647,7 @@ def _apply_recorded_friction(base_env, env_idx: int, env_ids, setup: dict, ep_id
             dynamic = min(static, float(block_friction[1]))
             restitution = float(block_friction[2]) if len(block_friction) > 2 else 0.0
         set_rigid_body_friction(
+            base_env,
             asset=obj,
             static_friction=static,
             dynamic_friction=dynamic,
@@ -658,7 +687,7 @@ def _apply_table_height(base_env, env_idx, env_ids, setup: dict, device, ep_id) 
 
     If the scene spawns a ``workspace_table`` but the setup carries neither,
     this raises — eval will not guess the table height from block positions
-    (no weird fallbacks). See docs/source/user_guide/workflows/evals/launch_eval.md "Dataset scene provenance".
+    (no weird fallbacks). See docs/eval_pipeline.md "Dataset scene provenance".
     """
     if _TABLE_OBJ_NAME not in base_env.scene.rigid_objects:
         # No table to place. Only an error if the dataset expected one.
@@ -679,14 +708,14 @@ def _apply_table_height(base_env, env_idx, env_ids, setup: dict, device, ep_id) 
         world_pos = local_pos + origin
         quat = torch.tensor(table_pose["quaternion"], device=device, dtype=torch.float32).unsqueeze(0)
         _record_expected_table_z(base_env, env_idx, float(world_pos[0, 2].item()))
-        table.write_root_pose_to_sim(torch.cat([world_pos, quat], dim=-1), env_ids=env_ids)
-        table.write_root_velocity_to_sim(torch.zeros(1, 6, device=device), env_ids=env_ids)
+        table.write_root_pose_to_sim(torch.cat([world_pos, wxyz_to_xyzw(quat)], dim=-1), env_ids=env_ids)
+        table.write_root_velocity_to_sim_index(root_velocity=torch.zeros(1, 6, device=device), env_ids=env_ids)
         logger.debug("  env=%d table absolute local_pos=%s", env_idx, local_pos[0].tolist())
         return
 
     delta = setup.get("table_height_delta")
     if delta is not None:
-        pose = table.data.root_pose_w[env_idx].clone().unsqueeze(0)
+        pose = table.data.root_pose_w.torch[env_idx].clone().unsqueeze(0)
         before_z = float(pose[0, 2].item())
         pose[0, 2] += float(delta)
         # Record the world z this reconstruction targets so scene verification can
@@ -694,8 +723,8 @@ def _apply_table_height(base_env, env_idx, env_ids, setup: dict, device, ep_id) 
         # baseline, so without this the delta path can only be reported, never
         # checked -- and a later randomization overwriting the table would pass.
         _record_expected_table_z(base_env, env_idx, float(pose[0, 2].item()))
-        table.write_root_pose_to_sim(pose, env_ids=env_ids)
-        table.write_root_velocity_to_sim(torch.zeros(1, 6, device=device), env_ids=env_ids)
+        table.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
+        table.write_root_velocity_to_sim_index(root_velocity=torch.zeros(1, 6, device=device), env_ids=env_ids)
         # The delta is relative to the scene-preset baseline; that preset is
         # anchored by the dataset's recorded scene_id (reconcile_env_cfg_with_dataset
         # defaults the env to it and WARNs at startup on any override mismatch),
@@ -716,8 +745,26 @@ def _apply_table_height(base_env, env_idx, env_ids, setup: dict, device, ep_id) 
         f"the active scene preset spawns {_TABLE_OBJ_NAME!r}. The recorded block Z "
         "is relative to the datagen table, so eval cannot reconstruct the table "
         "height. Record table_height_delta (or an absolute object_pose.table) at "
-        "datagen, or pin scene_preset_id. See docs/source/user_guide/workflows/evals/launch_eval.md 'Dataset scene provenance'."
+        "datagen, or pin scene_preset_id. See docs/eval_pipeline.md 'Dataset scene provenance'."
     )
+
+
+def _static_friction(base_env: "BaseEnv", obj: Any) -> torch.Tensor:
+    """Per env, per shape static friction ``(num_envs, num_shapes)`` of a rigid object.
+
+    Newton has a single friction coefficient per shape (``shape_material_mu``), which the
+    recorded static friction is written to; PhysX reports it as material column 0."""
+    if getattr(base_env, "_is_newton", False):
+        import warp as wp
+
+        model = base_env.sim.physics_manager.get_model()
+        return wp.to_torch(obj.root_view.get_attribute("shape_material_mu", model)).to(base_env.device)
+    props = obj.root_physx_view.get_material_properties()
+    if not isinstance(props, torch.Tensor):  # Isaac Lab 3 PhysX views return warp arrays
+        import warp as wp
+
+        props = wp.to_torch(props)
+    return props[..., 0].to(base_env.device)
 
 
 def _quat_distance(a: torch.Tensor, b: torch.Tensor) -> float:
@@ -908,7 +955,7 @@ class EpisodeQueueClient:
             expected = torch.tensor(
                 setup["robot_joint_positions"], device=base_env.device, dtype=torch.float32,
             )
-            actual = robot.data.joint_pos[env_idx, : expected.numel()]
+            actual = robot.data.joint_pos.torch[env_idx, : expected.numel()]
             diff = (actual - expected).abs()
             worst_joint = max(worst_joint, diff.max().item())
             if diff.max().item() > tol:
@@ -919,7 +966,9 @@ class EpisodeQueueClient:
 
         if "robot_gripper_position" in setup:
             robot = base_env.robot.articulation
-            actual_g = robot.data.joint_pos[env_idx, 7].item()
+            # the joint apply_setup wrote (finger_joint is index 9 on Newton, not 7)
+            gripper_ids, _ = robot.find_joints(["finger_joint"])
+            actual_g = robot.data.joint_pos.torch[env_idx, gripper_ids[0]].item()
             diff_g = abs(float(setup["robot_gripper_position"]) - actual_g)
             worst_joint = max(worst_joint, diff_g)
             if diff_g > tol:
@@ -930,13 +979,13 @@ class EpisodeQueueClient:
             expected_local = torch.tensor(
                 obj_data["position"], device=base_env.device, dtype=torch.float32,
             )
-            actual_local = obj.data.root_pos_w[env_idx] - base_env.scene.env_origins[env_idx]
+            actual_local = obj.data.root_pos_w.torch[env_idx] - base_env.scene.env_origins[env_idx]
             pos_diff = (actual_local - expected_local).abs().max().item()
 
             expected_quat = torch.tensor(
                 obj_data["quaternion"], device=base_env.device, dtype=torch.float32,
             )
-            actual_quat = obj.data.root_quat_w[env_idx]
+            actual_quat = xyzw_to_wxyz(obj.data.root_quat_w.torch[env_idx])  # dataset is wxyz
             quat_diff = _quat_distance(actual_quat, expected_quat)
 
             obj_worst = max(pos_diff, quat_diff)
@@ -955,8 +1004,7 @@ class EpisodeQueueClient:
             expected_friction = _friction_static_from_setup(setup, obj_name)
             if expected_friction is None:
                 continue
-            materials = obj.root_physx_view.get_material_properties()
-            actual_friction = materials[env_idx, :, 0]
+            actual_friction = _static_friction(base_env, obj)[env_idx]
             friction_diff = (actual_friction - expected_friction).abs().max().item()
             if friction_diff > tol:
                 problems.append(

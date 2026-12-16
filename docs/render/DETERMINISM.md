@@ -65,8 +65,7 @@ Both callers must therefore sample the FULL episode list in one call:
 
 * **render** does this already via `--fragment_invariant` (default ON): a fragment keeps the
   whole per-problem episode list so its DR matches a single-machine run.
-* **a gym wrapper** must pass `episode_keys=` up front (see
-  `toyblocks_dagger/.../dr_wrapper.py`), after which each reset only *applies* values already
+* **a gym wrapper** must pass `episode_keys=` up front, after which each reset only *applies* values already
   drawn. Without it the wrapper warns.
 
 This is pinned as a strict `xfail` in
@@ -107,4 +106,4 @@ produces a completely different scene with no error.
 (verified live against the record), `--reproduce_placement`, episode pairing, depth encoding,
 recorded trajectory state, build args, `skip_initial_step`. The divergence is invariant across all
 of those, which points at a structural difference between the two replay loops rather than data.
-Since this tool backs the orchestrator's patch path, it matters for future runs.
+It matters for any patch rendered with this tool.

@@ -1,7 +1,6 @@
 (define (problem rotate_block_3dist)
     ; Variant of rotate_block.pddl that adds three distractor cuboids
-    ; (block_red1 / block_green / block_blue), matching the scene used to
-    ; record the apr28_rotate_3dist dataset.
+    ; (block_red1 / block_green / block_blue).
     ; Goal is unchanged from rotate_block.pddl: rotate block_r from o1 to o2.
     (:domain blocks-tamp)
     (:objects

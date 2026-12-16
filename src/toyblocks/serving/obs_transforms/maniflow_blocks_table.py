@@ -27,8 +27,8 @@ class ManiflowBlocksTableObsTransform(ManiflowObsTransform):
     19 → extended state (joint_pos + joint_vel + ee_xyz + gripper + pd_mode).
     Absent metadata defaults to 19, matching checkpoints trained with the
     ``franka_multimodal`` dataloader. Any ``include_*`` flag passed explicitly
-    overrides the inference; a flag that contradicts ``state_dim`` raises in the
-    base class.
+    (e.g. from ``--include_pd_mode``) overrides the inference; a flag that
+    contradicts ``state_dim`` raises in the base class.
     """
 
     def __init__(

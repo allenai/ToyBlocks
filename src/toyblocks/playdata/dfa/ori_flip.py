@@ -31,7 +31,9 @@ from toyblocks.playdata.symbolic_state import nearest_orientation
 from toyblocks.vecgen.symbolic.predicates import ORI_NAMES
 from toyblocks.vecgen.symbolic.predicates import ORI_QUATERNIONS as _ORI_TENSOR
 
-ORI_QUATERNIONS: dict[str, tuple[float, ...]] = {name: tuple(q) for name, q in zip(ORI_NAMES, _ORI_TENSOR.tolist())}
+ORI_QUATERNIONS: dict[str, tuple[float, ...]] = {
+    name: tuple(q) for name, q in zip(ORI_NAMES, _ORI_TENSOR.tolist())
+}
 
 # direction -> (world axis, sign of the quarter turn)
 _FLIP_AXES: dict[str, tuple[str, int]] = {

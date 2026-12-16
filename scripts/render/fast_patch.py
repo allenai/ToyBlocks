@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Close a dataset's video holes in one command: scan -> render only the holes -> apply -> re-scan.
 
-This is the completion phase without the fleet. It is what you want when a dataset is finished
-except for a handful of missing videos and you have a GPU in front of you, rather than a reason to re-run the whole render.
+It is what you want when a dataset is finished except for a handful of missing videos and you
+have a GPU in front of you.
 
 Fast by construction:
 
   * `--episodes_file` renders ONLY the listed (problem, split, episode) rows.
-  * `--no-fragment_invariant` skips the DR-alignment prefix, so the render jumps straight to the
-    missing episodes instead of replaying every episode before them. The patch's domain
-    randomization then need not match what a full replay would have drawn -- and it does not have
-    to: what must agree is the video with the camera pose recorded beside it, which it does,
-    because each episode's camera draw is derived from its own index. --verify_camera_pose checks
-    exactly that, per patched episode, before anything is written into the dataset.
+  * Correct before fast: the render keeps render.py's --fragment_invariant (the DR-alignment
+    prefix) by default. Each episode's DR draw -- camera offsets, materials, lights -- is keyed by
+    its position in the problem's episode list, not by its source index, so the patch has to
+    enumerate every episode up to the last hole to give each hole its own draw. The cost is
+    replaying those earlier episodes' waves (only the holes are recorded). `--no-fragment_invariant`
+    is the old fast mode: it prunes the list to the holes and jumps straight to them, but then a
+    hole at episode 3 is drawn as episode 0 (another camera, other materials and lights). Use it
+    only for a dataset without per-episode DR. --verify_camera_pose catches the camera part of that
+    mismatch, per patched episode, before anything is written into the dataset.
   * `--num_envs` defaults to whatever the dataset itself was rendered with (its own
     meta/render_params.json), which is both the fastest batch that fits and the faithful one.
 
@@ -21,13 +24,14 @@ the render is reaped on its LOG (`all jobs done`), never on process exit, and a 
 no new episode for --stall_timeout seconds is killed rather than left to sit.
 
 Usage:
-  python fast_patch.py --dataset data/datasets/unmerged/DS \\
-      --src data/datasets/unmerged/bigblocks_flip_a/execution \\
-      --envs_dir data/datasets/unmerged/bigblocks_flip_a/envs \\
-      --flags src/toyblocks/domain_randomization/flags/render_flags_..._nocamrand.yaml
+  python fast_patch.py --dataset data/<exp>/render \\
+      --src data/<exp>/execution \\
+      --envs_dir data/<exp>/envs \\
+      --flags src/toyblocks/domain_randomization/flags/render_flags_allrand_texcache_glyphs_trainsplit_symmetric_polyhaven.yaml
 
   --dry_run stops after the scan and prints the patch list.
 """
+
 import argparse
 import glob
 import json
@@ -37,11 +41,13 @@ import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
+from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import completion                                                      # noqa: E402
+import completion  # noqa: E402
 
 DONE_MARKER = "all jobs done"
 
@@ -52,13 +58,18 @@ def log(msg: str) -> None:
 
 def items_for(dataset: str, problems=None):
     """One item per problem present in the dataset, which is all the scans need."""
-    names = sorted(os.path.basename(p) for p in glob.glob(os.path.join(dataset, "problem_*"))
-                   if os.path.isdir(p))
+    names = sorted(
+        os.path.basename(p)
+        for p in glob.glob(os.path.join(dataset, "problem_*"))
+        if os.path.isdir(p)
+    )
     if problems:
         want = set(problems)
         names = [n for n in names if n in want]
-    return [{"fragment_id": f"frag_{i:03d}", "problems": [n], "episode_offset": 0,
-             "max_episodes": 0} for i, n in enumerate(names)]
+    return [
+        {"fragment_id": f"frag_{i:03d}", "problems": [n], "episode_offset": 0, "max_episodes": 0}
+        for i, n in enumerate(names)
+    ]
 
 
 def dataset_render_args(dataset: str) -> dict:
@@ -69,8 +80,9 @@ def dataset_render_args(dataset: str) -> dict:
     videos that differ from their neighbours in ways no scan can see -- a dropped sidecar flag
     leaves the patched episodes as the only ones in the dataset missing that stream.
     """
-    for rp in sorted(glob.glob(os.path.join(dataset, "problem_*", "*", "meta",
-                                            "render_params.json"))):
+    for rp in sorted(
+        glob.glob(os.path.join(dataset, "problem_*", "*", "meta", "render_params.json"))
+    ):
         try:
             with open(rp) as fh:
                 a = (json.load(fh) or {}).get("args") or {}
@@ -119,17 +131,53 @@ def reap_on_log(cmd, logfile: str, stall_timeout: int, poll: int = 15) -> str:
             proc.kill()
 
 
-def camera_pose_matches(dataset: str, patch_root: str) -> list:
+def patch_camera_args(rargs: dict[str, Any]) -> dict[str, Any]:
+    """--skip_cameras / --camera_base for the patch render, as the dataset was rendered.
+
+    Both decide which cameras exist and where they sit, so a patch that drops them renders cameras
+    the dataset does not declare (left_camera under --skip_cameras left_camera) or composes the
+    camera DR onto a different base. render_params written before these keys were recorded have
+    neither: the patch then keeps render.py's defaults, and apply_video_patch copies only the
+    video features the dataset's info.json declares.
+    """
+    return {
+        "skip_cameras": tuple(rargs.get("skip_cameras") or ()),
+        "camera_base": rargs.get("camera_base") or None,
+    }
+
+
+def read_parquet_columns(path: str, columns: Sequence[str]) -> Any:
+    """The named columns of one parquet file as a DataFrame, absent ones left out.
+
+    LeRobot column names are dotted (observation.camera_pose.camera:front_camera). pyarrow matches
+    such a name exactly when the file has it, but resolves a name the file LACKS as a nested field
+    path (observation -> camera_pose -> camera:left_camera) and raises ArrowInvalid, so asking for
+    a camera only one side rendered made every comparison fail. Select from the file's own schema
+    instead.
+    """
+    import pyarrow.parquet as pq
+
+    names = set(pq.read_schema(path).names)
+    return pq.read_table(path, columns=[c for c in columns if c in names]).to_pandas()
+
+
+def camera_pose_matches(dataset: str, patch_root: str) -> list[str]:
     """Every patched episode whose camera pose disagrees with the row already in the dataset.
 
-    A patch replaces pixels but not the parquet, so the videos must have been rendered from the
-    camera the dataset already claims -- otherwise the patched episodes quietly stop matching their
-    own observation.camera_pose.* and no completeness check would ever notice. Empty list = safe.
+    apply_video_patch rewrites the patched episodes' camera intrinsics / pose columns from the
+    patch, but nothing else in their rows, so the pose is the check that the patch replayed the
+    episode's OWN DR draw: a different camera pose means a different draw, and the materials and
+    lights in the new video then differ from what the dataset recorded too. Empty list = safe.
+
+    The dataset's own camera_pose columns are the ones compared. A camera the patch rendered but
+    the dataset never had is not compared (its videos are not applied either); a dataset camera
+    the patch did not render is reported.
     """
     import numpy as np
     import pandas as pd
+    import pyarrow.parquet as pq
 
-    bad = []
+    bad: list[str] = []
     for pdir in sorted(glob.glob(os.path.join(patch_root, "problem_*"))):
         problem = os.path.basename(pdir)
         for split in completion.SPLITS:
@@ -140,16 +188,21 @@ def camera_pose_matches(dataset: str, patch_root: str) -> list:
                 with open(rp) as fh:
                     eps = (json.load(fh) or {}).get("episodes") or []
                 pf = sorted(glob.glob(os.path.join(pdir, split, "data", "*", "*.parquet")))
-                tf = sorted(glob.glob(os.path.join(dataset, problem, split, "data", "*",
-                                                   "*.parquet")))
+                tf = sorted(
+                    glob.glob(os.path.join(dataset, problem, split, "data", "*", "*.parquet"))
+                )
                 if not pf or not tf:
                     continue
-                cols = [c for c in pd.read_parquet(pf[0]).columns if "camera_pose" in c]
+                cols = sorted(c for c in pq.read_schema(tf[0]).names if "camera_pose" in c)
                 if not cols:
                     continue
-                dp = pd.concat([pd.read_parquet(f, columns=["episode_index"] + cols) for f in pf])
-                dt = pd.concat([pd.read_parquet(f, columns=["episode_index"] + cols) for f in tf])
-            except Exception as e:                                     # noqa: BLE001
+                unrendered = sorted(set(cols) - set(pq.read_schema(pf[0]).names))
+                if unrendered:
+                    bad.append(f"{problem}/{split}: patch has no {unrendered}")
+                    continue
+                dp = pd.concat([read_parquet_columns(f, ["episode_index"] + cols) for f in pf])
+                dt = pd.concat([read_parquet_columns(f, ["episode_index"] + cols) for f in tf])
+            except Exception as e:  # noqa: BLE001
                 bad.append(f"{problem}/{split}: could not compare ({type(e).__name__}: {e})")
                 continue
             for ep in eps:
@@ -171,28 +224,57 @@ def camera_pose_matches(dataset: str, patch_root: str) -> list:
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("--dataset", required=True, help="dataset root holding problem_*/")
     p.add_argument("--src", required=True, help="source execution dataset")
     p.add_argument("--envs_dir", default=None)
-    p.add_argument("--flags", default=None,
-                   help="DR yaml. Defaults to the one recorded in the dataset's render_params.")
+    p.add_argument(
+        "--flags",
+        default=None,
+        help="DR yaml. Defaults to the one recorded in the dataset's render_params.",
+    )
     p.add_argument("--problems", nargs="*", default=None, help="limit the scan to these problems")
-    p.add_argument("--num_envs", type=int, default=None,
-                   help="default: whatever the dataset was rendered with")
+    p.add_argument(
+        "--num_envs", type=int, default=None, help="default: whatever the dataset was rendered with"
+    )
     p.add_argument("--rounds", type=int, default=2, help="patch attempts before giving up")
     p.add_argument("--work_dir", default=None, help="default: <dataset>/_patch")
     p.add_argument("--python", default=sys.executable)
-    p.add_argument("--dr_seeding", default=None, choices=["stream", "indexed", "hash"],
-                   help="default: the mode recorded in the dataset's own render_params.json. A "
-                        "patch drawn with a different mode redraws the episode, and under camera "
-                        "randomization the new video then disagrees with the pose in the parquet.")
-    p.add_argument("--stall_timeout", type=int, default=900,
-                   help="kill a render that writes no new episode for this long")
-    p.add_argument("--verify_camera_pose", default=True, action=argparse.BooleanOptionalAction,
-                   help="refuse to apply a patch whose camera poses disagree with the parquet")
-    p.add_argument("--dry_run", action="store_true", help="scan and print the patch list, then stop")
+    p.add_argument(
+        "--dr_seeding",
+        default=None,
+        choices=["stream", "indexed", "hash"],
+        help="default: the mode recorded in the dataset's own render_params.json. A "
+        "patch drawn with a different mode redraws the episode, and under camera "
+        "randomization the new video then disagrees with the pose in the parquet.",
+    )
+    p.add_argument(
+        "--stall_timeout",
+        type=int,
+        default=900,
+        help="kill a render that writes no new episode for this long",
+    )
+    p.add_argument(
+        "--verify_camera_pose",
+        default=True,
+        action=argparse.BooleanOptionalAction,
+        help="refuse to apply a patch whose camera poses disagree with the parquet",
+    )
+    p.add_argument(
+        "--fragment_invariant",
+        default=True,
+        action=argparse.BooleanOptionalAction,
+        help="render the patch with the DR-alignment prefix (default), so each hole "
+        "gets its own episode's DR draw; costs replaying the episodes before the "
+        "last hole. --no-fragment_invariant renders only the holes (faster) but "
+        "redraws their per-episode DR -- camera, materials, lights -- so use it "
+        "only for a dataset without per-episode DR",
+    )
+    p.add_argument(
+        "--dry_run", action="store_true", help="scan and print the patch list, then stop"
+    )
     args = p.parse_args()
 
     dataset = os.path.abspath(args.dataset)
@@ -214,13 +296,17 @@ def main() -> int:
         log(f"ERROR: no usable --flags (dataset recorded {rargs.get('flags_file')!r})")
         return 2
     seeding = args.dr_seeding or rargs.get("dr_seeding")
-    log(f"{len(items)} problem(s) | num_envs={num_envs} | flags={os.path.basename(flags)} "
-        f"| dr_seeding={seeding or '(render default)'}")
+    log(
+        f"{len(items)} problem(s) | num_envs={num_envs} | flags={os.path.basename(flags)} "
+        f"| dr_seeding={seeding or '(render default)'}"
+    )
 
     absent = completion.scan_missing_problems(dataset, items)
     if absent:
-        log(f"WARNING {len(absent)} problem(s) produced NOTHING and cannot be patched (there are "
-            f"no episodes to enumerate); they need a full render: {absent[:5]}")
+        log(
+            f"WARNING {len(absent)} problem(s) produced NOTHING and cannot be patched (there are "
+            f"no episodes to enumerate); they need a full re-render: {absent[:5]}"
+        )
 
     for rnd in range(1, max(1, args.rounds) + 1):
         holes = completion.scan_missing_videos(dataset, items)
@@ -241,11 +327,21 @@ def main() -> int:
 
         patch_root = os.path.join(work, f"render-r{rnd}")
         cmd = completion.render_command(
-            {"fragment_id": f"fast_patch_r{rnd}", "problems": probs,
-             "episode_offset": 0, "max_episodes": 0},
-            python=args.python, script=os.path.join(HERE, "render.py"),
-            src=args.src, envs_dir=args.envs_dir, out_root=patch_root, flags=flags,
-            n=1, num_envs=num_envs, assets_paths=[],
+            {
+                "fragment_id": f"fast_patch_r{rnd}",
+                "problems": probs,
+                "episode_offset": 0,
+                "max_episodes": 0,
+            },
+            python=args.python,
+            script=os.path.join(HERE, "render.py"),
+            src=args.src,
+            envs_dir=args.envs_dir,
+            out_root=patch_root,
+            flags=flags,
+            n=1,
+            num_envs=num_envs,
+            assets_paths=[],
             env_spacing=rargs.get("env_spacing", 60),
             rtx_warmup_frames=int(rargs.get("rtx_warmup_frames") or 16),
             depth_codec=rargs.get("depth_codec", "hevc"),
@@ -260,12 +356,13 @@ def main() -> int:
             # Recorded only by runs that set them; older render_params keep the old argv.
             render_scale=(float(rargs["render_scale"]) if rargs.get("render_scale") else None),
             skip_depth=bool(rargs.get("skip_depth")),
-            skip_cameras=tuple(rargs.get("skip_cameras") or ()),
+            **patch_camera_args(rargs),
             dr_seeding=args.dr_seeding or rargs.get("dr_seeding"),
-            episodes_file=tsv, extra=("--no-fragment_invariant",))
+            episodes_file=tsv,
+            extra=(() if args.fragment_invariant else ("--no-fragment_invariant",)),
+        )
         log("render: " + " ".join(shlex.quote(c) for c in cmd[:6]) + " ...")
-        state = reap_on_log(cmd, os.path.join(work, f"render-r{rnd}.log"),
-                            args.stall_timeout)
+        state = reap_on_log(cmd, os.path.join(work, f"render-r{rnd}.log"), args.stall_timeout)
         log(f"render {state}")
         if state == "stalled":
             return 4
@@ -273,17 +370,20 @@ def main() -> int:
         if args.verify_camera_pose:
             bad = camera_pose_matches(dataset, patch_root)
             if bad:
-                log(f"REFUSING to apply: {len(bad)} patched episode(s) do not match the camera "
-                    f"pose recorded in the dataset")
+                log(
+                    f"REFUSING to apply: {len(bad)} patched episode(s) do not match the camera "
+                    f"pose recorded in the dataset"
+                )
                 for b in bad[:8]:
                     log(f"   {b}")
                 return 5
             log("camera poses match the dataset's parquet for every patched episode")
 
-
         res = completion.apply_video_patch(dataset, patch_root)
-        log(f"applied {res['videos']} video(s) for {res['episodes']} episode(s) across "
-            f"{res['problems']} problem(s)")
+        log(
+            f"applied {res['videos']} video(s) and the camera labels of {res['label_rows']} "
+            f"parquet row(s) for {res['episodes']} episode(s) across {res['problems']} problem(s)"
+        )
         for why in res["skipped"][:8]:
             log(f"  skipped: {why}")
 

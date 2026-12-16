@@ -8,13 +8,14 @@
 #     --render-pass src/toyblocks/domain_randomization/flags/render_flags_plain.yaml
 #
 # For a randomized look, add the sampled sections (sets or ranges in skybox, plus env_sphere,
-# scene_lights, materials, scenarios, randomize*) --
-# render_flags_allrand_texcache_glyphs_trainsplit_symmetric.yaml is the RI training set's.
+# scene_lights, materials, scenarios, randomize*), as
+# render_flags_allrand_texcache_glyphs_trainsplit_symmetric_facerand_polyhaven.yaml does.
 carb_settings:
   /persistent/rtx/modes/rt/enabled: true
   /persistent/rtx/modes/rt2/enabled: true
   /persistent/rtx/rendermode: RealTimePathTracing
   /rtx/rendermode: RealTimePathTracing
+# ignored on Isaac 6, which stacks the envs at 0 m (render_params records env_spacing_built)
 env_spacing: 500
 texture_cache:
   enabled: true
