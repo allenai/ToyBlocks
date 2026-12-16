@@ -82,7 +82,9 @@ EPISODE_INDICES="${EPISODE_INDICES:-}"
 # Start each queued episode after these HL actions (flip,rotate). Empty = frame 0.
 # Passed to serve_episode_queue.py only — codegen stays on frame 0.
 INIT_AFTER_HL_ACTION="${INIT_AFTER_HL_ACTION:-}"
-USD_LIBRARY="${USD_LIBRARY:-train_blocks_large}"
+# Glyph USD library for codegen. Empty: train_blocks_large_no_transparency with Newton Warp cameras,
+# train_blocks_large with CAMERA_RENDERER=isaac_rtx or a dataset that records glyph swaps.
+USD_LIBRARY="${USD_LIBRARY:-}"
 ALLOW_DUPLICATE_EPISODES="${ALLOW_DUPLICATE_EPISODES:-}"
 
 # -- Eval sizing --

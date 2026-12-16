@@ -43,8 +43,10 @@ from toyblocks.cli.base_args import BaseArgs
 from toyblocks.domain_randomization.block_variables import (
     identity_assignment,
     parse_block_variable_map,
+    parse_glyph_map,
     source_goal,
 )
+from toyblocks.tamp.blocks.glyph_blocks import eval_default_glyph_library
 from toyblocks.tamp.blocks.pddl_goal_tensor_conversions import (
     assert_goal_atoms_supported,
     filter_goal_atoms,
@@ -69,6 +71,7 @@ _COL_PDDL_GOAL = "pddl_goal"
 _COL_EPISODE_INDEX = "episode_index"
 _COL_CUBE_SCALE = "observation.state.cube_scale"
 _COL_BLOCK_VARIABLE_MAP = "block_variable_map"
+_COL_GLYPH_MAP = "glyph_map"
 
 
 @dataclass
@@ -98,7 +101,14 @@ class Args(BaseArgs):
     episode_indices: str = ""
     """Optional episode filter (e.g. '0,3,5,10-19'). When set, only goals from these episodes are codegen'd."""
     usd_library: str = ""
-    """Glyph asset library that bare glyph block names resolve against (e.g. "train_blocks_large"). Empty uses the default (train_blocks_large)."""
+    """Glyph asset library that bare glyph block names resolve against (e.g. "train_blocks_large"). Empty picks by camera renderer: train_blocks_large_no_transparency for the Newton Warp rasterizer (TOYBLOCKS_CAMERA_RENDERER unset), train_blocks_large for Isaac RTX or a dataset that records glyph swaps."""
+
+
+def _records_glyphs(bvm_col: Any, glyph_col: Any, row_idx: int) -> bool:
+    """Whether the row records painted glyphs (a glyph rerender's ``glyph_map`` / ``block_variable_map``)."""
+    bvm = parse_block_variable_map(bvm_col[row_idx].as_py()) if bvm_col is not None else {}
+    glyph_map = parse_glyph_map(glyph_col[row_idx].as_py()) if glyph_col is not None else {}
+    return bool(identity_assignment(bvm, glyph_map).glyphs)
 
 
 def _to_source_goal(bvm_col: Any, row_idx: int, goal: str) -> str:
@@ -113,8 +123,8 @@ def read_task_spec_from_dataset(
     dataset_path: Path,
     *,
     episode_indices: list[int] | None = None,
-) -> Tuple[List[str], List[str], dict, List[float]]:
-    """Return ``(block_names, goal_texts, goal_episode_counts, cube_scales)`` from the dataset.
+) -> Tuple[List[str], List[str], dict, List[float], bool]:
+    """Return ``(block_names, goal_texts, goal_episode_counts, cube_scales, records_glyphs)`` from the dataset.
 
     ``block_names`` is the sorted list of suffixes of ``observation.state.object_pose.<name>``
     columns (the same set the queue's ``apply_setup`` writes to sim per episode).
@@ -134,6 +144,9 @@ def read_task_spec_from_dataset(
     (``observation.state.cube_scale``), one per episode; empty when the dataset
     has no such column. Passed to codegen so each distinct scale gets its own
     spawn slot for exact per-episode block-size matching.
+
+    ``records_glyphs`` is True when a scanned episode records painted glyphs (a glyph
+    rerender), which only ``train_blocks_large`` blocks can show.
 
     When ``episode_indices`` is provided, only rows matching those episodes are
     scanned for goals (via pyarrow predicate pushdown). Block names always come
@@ -206,11 +219,14 @@ def read_task_spec_from_dataset(
     # Glyph/colour rerenders record goals in rendered names; the queue grades on the
     # source names (episode_dataset._row_to_setup), so compile those.
     has_block_variable_map = _COL_BLOCK_VARIABLE_MAP in first_schema
+    has_glyph_map = _COL_GLYPH_MAP in first_schema
     read_columns = [_COL_PDDL_GOAL, _COL_EPISODE_INDEX]
     if has_cube_scale:
         read_columns.append(_COL_CUBE_SCALE)
     if has_block_variable_map:
         read_columns.append(_COL_BLOCK_VARIABLE_MAP)
+    if has_glyph_map:
+        read_columns.append(_COL_GLYPH_MAP)
     filters = None
     if episode_indices is not None:
         filters = [(_COL_EPISODE_INDEX, "in", episode_indices)]
@@ -223,6 +239,7 @@ def read_task_spec_from_dataset(
     # episode that was never scanned reports as missing instead of surfacing as
     # an "empty pddl_goal" error.
     scanned_episodes: set[int] = set()
+    records_glyphs = False
     for pq_path in scan_files:
         table = pq.read_table(str(pq_path), columns=read_columns, filters=filters)
         if table.num_rows == 0:
@@ -231,6 +248,7 @@ def read_task_spec_from_dataset(
         goal_col = table.column(_COL_PDDL_GOAL)
         cube_col = table.column(_COL_CUBE_SCALE) if has_cube_scale else None
         bvm_col = table.column(_COL_BLOCK_VARIABLE_MAP) if has_block_variable_map else None
+        glyph_col = table.column(_COL_GLYPH_MAP) if has_glyph_map else None
 
         ep_col = (
             table.column(_COL_EPISODE_INDEX)
@@ -280,8 +298,10 @@ def read_task_spec_from_dataset(
                 if key in seen_episodes:
                     continue
                 seen_episodes.add(key)
+                records_glyphs = records_glyphs or _records_glyphs(bvm_col, glyph_col, row_idx)
                 v = _to_source_goal(bvm_col, row_idx, v)
             else:
+                records_glyphs = records_glyphs or _records_glyphs(bvm_col, glyph_col, row_idx)
                 v = _to_source_goal(bvm_col, row_idx, v)
                 if v in goal_counts:
                     continue
@@ -306,7 +326,7 @@ def read_task_spec_from_dataset(
     assert block_names is not None
     goal_texts = sorted(goal_counts.keys())
     cube_scales = sorted(cube_scale_by_episode.values())
-    return block_names, goal_texts, goal_counts, cube_scales
+    return block_names, goal_texts, goal_counts, cube_scales, records_glyphs
 
 
 def _is_valid_identifier(name: str) -> bool:
@@ -325,7 +345,7 @@ def generate_env_from_dataset(args: Args) -> None:
             f"[codegen] filtering to {len(ep_indices)} episode(s): {ep_indices[:10]}{'...' if len(ep_indices) > 10 else ''}"
         )
 
-    block_names, goal_texts, goal_counts, cube_scales = read_task_spec_from_dataset(
+    block_names, goal_texts, goal_counts, cube_scales, records_glyphs = read_task_spec_from_dataset(
         dataset_path, episode_indices=ep_indices,
     )
     total_episodes = sum(goal_counts.values())
@@ -391,6 +411,19 @@ def generate_env_from_dataset(args: Args) -> None:
     # per-episode via episode_queue._apply_table_height (recorded
     # table_height_delta); codegen only bakes properties that require a fresh
     # spawn (block sizes/colors, cube-scale USD prototypes).
+    usd_library: str = args.usd_library.strip()
+    if not usd_library:
+        # as toyblocks.vecgen.sim.configure_physics picks it: the PhysX backend renders with RTX
+        camera_renderer = os.environ.get("TOYBLOCKS_CAMERA_RENDERER") or (
+            "isaac_rtx" if os.environ.get("TOYBLOCKS_PHYSICS") == "physx" else None
+        )
+        usd_library = eval_default_glyph_library(camera_renderer, records_glyphs)
+        why = (
+            f"camera renderer {camera_renderer}" if camera_renderer
+            else "dataset records glyph swaps, which need the decals shader" if records_glyphs
+            else "Newton Warp cameras do not draw the decals"
+        )
+        print(f"[usd library] {usd_library} ({why}; --usd-library overrides)")
     env_info = generate_environment_code(
         domain_path=args.domain_path,
         task_name=task_slug,
@@ -401,7 +434,7 @@ def generate_env_from_dataset(args: Args) -> None:
         cube_scales=cube_scales,
         scene_preset_id=provenance["scene_preset_id"],
         robot_id=provenance["robot_id"],
-        usd_library=args.usd_library or None,
+        usd_library=usd_library,
     )
     write_env_package(env_folder, env_info=env_info, env_id=env_id)
     if args.verbose:

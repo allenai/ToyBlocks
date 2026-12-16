@@ -464,7 +464,7 @@ See [The episode queue](#the-episode-queue) for how these flags shape the queue.
 | `--init-after-hl-action` | none | Start each episode at the first frame after every instance of these high-level actions (comma or `\|` separated, e.g. `flip,rotate`; `flip` also matches `reorient`). Episodes without a match start at frame 0; episodes whose last match is their last frame are skipped. |
 | `--queue-limit` | profile | Cap the queue at N episodes. |
 | `--queue-log-level` | profile | Log level of the episode queue server. |
-| `--usd-library` | `train_blocks_large` | Glyph asset library for bare block names in task generation; `train_blocks` for legacy small-block datasets. |
+| `--usd-library` | by camera renderer | Glyph asset library for bare block names in task generation. With the Newton Warp rasterizer (the default camera renderer) it is `train_blocks_large_no_transparency`, an opaque copy of `train_blocks_large` that Warp draws correctly (Warp does not draw `train_blocks_large`'s alpha-tested decals). With `--camera-renderer isaac_rtx`, or on a dataset that records glyph swaps (their letters are painted through the decals), it is `train_blocks_large`. `train_blocks` for legacy small-block datasets. Both large sets spawn the same collider at the same block size. |
 
 ### Scale and episode budget
 
@@ -549,7 +549,7 @@ render and block-identity flags work together.
 | `--replay-gripper-close-target` | none | Override the binary gripper close target (radians). |
 | `--control-mode` | `arm_joint_gripper_position` | Absolute arm joint targets and the raw `finger_joint` gripper target, as datagen records it (`action.gripper_raw`). `arm_joint_gripper_binary` for checkpoints trained on the binary `action.gripper_position`; `evaluate.py` refuses a checkpoint whose gripper action does not match. |
 | `--reset-settle-steps` | 100 (0 under `--replay`) | Hold each env at its reset pose for this many unrecorded steps before the policy acts, so blocks settle and RTX drops the previous episode's blocks. |
-| `--camera-renderer` | camera config's own | `isaac_rtx` renders every camera with Isaac RTX instead of the Newton Warp rasterizer. |
+| `--camera-renderer` | camera config's own | `isaac_rtx` renders every camera with Isaac RTX instead of the Newton Warp rasterizer. It also switches the default `--usd-library` back to `train_blocks_large`. |
 
 ### Recording
 

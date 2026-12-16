@@ -41,9 +41,29 @@ GLYPH_LIBRARIES: tuple[str, ...] = (
 DEFAULT_GLYPH_LIBRARY = "train_blocks_large"
 
 #: Default glyph library for dataset-driven eval codegen (``run_eval_pipeline.sh``,
-#: ``launch_eval.py``). Current datagen uses AlphabetBlockLarge; pass
-#: ``--usd-library train_blocks`` for legacy small-block datasets.
+#: ``launch_eval.py``) with Isaac RTX cameras (see :func:`eval_default_glyph_library`).
+#: Current datagen uses AlphabetBlockLarge; pass ``--usd-library train_blocks`` for legacy
+#: small-block datasets.
 EVAL_DEFAULT_GLYPH_LIBRARY = "train_blocks_large"
+
+#: Glyph library for cameras rendered by the Newton Warp rasterizer (the default camera
+#: renderer). Warp does not draw ``train_blocks_large``'s alpha-tested decals, so
+#: dataset-driven eval/replay spawns this opaque copy unless the cameras use Isaac RTX.
+WARP_GLYPH_LIBRARY = "train_blocks_large_no_transparency"
+
+
+def eval_default_glyph_library(camera_renderer: str | None, records_glyphs: bool) -> str:
+    """Glyph library for a dataset-driven eval/replay package when none is given.
+
+    :data:`WARP_GLYPH_LIBRARY` when the cameras use the Newton Warp rasterizer
+    (``camera_renderer`` unset), else :data:`EVAL_DEFAULT_GLYPH_LIBRARY`. A dataset that
+    ``records_glyphs`` (a glyph rerender) also keeps :data:`EVAL_DEFAULT_GLYPH_LIBRARY`:
+    its recorded letters are painted through the decals shader, which the opaque copy
+    does not have.
+    """
+    if camera_renderer or records_glyphs:
+        return EVAL_DEFAULT_GLYPH_LIBRARY
+    return WARP_GLYPH_LIBRARY
 
 #: Glyph USD file extension per library. ``train_blocks`` ships binary ``.usd``;
 #: ``train_blocks_large`` (AlphabetBlockLarge) ships ASCII ``.usda``. Libraries

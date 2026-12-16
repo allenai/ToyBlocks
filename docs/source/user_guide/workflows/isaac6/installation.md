@@ -39,7 +39,11 @@ at runtime with NVRTC, so no local CUDA toolkit is needed.
 
 `get-toyblocks-assets` downloads the robot, block and scene assets and the Poly Haven skyboxes
 (about 2 GB in total), caches them in `~/.toyblocks` and links them into `assets/` at the root of
-the repository.
+the repository. The blocks come in two sets: `train_blocks_large`, whose letters are alpha-tested
+decals that Isaac RTX renders, and `train_blocks_large_no_transparency`, the same blocks with the
+letters baked into an opaque mesh, for the Newton Warp camera renderer, which does not draw the
+decals. Evaluation picks the set for its camera renderer (see
+[Evaluation](evaluation.md#block-assets-and-the-camera-renderer)).
 
 Always pass `--headless` to Isaac scripts on a machine without a display, including when you
 only ask for `--help`. Scripts that launch Isaac without a terminal to answer its EULA prompt

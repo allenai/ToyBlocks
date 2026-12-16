@@ -38,8 +38,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROBLEM_ID = "problem_000000"
-# Keep in sync with toyblocks.tamp.blocks.glyph_blocks.EVAL_DEFAULT_GLYPH_LIBRARY.
-DEFAULT_USD_LIBRARY = "train_blocks_large"
 
 # -- Per-policy defaults --
 
@@ -326,10 +324,12 @@ def main() -> None:
     )
     p.add_argument(
         "--usd-library",
-        default=DEFAULT_USD_LIBRARY,
-        help="Glyph asset library for bare block names in autogen codegen "
-        f"(default: {DEFAULT_USD_LIBRARY}). Passed to "
-        "generate_task_from_dataset.py; pass train_blocks for legacy "
+        default="",
+        help="Glyph asset library for bare block names in autogen codegen, passed to "
+        "generate_task_from_dataset.py. Default: train_blocks_large_no_transparency with "
+        "the Newton Warp camera renderer (the Warp rasterizer does not draw "
+        "train_blocks_large's decals), train_blocks_large with --camera-renderer isaac_rtx "
+        "or on a dataset that records glyph swaps. Pass train_blocks for legacy "
         "small-block datasets.",
     )
     p.add_argument(
