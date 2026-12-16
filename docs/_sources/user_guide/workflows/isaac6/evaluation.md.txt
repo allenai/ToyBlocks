@@ -53,6 +53,22 @@ log to Weights & Biases.
 `--stats-path`, `--config-path` and `--train-config-path` default to the files next to the
 checkpoint and the `maniflow-tb` training config.
 
+## Block assets and the camera renderer
+
+Eval cameras use the Newton Warp rasterizer unless you pass `--camera-renderer isaac_rtx`. Warp
+does not draw the alpha-tested letter decals of the `train_blocks_large` blocks, so with Warp the
+eval spawns `train_blocks_large_no_transparency`: the same blocks, with the letters baked into one
+opaque mesh. `get-toyblocks-assets` downloads both sets. Both spawn the same 4.2 cm collider
+scaled to the recorded block size, so the physics matches data generation either way.
+
+| Cameras | Default `--usd-library` |
+|---------|-------------------------|
+| Newton Warp (default) | `train_blocks_large_no_transparency` |
+| `--camera-renderer isaac_rtx`, or `TOYBLOCKS_PHYSICS=physx` | `train_blocks_large` |
+| Any renderer, on a rendered dataset that records glyph swaps | `train_blocks_large`: eval paints each episode's recorded letters through the decals, which the opaque set does not have |
+
+`--usd-library` overrides the choice.
+
 ## Molmo2 high level with ManiFlow
 
 `--policy molmo2_maniflow` (the launcher's default) serves a Molmo2 high-level model in front of
@@ -99,7 +115,7 @@ N=$(echo $IDX | tr , '\n' | wc -l)
 
 python scripts/generate_task_from_dataset.py --dataset-path $DS \
     --domain-path src/toyblocks/tamp/blocks --output-dir src/toyblocks/tasks/autogen \
-    --task-name my_replay --episode-indices $IDX --usd-library train_blocks_large --headless
+    --task-name my_replay --episode-indices $IDX --headless
 
 python scripts/serve_episode_queue.py --dataset-path $DS --episode-indices $IDX \
     --limit $N --port 8001 &
@@ -109,6 +125,14 @@ python scripts/evaluate.py --task my_replay-v0 --seed 1 --replay \
     --env-cfg.episode-length-s 200 --expert_timeout_scale 2.0 --env-cfg.num-rerenders-on-reset 4 \
     --obs_mode rgb+state --num_envs 1 --track_metrics --save_lerobot --headless --device cuda:0
 ```
+
+`generate_task_from_dataset.py` picks the block assets for the camera renderer (see
+[Block assets and the camera renderer](#block-assets-and-the-camera-renderer)):
+`train_blocks_large_no_transparency` for the Newton Warp rasterizer that `evaluate.py` uses by
+default (Warp does not draw `train_blocks_large`'s decals), and `train_blocks_large` when
+`TOYBLOCKS_CAMERA_RENDERER=isaac_rtx` is set or the dataset records glyph swaps. Pass
+`--usd-library` to choose. If you give `evaluate.py` `--env-cfg.camera-renderer isaac_rtx`,
+export `TOYBLOCKS_CAMERA_RENDERER=isaac_rtx` before generating the task as well.
 
 `episode_groups.py` prints one line of episode indices per cube scale. Replay each line with its
 own `--task-name` to cover the whole dataset (the one-command form above does this for you). The

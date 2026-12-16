@@ -1051,8 +1051,8 @@ python<span class="w"> </span>scripts/launch_eval.py<span class="w"> </span>--dr
 <td><p>Log level of the episode queue server.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--usd-library</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">train_blocks_large</span></code></p></td>
-<td><p>Glyph asset library for bare block names in task generation; <code class="docutils literal notranslate"><span class="pre">train_blocks</span></code> for legacy small-block datasets.</p></td>
+<td><p>by camera renderer</p></td>
+<td><p>Glyph asset library for bare block names in task generation. With the Newton Warp rasterizer (the default camera renderer) it is <code class="docutils literal notranslate"><span class="pre">train_blocks_large_no_transparency</span></code>, an opaque copy of <code class="docutils literal notranslate"><span class="pre">train_blocks_large</span></code> that Warp draws correctly (Warp does not draw <code class="docutils literal notranslate"><span class="pre">train_blocks_large</span></code>’s alpha-tested decals). With <code class="docutils literal notranslate"><span class="pre">--camera-renderer</span> <span class="pre">isaac_rtx</span></code>, or on a dataset that records glyph swaps (their letters are painted through the decals), it is <code class="docutils literal notranslate"><span class="pre">train_blocks_large</span></code>. <code class="docutils literal notranslate"><span class="pre">train_blocks</span></code> for legacy small-block datasets. Both large sets spawn the same collider at the same block size.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1333,7 +1333,7 @@ render and block-identity flags work together.</p>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--camera-renderer</span></code></p></td>
 <td><p>camera config’s own</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">isaac_rtx</span></code> renders every camera with Isaac RTX instead of the Newton Warp rasterizer.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">isaac_rtx</span></code> renders every camera with Isaac RTX instead of the Newton Warp rasterizer. It also switches the default <code class="docutils literal notranslate"><span class="pre">--usd-library</span></code> back to <code class="docutils literal notranslate"><span class="pre">train_blocks_large</span></code>.</p></td>
 </tr>
 </tbody>
 </table>

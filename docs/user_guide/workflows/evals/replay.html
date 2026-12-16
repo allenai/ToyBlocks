@@ -481,7 +481,7 @@ gets its own task (<code class="docutils literal notranslate"><span class="pre">
 
 python<span class="w"> </span>scripts/generate_task_from_dataset.py<span class="w"> </span>--dataset-path<span class="w"> </span><span class="nv">$DS</span><span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--domain-path<span class="w"> </span>src/toyblocks/tamp/blocks<span class="w"> </span>--output-dir<span class="w"> </span>src/toyblocks/tasks/autogen<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--task-name<span class="w"> </span>my_replay<span class="w"> </span>--episode-indices<span class="w"> </span><span class="nv">$IDX</span><span class="w"> </span>--usd-library<span class="w"> </span>train_blocks_large<span class="w"> </span>--headless
+<span class="w">    </span>--task-name<span class="w"> </span>my_replay<span class="w"> </span>--episode-indices<span class="w"> </span><span class="nv">$IDX</span><span class="w"> </span>--headless
 
 python<span class="w"> </span>scripts/serve_episode_queue.py<span class="w"> </span>--dataset-path<span class="w"> </span><span class="nv">$DS</span><span class="w"> </span>--episode-indices<span class="w"> </span><span class="nv">$IDX</span><span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--limit<span class="w"> </span><span class="nv">$N</span><span class="w"> </span>--port<span class="w"> </span><span class="m">8001</span><span class="w"> </span><span class="p">&amp;</span>
@@ -494,6 +494,12 @@ python<span class="w"> </span>scripts/evaluate.py<span class="w"> </span>--task<
 </pre></div>
 </div>
 <p>The <code class="docutils literal notranslate"><span class="pre">success_at_end</span></code> line in the log is the replay success rate.</p>
+<p><code class="docutils literal notranslate"><span class="pre">generate_task_from_dataset.py</span></code> picks the block assets for the camera renderer:
+<code class="docutils literal notranslate"><span class="pre">train_blocks_large_no_transparency</span></code> for the Newton Warp rasterizer that <code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> uses by
+default (Warp does not draw <code class="docutils literal notranslate"><span class="pre">train_blocks_large</span></code>’s decals), and <code class="docutils literal notranslate"><span class="pre">train_blocks_large</span></code> when
+<code class="docutils literal notranslate"><span class="pre">TOYBLOCKS_CAMERA_RENDERER=isaac_rtx</span></code> is set or the dataset records glyph swaps. Pass
+<code class="docutils literal notranslate"><span class="pre">--usd-library</span></code> to choose. If you give <code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> <code class="docutils literal notranslate"><span class="pre">--env-cfg.camera-renderer</span> <span class="pre">isaac_rtx</span></code>,
+export <code class="docutils literal notranslate"><span class="pre">TOYBLOCKS_CAMERA_RENDERER=isaac_rtx</span></code> before generating the task as well.</p>
 </section>
 <section id="flags">
 <h2>Flags<a class="headerlink" href="#flags" title="Link to this heading">#</a></h2>

@@ -467,7 +467,11 @@ PyPI. cuRobo v2 builds from the <code class="docutils literal notranslate"><span
 at runtime with NVRTC, so no local CUDA toolkit is needed.</p>
 <p><code class="docutils literal notranslate"><span class="pre">get-toyblocks-assets</span></code> downloads the robot, block and scene assets and the Poly Haven skyboxes
 (about 2 GB in total), caches them in <code class="docutils literal notranslate"><span class="pre">~/.toyblocks</span></code> and links them into <code class="docutils literal notranslate"><span class="pre">assets/</span></code> at the root of
-the repository.</p>
+the repository. The blocks come in two sets: <code class="docutils literal notranslate"><span class="pre">train_blocks_large</span></code>, whose letters are alpha-tested
+decals that Isaac RTX renders, and <code class="docutils literal notranslate"><span class="pre">train_blocks_large_no_transparency</span></code>, the same blocks with the
+letters baked into an opaque mesh, for the Newton Warp camera renderer, which does not draw the
+decals. Evaluation picks the set for its camera renderer (see
+<a class="reference internal" href="evaluation.html#block-assets-and-the-camera-renderer"><span class="std std-ref">Evaluation</span></a>).</p>
 <p>Always pass <code class="docutils literal notranslate"><span class="pre">--headless</span></code> to Isaac scripts on a machine without a display, including when you
 only ask for <code class="docutils literal notranslate"><span class="pre">--help</span></code>. Scripts that launch Isaac without a terminal to answer its EULA prompt
 need <code class="docutils literal notranslate"><span class="pre">OMNI_KIT_ACCEPT_EULA=YES</span></code> in the environment. ToyBlocks scripts that start Isaac through
