@@ -264,3 +264,7 @@ figure .pair img { height: auto; aspect-ratio: 16 / 9; object-fit: cover; }
 .relfig-scenes svg { width: 100%; height: auto; display: block; }
 .relfig figcaption { grid-column: 1 / -1; margin-top: 0; }
 @media (max-width: 760px) { .relfig { grid-template-columns: 1fr; } .relfig-facts { flex-direction: row; flex-wrap: wrap; } }
+/* three images side by side (overview: blocks, simulated and real setup) */
+.trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.trio img { width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; }
+@media (max-width: 640px) { .trio { grid-template-columns: 1fr; } }

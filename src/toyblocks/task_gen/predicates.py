@@ -3,7 +3,7 @@
 Supports composable And/Or logic and typed predicate constructors.
 """
 
-# TODO: (wyc) integrate with tmp3.tamp.DataStructures.Predicate??
+# TODO: integrate with tmp3.tamp.DataStructures.Predicate??
 
 from __future__ import annotations
 
@@ -190,6 +190,24 @@ class OnRight(Pred):
     """(on_right ?block1 ?block2)"""
     def __init__(self, block1: str, block2: str):
         super().__init__("on_right", block1, block2)
+
+
+class OnLeft(Pred):
+    """(on_left ?block1 ?block2)"""
+    def __init__(self, block1: str, block2: str):
+        super().__init__("on_left", block1, block2)
+
+
+class OnFront(Pred):
+    """(on_front ?block1 ?block2)"""
+    def __init__(self, block1: str, block2: str):
+        super().__init__("on_front", block1, block2)
+
+
+class OnBack(Pred):
+    """(on_back ?block1 ?block2)"""
+    def __init__(self, block1: str, block2: str):
+        super().__init__("on_back", block1, block2)
 
 
 class Clear(Pred):

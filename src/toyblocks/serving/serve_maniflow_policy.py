@@ -31,10 +31,10 @@ import torch
 import tyro
 
 from toyblocks.serving.base_policy import BasePolicy
-from toyblocks.serving.policy_server import PolicyServer
 
 # hl_question_with_prev_action is re-exported: callers and tests import it from here.
 from toyblocks.serving.molmo2_hl import Molmo2HLPolicy, hl_question_with_prev_action  # noqa: F401
+from toyblocks.serving.policy_server import PolicyServer
 
 if TYPE_CHECKING:
     # Annotation-only, and this module's ``from __future__ import annotations``
@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 from toyblocks.serving.maniflow_serving_utils import (
     DEFAULT_TARGET_SIGMA,
     PLACE_ON_TABLE_ACTION,
+    ManiFlowNormalizationMixin,
     _build_heatmap,
     _parse_target_xy,
     _pil_to_tensor,
@@ -58,7 +59,6 @@ from toyblocks.serving.maniflow_serving_utils import (
     format_task_name,
     inject_target_front_crop_from_native,
     inject_target_front_crop_rgb,
-    ManiFlowNormalizationMixin,
     load_maniflow_policy_common,
     postprocess_actions,
     select_and_validate_obs,
@@ -201,11 +201,14 @@ def _maniflow_server_metadata(
         "state_norm": state_norm_metadata(stats),
         "use_target_front_crop": int(model_input_spec.get("use_target_front_crop", -1)),
         "action_dim8": model_input_spec.get("action_dim8", "pd_mode"),
+        "gripper_action": model_input_spec.get("gripper_action", "binary"),
+        "lang_action_rename": model_input_spec.get("lang_action_rename", {}),
     }
     pc_bounds = model_input_spec.get("per_camera_ptmap_bounds")
     if pc_bounds is not None:
         meta["per_camera_ptmap_bounds"] = pc_bounds
     return meta
+
 
 def _save_first_batch_server(
     save_dir_str: str, torch_obs: dict[str, Any], action: torch.Tensor
@@ -217,7 +220,6 @@ def _save_first_batch_server(
     raw (normalized) model output before denormalization, matching training.
     """
     from accelerate import PartialState
-
     from hvla.training.trainer_utils.trainer_tools import save_first_batch_data
 
     # save_first_batch_data uses accelerate's logger which needs PartialState.
@@ -278,9 +280,7 @@ class ManiFlowInferAdapter(BasePolicy, ManiFlowNormalizationMixin):
         self._model_input_spec = model_input_spec or {}
         self._obs_shapes = self._model_input_spec.get("obs_shapes", {})
         self._conditioning_keys = self._model_input_spec.get("conditioning_keys", frozenset())
-        self._use_target_front_crop = int(
-            self._model_input_spec.get("use_target_front_crop", -1)
-        )
+        self._use_target_front_crop = int(self._model_input_spec.get("use_target_front_crop", -1))
         self._dropped_logged = False
         self._target_crop_logged = False
         self._replicate_noise = replicate_noise
@@ -391,7 +391,9 @@ class ManiFlowInferAdapter(BasePolicy, ManiFlowNormalizationMixin):
         save_first_batch_raw = obs.pop("__save_first_batch_dir__", None)
         save_first_batch_dir: str | None = None
         if save_first_batch_raw is not None:
-            save_first_batch_dir = bytes(np.asarray(save_first_batch_raw, dtype=np.uint8)).decode("utf-8")
+            save_first_batch_dir = bytes(np.asarray(save_first_batch_raw, dtype=np.uint8)).decode(
+                "utf-8"
+            )
 
         # HL-latency bookkeeping keys are forwarded by ManiflowObsTransform for
         # the ``--hl model`` server; this LL-only adapter has no HL buffer, so
@@ -426,7 +428,9 @@ class ManiFlowInferAdapter(BasePolicy, ManiFlowNormalizationMixin):
                     t = _pil_to_tensor(v).to(device=device, dtype=dtype)
                     t = t.unsqueeze(0).unsqueeze(0)  # (1, 1, 3, H, W)
                 elif v.ndim == 1:
-                    t = torch.from_numpy(v).to(device=device, dtype=dtype).unsqueeze(0).unsqueeze(0)  # (1, 1, D)
+                    t = (
+                        torch.from_numpy(v).to(device=device, dtype=dtype).unsqueeze(0).unsqueeze(0)
+                    )  # (1, 1, D)
                 else:
                     t = torch.from_numpy(v).to(device=device, dtype=dtype)
                 torch_obs[k] = t
@@ -521,6 +525,7 @@ class ManiFlowInferAdapter(BasePolicy, ManiFlowNormalizationMixin):
             self._action_mode,
             raw_state,
             self._model_input_spec.get("action_dim8", "pd_mode"),
+            self._model_input_spec.get("gripper_action", "binary"),
         )
 
         if not self._first_inference_logged:
@@ -853,7 +858,9 @@ class HLLLInferAdapter(BasePolicy):
             goal = self._resolve_hl_goal(obs, hl_goal, r)
             questions.append(contract.question(goal, self._prev_action_str.get(env, "")))
             gripper = None if hl_gripper is None else _row_frame(hl_gripper, r, "hl_gripper_rgb")
-            images.append(self._hl_policy.images_for(_row_frame(hl_front, r, "hl_front_rgb"), gripper))
+            images.append(
+                self._hl_policy.images_for(_row_frame(hl_front, r, "hl_front_rgb"), gripper)
+            )
         raws = self._hl_policy.generate(images, questions)
         out: dict[int, str] = {}
         for r, raw, question, ims in zip(rows, raws, questions, images):
@@ -980,13 +987,15 @@ class HLLLInferAdapter(BasePolicy):
                     "decide when the HL runs; use one."
                 )
             due = [
-                r for r in range(batch)
+                r
+                for r in range(batch)
                 if self._hl_latency.should_update(int(env_ids[r]), float(sim_time_ms[r]))
             ]
         elif hl_refresh is not None:
             refresh = _per_row(hl_refresh, batch, bool)
             due = [
-                r for r in range(batch)
+                r
+                for r in range(batch)
                 if refresh[r] or int(env_ids[r]) not in self._prev_action_str  # type: ignore[index]
             ]
         else:
@@ -998,9 +1007,15 @@ class HLLLInferAdapter(BasePolicy):
         due = [r for r in due if r not in filler]
         fresh = (
             self._run_hl(
-                obs, due, env_ids,
-                hl_goal=hl_goal, hl_front=hl_front, hl_gripper=hl_gripper,
-                sim_time_ms=sim_time_ms, episode_id=episode_id, input_trace=input_trace,
+                obs,
+                due,
+                env_ids,
+                hl_goal=hl_goal,
+                hl_front=hl_front,
+                hl_gripper=hl_gripper,
+                sim_time_ms=sim_time_ms,
+                episode_id=episode_id,
+                input_trace=input_trace,
             )
             if due
             else {}
@@ -1032,7 +1047,11 @@ class HLLLInferAdapter(BasePolicy):
                 latent_frames.append(frame)
             else:
                 # Async HL: a row not due reuses its last output this episode.
-                raw = fresh[r] if r in fresh else self._hl_policy.contract.parse_output(self._prev_action_str[env])[0]
+                raw = (
+                    fresh[r]
+                    if r in fresh
+                    else self._hl_policy.contract.parse_output(self._prev_action_str[env])[0]
+                )
                 lang, xy = _strip_coords(raw), _parse_target_xy(raw)
             # "done" is the HL model's episode-termination token. Exact-token
             # check, matching the oracle's `lang == "done"` in eval/oracle/controller.py.
@@ -1048,7 +1067,8 @@ class HLLLInferAdapter(BasePolicy):
                         "Molmo2 HL emitted %r on the first HL call of env %d's episode, "
                         "so there is no prior instruction to repeat; conditioning on a "
                         "zero heatmap. hl_done ends the episode on this step.",
-                        raw, env,
+                        raw,
+                        env,
                     )
             elif xy is not None or lang.strip().lower() == PLACE_ON_TABLE_ACTION:
                 # Cache every accepted HL instruction, including coord-free
@@ -1066,8 +1086,10 @@ class HLLLInferAdapter(BasePolicy):
                 logging.warning(
                     "Molmo2 HL emitted %r for env %d, which carries no parseable "
                     "'<u,v>' target; %s.",
-                    raw, env,
-                    "repeating its last instruction" if env in self._last_lang
+                    raw,
+                    env,
+                    "repeating its last instruction"
+                    if env in self._last_lang
                     else "no earlier instruction this episode, so a zero heatmap",
                 )
                 if env in self._last_lang:
@@ -1158,7 +1180,9 @@ class HLLLInferAdapter(BasePolicy):
                 if r in fresh:
                     xy = _parse_target_xy(fresh[r])
                     hm = (
-                        _build_heatmap(xy, self._orig_cam_w, self._orig_cam_h, self._target_sigma)[0]
+                        _build_heatmap(xy, self._orig_cam_w, self._orig_cam_h, self._target_sigma)[
+                            0
+                        ]
                         if xy is not None
                         else np.zeros((224, 224), dtype=np.float32)
                     )
@@ -1229,7 +1253,9 @@ class Args:
     """Molmo2 decode budget per HL call (``--hl model`` only)."""
     hl_prev_action: bool = True
     """Feed each env's last HL action back into the next Molmo2 question (``--hl model`` only)."""
-    hl_html_v2_variant: Literal["plan_stack", "plan_all", "plan", "stack", "all", "target"] | None = None
+    hl_html_v2_variant: (
+        Literal["plan_stack", "plan_all", "plan", "stack", "all", "target"] | None
+    ) = None
     """html-v2 question variant (``--hl model`` only): the steps asked before ``point to target.
     predict action.`` None reads it off the HL checkpoint config (``plan_prob`` / ``stack_point_prob`` /
     ``point_blocks``)."""
@@ -1262,8 +1288,7 @@ class Args:
     aged frame to hand it, and serving one raises."""
 
 
-def load_safetensors_policy(args: Args, num_inference_steps: int | None = None) -> BasePolicy:
-    """``num_inference_steps`` overrides the checkpoint's flow integration steps."""
+def load_safetensors_policy(args: Args) -> BasePolicy:
     policy, stats, effective_action_mode, model_input_spec = load_maniflow_policy_common(
         checkpoint=args.checkpoint,
         stats_path=args.stats_path,
@@ -1272,7 +1297,6 @@ def load_safetensors_policy(args: Args, num_inference_steps: int | None = None) 
         action_mode_override=args.action_mode,
         use_ema=args.use_ema,
         build_policy=not args.skip_ll,
-        num_inference_steps=num_inference_steps,
     )
 
     return ManiFlowInferAdapter(

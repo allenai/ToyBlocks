@@ -28,6 +28,25 @@ def _quat_mul(a, b):  # (...,4) wxyz
     ], dim=-1)
 
 
+def _wxyz(q: torch.Tensor) -> torch.Tensor:  # (...,4) xyzw -> wxyz
+    return q[..., [3, 0, 1, 2]]
+
+
+def _xyzw(q: torch.Tensor) -> torch.Tensor:  # (...,4) wxyz -> xyzw
+    return q[..., [1, 2, 3, 0]]
+
+
+def render_frame(sim, dt: float, force: bool = False) -> None:
+    """One render pass of ``sim`` (RenderSim.render_frame when the wrapper has it: Isaac Lab 3
+    renders lazily, ``force`` makes the RTX frame now)."""
+    rf = getattr(sim, "render_frame", None)
+    if rf is not None:
+        rf(dt, force=force)
+        return
+    sim.sim.render()
+    sim.scene.update(dt)
+
+
 def _qmul(a, b):  # python-list quaternion product (wxyz), for the JSON side
     w1, x1, y1, z1 = a
     w2, x2, y2, z2 = b
@@ -138,8 +157,7 @@ def _capture_camera_bases(sim, randomize_cams: Dict[str, Any], rand_static: Dict
     cam_base_pose, cam_base_K = {}, {}
     if not randomize_cams and not pose_cams:
         return cam_base_pose, cam_base_K
-    sim.sim.render()
-    sim.scene.update(dt)
+    render_frame(sim, dt)
     for k, c in randomize_cams.items():
         cam_base_K[k] = c.data.intrinsic_matrices.clone()
     # `pose_cams` widens the POSE snapshot beyond the randomized set: --camera_base data re-bases
@@ -197,7 +215,8 @@ def recorded_static_bases(rand_static: Dict[str, Any], wave, active,
             if arr.size != 7 or not np.isfinite(arr).all() or float(np.abs(arr[3:]).max()) == 0.0:
                 continue                                          # recorder writes zeros when absent
             p_rec = torch.tensor(arr[:3], device=device, dtype=torch.float32).unsqueeze(0)
-            q_rec = torch.tensor(arr[3:], device=device, dtype=torch.float32).unsqueeze(0)
+            # the dataset column is wxyz; Isaac Lab 3 math here is xyzw
+            q_rec = _xyzw(torch.tensor(arr[3:], device=device, dtype=torch.float32)).unsqueeze(0)
             # the pristine pose, expressed in the same robot-base frame the recorder used
             qi, bi = q_b_inv[i:i + 1], p_b[i:i + 1]
             q_live_rb = quat_mul(qi, q_live_w[i:i + 1])
@@ -218,19 +237,16 @@ def recorded_static_bases(rand_static: Dict[str, Any], wave, active,
 
 def _apply_camera_local_offsets(cams: Dict[str, Any], wave, active,
                                 ep_off: Dict[int, dict], device,
-                                data_bases: Optional[dict] = None) -> None:
-    """Apply pose randomization via LOCAL USD mount offset (cfg.offset ⊗ sampled delta).
+                                data_bases: Optional[dict] = None,
+                                env_origins: Optional[torch.Tensor] = None) -> None:
+    """Apply pose randomization as the camera mount offset (cfg.offset ⊗ sampled delta).
 
-    Tiled/Omniverse renderers consume USD-authored camera transforms. Fabric
-    ``set_world_poses`` (even with sync_usd_on_fabric_write) does not reliably change the
-    rendered view for either link-mounted OR env-static cameras — front/left stayed at the
-    default framing while render_params still logged large pose/FOV deltas. Writing local
-    translate/orient on the camera prim is what the renderer actually picks up.
-
-    For link-mounted cams this also rides with FK (parent ⊗ local). For static cams the
-    parent is the env Xform, so cfg.offset is the calibrated local mount — same formula.
-    Always compose from cfg.offset (not live pose) so offsets never compound across episodes.
+    Link-mounted cams get a body-local pose, so they ride with FK. Static cams are mounted on
+    the env Xform; on Newton their view pose is a world pose, so the mount is shifted by
+    ``env_origins``. Always compose from cfg.offset (not live pose) so offsets never compound
+    across episodes. cfg.offset.rot is xyzw; deltas are wxyz.
     """
+    import warp as wp
     from isaaclab.utils.math import convert_camera_frame_orientation_convention
 
     for cam_key, cam in cams.items():
@@ -244,7 +260,7 @@ def _apply_camera_local_offsets(cams: Dict[str, Any], wave, active,
         base_pos = torch.tensor(list(off_cfg.pos), device=device, dtype=torch.float32)
         base_quat_cfg = torch.tensor(list(off_cfg.rot), device=device, dtype=torch.float32)
         # camera_base="data": this static camera's base is the pose the DATASET records, not the
-        # SceneConfig mount, so editing the config cannot silently redefine what rendering this
+        # SceneConfig mount, so editing the config cannot silently redefine what re-rendering this
         # data means. Per-env, because each env carries its own recorded row.
         rebased = (data_bases or {}).get(cam_key)
         P, Q, ce = [], [], []
@@ -268,12 +284,23 @@ def _apply_camera_local_offsets(cams: Dict[str, Any], wave, active,
                                               math.radians(off.get("roll_deg", 0.0))),
                                   device=device, dtype=torch.float32)
             # Compose in the cfg convention (usually ROS), then convert to OpenGL for USD local.
-            quat_cfg = _quat_mul(b_quat.unsqueeze(0), dq.unsqueeze(0))[0]
+            quat_cfg = _xyzw(_quat_mul(_wxyz(b_quat).unsqueeze(0), dq.unsqueeze(0)))[0]
             quat_gl = convert_camera_frame_orientation_convention(
                 quat_cfg.unsqueeze(0), origin=conv, target="opengl")[0]
             P.append(pos); Q.append(quat_gl); ce.append(i)
-        if ce:
-            view.set_local_poses(torch.stack(P), torch.stack(Q), indices=ce)
+        if not ce:
+            continue
+        positions, orientations = torch.stack(P), torch.stack(Q)
+        if _is_link_mounted(cam):
+            view.set_local_poses(
+                wp.from_torch(positions.contiguous(), dtype=wp.vec3f),
+                wp.from_torch(orientations.contiguous(), dtype=wp.vec4f),
+                wp.array(ce, dtype=wp.int32, device=str(positions.device)),
+            )
+        else:
+            if env_origins is not None:
+                positions = positions + env_origins[ce].to(positions.device)
+            cam.set_world_poses(positions, orientations, env_ids=ce, convention="opengl")
 
 
 def recorded_K(wave, i, cam_key, scene_K, device):
@@ -281,7 +308,7 @@ def recorded_K(wave, i, cam_key, scene_K, device):
 
     The dataset records observation.camera_intrinsics.<cam> as a flattened 3x3. Preferring it over
     the built scene's matrix is the point: the scene's value is a SceneConfig constant, so editing
-    the config silently changes what a "render of this data" means, while the data itself is the
+    the config silently changes what a "re-render of this data" means, while the data itself is the
     calibration the frames were actually captured with.
 
     Two ways it is unusable, both real: the recorder writes ZEROS when a camera had no intrinsics
@@ -327,21 +354,24 @@ ALLOW_PER_ENV_INTRINSICS = False
 def _set_wave_intrinsics(cam, cam_key, KK, ce, warned):
     """Set intrinsics for a wave's envs, collapsing to one matrix unless per-env is known to work.
 
-    KK[j] is the matrix intended for env ce[j]; KK[0] is the wave's first active env, which is
-    the value the tiled renderer actually uses for every tile.
+    KK[j] is the matrix intended for env ce[j]; the wave renders with KK[0] (its first active
+    env). The tiled renderer takes env slot 0's matrix for every tile, so KK[0] is written to
+    EVERY env, slot 0 included: a wave that leaves slot 0 idle otherwise renders with whatever
+    slot 0 last held while recording KK[0].
     """
-    if ALLOW_PER_ENV_INTRINSICS or len(KK) <= 1:
+    if ALLOW_PER_ENV_INTRINSICS:
         cam.set_intrinsic_matrices(torch.stack(KK), env_ids=ce)
         return
     k0 = KK[0]
-    spread = max(float(torch.abs(k - k0).max()) for k in KK[1:])
+    spread = max((float(torch.abs(k - k0).max()) for k in KK[1:]), default=0.0)
     if spread > 1e-3 and cam_key not in warned:
         warned.add(cam_key)
         print(f"[render] {cam_key}: tiled rendering cannot vary intrinsics per env; applying "
               f"the wave's first value to all {len(ce)} env(s) (discarding up to {spread:.2f} px "
               f"of fx jitter). FOV randomization is per WAVE, not per episode -- recorded "
               f"intrinsics now match the rendered pixels.")
-    cam.set_intrinsic_matrices(torch.stack([k0] * len(KK)), env_ids=ce)
+    n = cam.data.intrinsic_matrices.shape[0]
+    cam.set_intrinsic_matrices(torch.stack([k0] * n))
 
 
 def applied_wave_offsets(off, wave, active, ep_off):
@@ -351,7 +381,7 @@ def applied_wave_offsets(off, wave, active, ep_off):
     its first active env, so every episode in the wave was framed with that FOV whatever it
     sampled for itself. Recording the sampled value makes render_params.json describe a camera
     that never existed, and everything that rebuilds intrinsics from it -- recover_camera_columns
-    for camera-less sources, render_from_params for replays -- then reproduces the wrong one.
+    for --no-video sources, render_from_params for replays -- then reproduces the wrong one.
 
     Position and rotation are left alone: those DO apply per env.
     """
@@ -508,8 +538,9 @@ def _scene_camera_params(sim, cam_keys,
         if off is None:
             continue
         q = torch.tensor([list(off.rot)], dtype=torch.float32)
-        q_world = convert_camera_frame_orientation_convention(
-            q, origin=getattr(off, "convention", "ros"), target="world")[0]
+        # isaac 6 cfg and converter are xyzw; render_params records wxyz (as the dataset does)
+        q_world = _wxyz(convert_camera_frame_orientation_convention(
+            q, origin=getattr(off, "convention", "ros"), target="world")[0])
         entry = {"position": [float(v) for v in off.pos],
                  "rotation": [float(v) for v in q_world]}
         try:

@@ -6,7 +6,13 @@ Run:
 """
 
 import pytest
-import torch
+
+pytest.skip(
+    "physx material-view api (root_physx_view); isaac 6 runs newton and dropped randomize_rigid_body_friction",
+    allow_module_level=True,
+)
+
+import torch  # noqa: E402
 
 from toyblocks.tasks._template._template_env_cfg import TemplateEnvCfg
 from toyblocks.tasks._template._template_env import TemplateEnv

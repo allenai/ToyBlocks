@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parents[2]
 #: is correct and must not be "fixed".
 STAYED_IN_TAMP = {
     "attach_data_from_source.sh",
-    "submit_partial_dataset.py",
     "render_flags.example.yaml",
     "download_hdris.sh",
 }

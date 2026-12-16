@@ -71,7 +71,7 @@ class Args(BaseArgs):
 
     Example command:
 
-    python scripts/generate_task_from_pddl.py --pddl src/toyblocks/tamp/blocks/problems/pnp_on_table.pddl \
+    python scripts/generate_task_from_pddl.py --pddl src/toyblocks/tamp/blocks/problems/flip.pddl \
         --domain_path src/toyblocks/tamp/blocks --output_dir outputs --headless --my_verbose
 
     For local tasks that load without editing ``toyblocks.tasks`` (see ``tasks/autogen/__init__.py``),
@@ -93,6 +93,8 @@ class Args(BaseArgs):
     """How many initial physics snapshots to sample and save as reset_states.pkl. If 0, only env code is generated (no sim, no pickle)."""
     my_verbose: bool = False
     """Verbose output."""
+    visualize: bool = False
+    """Whether to visualize the reset states after generation"""
     num_envs: int = 1
     """Parallel env count for reset-state sampling. Ignored when num_reset_states is 0. Must be >= 1 and divide num_reset_states when num_reset_states > 0."""
     num_scene_profiles: int = 8
@@ -160,7 +162,7 @@ def generate_env_from_pddl(args: Args, pddl_path: str, output_dir: str):
     # seeded here, as generate_plans.py and execute_plans.py already do.
     np.random.seed(args.seed)
 
-    # TODO - shared boilerplate with generate_task_from_dataset.py; extract helper
+    # TODO: shared boilerplate with generate_task_from_dataset.py; extract helper
     env_info = generate_environment_code(
         domain_path=args.domain_path,
         task_name=task_slug,
@@ -179,6 +181,8 @@ def generate_env_from_pddl(args: Args, pddl_path: str, output_dir: str):
     env_cfg_class_name = env_info["env_cfg_class_name"]
 
     if args.num_reset_states == 0:
+        if args.visualize:
+            raise ValueError("--visualize requires num_reset_states > 0.")
         print("num_reset_states is 0: skipping sim setup and reset_states.pkl (env code only).")
         compile_ok = compileall.compile_dir(env_folder, quiet=not args.verbose, legacy=False)
         if not compile_ok:
@@ -195,7 +199,7 @@ def generate_env_from_pddl(args: Args, pddl_path: str, output_dir: str):
     # sitting in sys.path_importer_cache with a directory listing taken before
     # write_env_package created env_folder. That finder only refills its cache
     # when the directory mtime changes, so on a filesystem with coarse mtime
-    # granularity (some network filesystems: 1s) a package written within the same tick is
+    # granularity (network filesystems: 1s) a package written within the same tick is
     # invisible and this import raises ModuleNotFoundError.
     importlib.invalidate_caches()
     importlib.import_module(f"{task_slug}")
@@ -322,7 +326,6 @@ def generate_env_from_pddl(args: Args, pddl_path: str, output_dir: str):
         reset_state = base_env.get_state_dict(is_relative=True)
         reset_states.append(reset_state)
     reset_states = tree_utils.cat(reset_states)
-    reset_states = tree_utils.reshape(reset_states, (args.num_reset_states, -1))
 
     reset_states_np = common_utils.to_numpy(reset_states)
     # Reset states are sampled one batch of ``num_envs`` at a time and concatenated,
@@ -341,6 +344,37 @@ def generate_env_from_pddl(args: Args, pddl_path: str, output_dir: str):
             ),
             f,
         )
+
+    if args.visualize:
+        if args.headless:
+            from toyblocks.viewer.viewer import Viewer, ViewerCfg
+
+            max_viewer_envs = min(args.num_envs, 16)
+            viewer_env_ids = list(range(max_viewer_envs))
+            viewer = Viewer(cfg=ViewerCfg(ignore_empty_trajectories=False, env_ids=viewer_env_ids))
+            viewer.hook_to_env(env)
+            base_env.reset_states = reset_states
+            viewer_env_ids = torch.tensor(viewer_env_ids, device=base_env.device, dtype=torch.int32)
+            for i in range(args.num_reset_states // max_viewer_envs):
+                base_env.set_state_dict(
+                    tree_utils.slice(
+                        reset_states, slice(i * max_viewer_envs, (i + 1) * max_viewer_envs)
+                    ),
+                    env_ids=viewer_env_ids,
+                    is_relative=True,
+                )
+                frame = viewer._add_trajectory_frame_from_env(base_env, env_ids=viewer_env_ids)
+                frame.substep = (
+                    base_env.cfg.decimation - 1
+                )  # NOTE: hacky just to get a viewer to show each reset state
+            viewer.view_frame(0, 0, 1)
+            while True:
+                import time
+
+                time.sleep(1)
+        else:
+            while True:
+                env.reset()
 
 
 def main(args: Args):

@@ -16,10 +16,9 @@ import random
 import re
 
 import carb
-from pxr import Sdf, Usd
-
 import isaaclab.sim as sim_utils
 from isaaclab.utils import configclass
+from pxr import Sdf, Usd
 
 
 def bucket_isotropic_cube_sizes(
@@ -42,9 +41,7 @@ def bucket_isotropic_cube_sizes(
     if num_buckets <= 1:
         bucket_sides = [float((lo + hi) / 2)]
     else:
-        bucket_sides = [
-            lo + (hi - lo) * i / (num_buckets - 1) for i in range(num_buckets)
-        ]
+        bucket_sides = [lo + (hi - lo) * i / (num_buckets - 1) for i in range(num_buckets)]
     span = hi - lo
     asset_indices: list[int] = []
     for side in sides:
@@ -60,7 +57,7 @@ def bucket_isotropic_cube_sizes(
 
 def spawn_multi_asset_indexed(
     prim_path: str,
-    cfg: "IndexedMultiAssetSpawnerCfg",
+    cfg: IndexedMultiAssetSpawnerCfg,
     translation: tuple[float, float, float] | None = None,
     orientation: tuple[float, float, float, float] | None = None,
     clone_in_fabric: bool = False,
@@ -77,9 +74,7 @@ def spawn_multi_asset_indexed(
     if is_regex_expression and root_path != "":
         source_prim_paths = sim_utils.find_matching_prim_paths(root_path)
         if len(source_prim_paths) == 0:
-            raise RuntimeError(
-                f"Unable to find source prim path: '{root_path}'."
-            )
+            raise RuntimeError(f"Unable to find source prim path: '{root_path}'.")
     else:
         source_prim_paths = [root_path]
 
@@ -99,7 +94,13 @@ def spawn_multi_asset_indexed(
                 asset_cfg.semantic_tags = cfg.semantic_tags
             else:
                 asset_cfg.semantic_tags += cfg.semantic_tags
-        for attr_name in ("mass_props", "rigid_props", "collision_props", "activate_contact_sensors", "deformable_props"):
+        for attr_name in (
+            "mass_props",
+            "rigid_props",
+            "collision_props",
+            "activate_contact_sensors",
+            "deformable_props",
+        ):
             attr_value = getattr(cfg, attr_name, None)
             if hasattr(asset_cfg, attr_name) and attr_value is not None:
                 setattr(asset_cfg, attr_name, attr_value)
@@ -123,7 +124,9 @@ def spawn_multi_asset_indexed(
                 proto_path = random.choice(proto_prim_paths)
             else:
                 proto_path = proto_prim_paths[cfg.asset_indices[index]]
-            Sdf.CopySpec(env_spec.layer, Sdf.Path(proto_path), env_spec.layer, Sdf.Path(env_prim_path))
+            Sdf.CopySpec(
+                env_spec.layer, Sdf.Path(proto_path), env_spec.layer, Sdf.Path(env_prim_path)
+            )
 
     sim_utils.delete_prim(template_prim_path, stage=stage)
 
@@ -135,8 +138,8 @@ def spawn_multi_asset_indexed(
 
 @configclass
 class IndexedMultiAssetSpawnerCfg(sim_utils.MultiAssetSpawnerCfg):
-    """MultiAssetSpawnerCfg variant that maps each env to a prototype by explicit index."""
+    """MultiAssetSpawnerCfg variant that records each env's prototype by explicit index.
+    The clone plan spawns the prototypes; a clone strategy applies ``asset_indices``."""
 
-    func = spawn_multi_asset_indexed
     asset_indices: list[int] | None = None
     """Per-environment index into ``assets_cfg`` (length must equal num envs)."""

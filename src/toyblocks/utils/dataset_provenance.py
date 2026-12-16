@@ -6,7 +6,7 @@ plus the recorded camera calibration. Datagen writes the first two as top-level
 per-step parquet columns rather than into ``meta/info.json``, which only stores a
 generic ``robot_type``.
 
-See ``docs/source/user_guide/workflows/evals/launch_eval.md`` ("Dataset scene provenance").
+See ``docs/eval_pipeline.md`` ("Dataset scene provenance").
 """
 
 from __future__ import annotations
@@ -136,7 +136,7 @@ def read_dataset_camera_calib(dataset_path: str | Path) -> dict[str, dict[str, A
     ``pos`` and ``quat_wxyz`` (scalar-first, robot base frame, taken at the
     first episode's first frame), ``pose_world_fixed`` and
     ``pose_moves_within_episode``. ``K`` is required to be constant *within*
-    each episode; it may vary across episodes (randomized-camera renders).
+    each episode; it may vary across episodes (randomized-camera rerenders).
     Per-episode ``K`` for eval ingest lives on the queue setup
     (``setup["camera_intrinsics"]``).
     """
@@ -295,8 +295,24 @@ def apply_camera_intrinsics_for_env(
                 f"env_idx {env_idx} is outside camera {name!r} batch "
                 f"{tuple(mats.shape)}"
             )
-        mats[env_idx] = torch.tensor(list(k9), dtype=mats.dtype, device=mats.device).reshape(3, 3)
-        cam.set_intrinsic_matrices(mats)
+        k = torch.tensor(list(k9), dtype=mats.dtype, device=mats.device).reshape(3, 3)
+        if torch.allclose(mats[env_idx], k):
+            set_names.append(name)
+            continue
+        mats[env_idx] = k
+        try:
+            cam.set_intrinsic_matrices(mats)
+        except ValueError as exc:
+            # Isaac Lab 3's Newton Warp renderer shares one ray field across envs, so every
+            # env must have the same K: write this one to all of them.
+            if "identical camera intrinsics" not in str(exc):
+                raise
+            if not torch.allclose(mats, k.expand_as(mats)):
+                logger.warning(
+                    "camera %r: the Newton renderer needs one K for all envs; env %d's K "
+                    "is applied to every env", name, env_idx,
+                )
+            cam.set_intrinsic_matrices(k.expand_as(mats).clone())
         set_names.append(name)
     return set_names
 
@@ -455,7 +471,7 @@ def _reconcile_field(
             # Honored, but unverifiable against provenance never recorded.
             logger.warning(
                 "dataset %s records no %s; cannot verify the eval %s=%r matches "
-                "datagen. Honoring your explicit %s. See docs/source/user_guide/workflows/evals/launch_eval.md "
+                "datagen. Honoring your explicit %s. See docs/eval_pipeline.md "
                 "'Dataset scene provenance'.",
                 dataset_path, attr, attr, current, flags[0],
             )
@@ -467,7 +483,7 @@ def _reconcile_field(
             f"and the per-step provenance columns) and no {flags[0]} override "
             f"was given, so the eval scene cannot be matched to datagen. Pass "
             f"{flags[0]} explicitly, or record {attr} in the dataset. See "
-            "docs/source/user_guide/workflows/evals/launch_eval.md 'Dataset scene provenance'."
+            "docs/eval_pipeline.md 'Dataset scene provenance'."
         )
     if _explicitly_set(argv, flags):
         if current != dataset_value:

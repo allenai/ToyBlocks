@@ -2,32 +2,15 @@
 
 A merged dataset shipped without its 224x224 depth streams because --cameras named only the two
 RGB cameras and everything else was silently dropped. 'all'/'*' keeps every video feature any
-source declares, which is what a render that adds a stream partway through needs.
+source declares, which is what a re-render that adds a stream partway through needs.
 """
-import importlib.util
-import sys
 from pathlib import Path
 
 import pytest
 
-MS = Path(__file__).resolve().parents[2] / "TAMP/factory/merge_success.py"
+from toyblocks.vecgen.recording import merge as ms
 
-
-def _load():
-    """merge_success pulls in heavy deps at import; skip rather than fail if they are absent."""
-    spec = importlib.util.spec_from_file_location("merge_success_under_test", MS)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    try:
-        spec.loader.exec_module(mod)
-    except Exception as e:                                    # noqa: BLE001
-        pytest.skip(
-            f"merge_success not importable here: {type(e).__name__}: {e}", allow_module_level=True
-        )
-    return mod
-
-
-ms = _load()
+MS = Path(ms.__file__)
 
 FEATURES = {
     "observation.images.camera:front_camera": {"dtype": "video"},

@@ -1,19 +1,30 @@
-"""Scripted-rotate geometry for the vecgen rotate skill.
+"""Scripted-rotate geometry and rotate RL hooks of the TAMP rotate executor.
 
-The constants and methods the rotate skill calls (anchor search, segment/hold timing, the
-sub-goal split), ported from the former TAMP rotate executor.
+The constants and the methods of ``toyblocks.tamp.blocks.executors.RotateTrajectory``
+that the vecgen rotate skills call (anchor search, segment/hold timing, the sub-goal
+split, ``prepare_rl_env``), copied verbatim minus the TAMP iterator/apply machinery,
+with ``tmp3.Utils.ik_seed`` and ``tmp3.Utils.orientations`` inlined, so the vecgen path
+runs without TAMP. Keep the tuned constants in sync with the original while the legacy
+pipeline still uses it.
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any
+import os
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
 from curobo.types import JointState, Pose
 
 from toyblocks.vecgen.skills._quat import quat_apply, quat_inv, quat_mul
+from toyblocks.vecgen.skills.rl_trajectory import BaseRLTrajectory
+
+if TYPE_CHECKING:
+    from toyblocks.tasks.base_env import BaseEnv
+    from toyblocks.tasks.rotate.rotate_env import RotateEnv
 
 # Dictionary mapping face names to quaternions
 ORI_QUATERNIONS = {
@@ -115,9 +126,9 @@ def solve_ik_seeded(
     return motion_gen.solve_ik(pose, **kwargs)
 
 
-class RotateTrajectory:
-    def __init__(self, argument_name: str) -> None:
-        self.argument_name = argument_name
+class RotateTrajectory(BaseRLTrajectory):
+    rl_task_id: str = "ToyBlocks-Rotate-v0"
+    ckpt_name: str = "rotate"
 
     # ------------------------------------------------------------------
     # Scripted grasp-and-twist rotate (motion-planning heuristic).
@@ -183,7 +194,8 @@ class RotateTrajectory:
     ROTATE_GRIPPER_OPEN_WAIT_STEPS: int = 20
     ROTATE_STIFFNESS_SETTLE_STEPS: int = 0
     # Overall sign relating a +joint7 rotation to a +world-z block rotation.
-    # Derived per-run from the grasp approach axis; this multiplier flips it.
+    # Derived per-run from the grasp approach axis; this multiplier lets a run
+    # flip it via TMP3_ROTATE_WRIST_SIGN if a platform disagrees empirically.
     ROTATE_WRIST_SIGN: float = 1.0
     # A rotate whose total world-z yaw exceeds 90 deg by this margin is split
     # into an align-to-current-ori correction followed by the nominal 90 deg
@@ -408,7 +420,11 @@ class RotateTrajectory:
 
         delta = yaw / a_z
 
-        return delta * self.ROTATE_WRIST_SIGN
+        sign_override = os.environ.get("TMP3_ROTATE_WRIST_SIGN", "").strip()
+        sign = self.ROTATE_WRIST_SIGN
+        if sign_override in {"1", "+1", "-1"}:
+            sign = float(sign_override)
+        return delta * sign
 
     def _rotate_sub_targets(
         self,
@@ -567,3 +583,90 @@ class RotateTrajectory:
         except Exception as exc:
             print(f"[RotateTrajectory] scripted rotate anchors unavailable: {exc}")
             return None
+
+    def prepare_rl_env(self, base_env: BaseEnv, rl_env: RotateEnv, env_data: dict, active_env_ids: Sequence[int]):
+        num_envs, device = base_env.num_envs, base_env.device
+        if not hasattr(rl_env, "goal_pos"):
+            rl_env.goal_pos = torch.zeros(num_envs, 3, device=device)
+        if not hasattr(rl_env, "goal_quat"):
+            rl_env.goal_quat = torch.zeros(num_envs, 4, device=device)
+        if not hasattr(rl_env, "table_height_offset"):
+            rl_env.table_height_offset = torch.zeros(num_envs, device=device)
+        if not hasattr(rl_env, "_reach_achieved"):
+            rl_env._reach_achieved = torch.zeros(num_envs, dtype=torch.bool, device=device)
+
+        # Runtime state RotateEnv sets in _after_scene_setup / _reset_episode_buffers but which
+        # config_setup_only skips, but we need for compute intermediate values
+        for _name in (
+            "_last_reach_dist", "_last_pos_err", "_last_ori_err",
+            "_last_ori_fine", "_last_ori_inner", "_last_pos_inner",
+            "_reach_mark", "_ori_mark",
+        ):
+            if not hasattr(rl_env, _name):
+                setattr(rl_env, _name, torch.full((num_envs,), float("nan"), device=device))
+        if not hasattr(rl_env, "_in_success"):
+            rl_env._in_success = torch.zeros(num_envs, dtype=torch.bool, device=device)
+        if not hasattr(rl_env, "_oriented_once"):
+            rl_env._oriented_once = torch.zeros(num_envs, dtype=torch.bool, device=device)
+        if not hasattr(rl_env, "last_tcp_pos"):
+            rl_env.last_tcp_pos = torch.full((num_envs, 3), float("nan"), device=device)
+        if not hasattr(rl_env, "last_last_tcp_pos"):
+            rl_env.last_last_tcp_pos = torch.full((num_envs, 3), float("nan"), device=device)
+        if not hasattr(rl_env, "tcp_rate_max"):
+            rl_env.tcp_rate_max = torch.zeros(num_envs, device=device)
+        if not hasattr(rl_env, "_tracking_joint_ids"):
+            # arm joints only (regularization ignores the held gripper), per _after_scene_setup
+            rl_env._tracking_joint_ids = [
+                i
+                for i, n in enumerate(rl_env.robot.articulation.joint_names)
+                if not any(k in n for k in ("finger", "knuckle"))
+            ]
+        if not hasattr(rl_env, "_finger_joint_ids"):
+            rl_env._finger_joint_ids, _ = rl_env.robot.articulation.find_joints(["finger_joint"])
+        finger_upper = rl_env.robot.articulation.data.joint_pos_limits.torch[
+            0, rl_env._finger_joint_ids, 1
+        ]
+        self.gripper_hold_target = float(rl_env.cfg.robot.gripper_close_fraction * finger_upper)
+        # Action buffers (BaseEnv.__init__ allocates these at the action-space width; the rotate
+        # policy drives only the arm joints). config_setup_only skips them.
+        n_act = len(rl_env.kinematics.joint_ids)
+        for _name in ("actions", "prev_actions", "prev_prev_actions"):
+            if not hasattr(rl_env, _name):
+                setattr(rl_env, _name, torch.zeros(num_envs, n_act, device=device))
+
+        # target poses are env-local (RotateEnv's goal_pos is world minus env_origins)
+        target_pos = torch.stack([env_data[env_idx]["target_pose"].position for env_idx in active_env_ids]).squeeze(1)
+        target_quat = torch.stack([env_data[env_idx]["target_pose"].quaternion for env_idx in active_env_ids]).squeeze(1)
+        rl_env.goal_pos[active_env_ids] = target_pos
+        rl_env.goal_quat[active_env_ids] = target_quat
+        rl_env.table_height_offset[active_env_ids] = base_env.scene.rigid_objects["workspace_table"].data.root_pose_w.torch[active_env_ids, 2]
+        rl_env.goal_pos[active_env_ids, 2] = rl_env.block.data.root_pos_w.torch[active_env_ids, 2]
+        rl_env.table_penetration = torch.zeros(rl_env.num_envs, device=base_env.device)
+
+    def reset_episode_buffers(self, rl_env: RotateEnv, env_ids: Sequence[int]) -> None:
+        """RotateEnv._reset_episode_buffers for the pseudo env: the per-episode best-distance
+        marks (the reach / ori deficit observations) and rate trackers restart."""
+        for name in (
+            "_last_reach_dist", "_last_pos_err", "_last_ori_err", "_reach_mark", "_ori_mark",
+            "_last_ori_fine", "_last_ori_inner", "_last_pos_inner",
+        ):
+            getattr(rl_env, name)[env_ids] = float("nan")
+        rl_env._in_success[env_ids] = False
+        rl_env._oriented_once[env_ids] = False
+        rl_env.last_tcp_pos[env_ids] = float("nan")
+        rl_env.last_last_tcp_pos[env_ids] = float("nan")
+        rl_env.tcp_rate_max[env_ids] = 0.0
+        for name in ("actions", "prev_actions", "prev_prev_actions"):
+            getattr(rl_env, name)[env_ids] = 0.0
+
+    def _setup_asset_references(self, base_env: BaseEnv, rl_env: RotateEnv, env_data: dict, env_ids: torch.Tensor = None):
+        rl_env.block = base_env.scene[env_data[env_ids[0]]["obj"]]
+        # config_setup_only skips _setup_scene_objects, so pseudo FlipEnv needs block_sizes.
+        if not hasattr(rl_env, "block_sizes"):
+            # block_size lives on domain_randomization (dr_cfg), not directly on cfg.
+            block_size = torch.tensor(rl_env.dr_cfg.block_size, device=base_env.device, dtype=torch.float32)
+            rl_env.block_sizes = block_size.unsqueeze(0).expand(base_env.num_envs, -1).clone()
+
+        from toyblocks.utils import obs_utils
+        bbox = obs_utils.get_bounding_box(rl_env.block)
+        rl_env.block_sizes[env_ids] = bbox[env_ids, 1] - bbox[env_ids, 0]

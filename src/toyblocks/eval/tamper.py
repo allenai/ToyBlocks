@@ -261,7 +261,7 @@ class TamperCollector:
         else:
             env_indices = list(reset_env_ids)
 
-        env_slots = getattr(base_env, "env_slots", None)
+        num_profiles = getattr(base_env, "num_scene_profiles", None)
 
         for env_idx in env_indices:
             env_idx = int(env_idx)
@@ -295,7 +295,9 @@ class TamperCollector:
                 "pddl_goal": setup.get("pddl_goal"),
                 # The env slot's baked scene profile; vecgen may only run this
                 # state in a slot whose profile matches.
-                "scene_profile_id": int(env_slots[env_idx]) if env_slots is not None else 0,
+                "scene_profile_id": (
+                    env_idx % int(num_profiles) if num_profiles else 0
+                ),
                 "cube_scale": setup.get("cube_scale"),
                 "table_height": setup.get("table_height"),
                 "source_problem": setup.get("source_problem"),
@@ -489,29 +491,15 @@ class TamperCollector:
             # Instance i of this dir's reset_states.pkl is indices[i], so the
             # metadata below is what maps a plan back to the episode it came from.
             states = tree_utils.cat([self._states[i] for i in indices])
-            states = tree_utils.reshape(states, (len(indices), -1))
             states_np = common_utils.to_numpy(states)
 
             profile_ids = np.array(
                 [self._records[i]["scene_profile_id"] for i in indices], dtype=np.int64
             )
-            num_profiles = (
-                getattr(self._base_env, "MAX_NON_SIM_STATE_RANDOMIZATIONS", None)
-                or getattr(self._base_env, "num_scene_profiles", None)
-                or 1
-            )
-            scene_profile = getattr(self._base_env, "scene_profile", None)
-            profiles = (
-                [scene_profile(int(pid)) for pid in sorted(set(profile_ids.tolist()))]
-                if callable(scene_profile)
-                else None
-            )
+            num_profiles = getattr(self._base_env, "num_scene_profiles", None) or 1
 
             with open(dest / RESET_STATES_FILENAME, "wb") as f:
-                pickle.dump(
-                    pack_reset_states(states_np, profile_ids, int(num_profiles), profiles=profiles),
-                    f,
-                )
+                pickle.dump(pack_reset_states(states_np, profile_ids, int(num_profiles)), f)
 
             vecgen_slugs = self._write_problems_index(dest, indices)
             failures = []

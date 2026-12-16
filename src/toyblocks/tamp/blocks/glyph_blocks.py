@@ -28,12 +28,16 @@ MULTI_DIGIT_GLYPHS: tuple[str, ...] = ("10",)
 #: Known glyph asset libraries. Each ships one USD per glyph under
 #: ``<library>/usd/<GLYPH>.usd`` (relative to ``toyblocks.OBJECT_ASSET_DIR``).
 #: ``train_blocks`` is the original set; ``train_blocks_large`` is the larger
-#: AlphabetBlockLarge set. Kept in sync with the ``objects`` sources listed in
-#: ``asset_manifest.json``.
-GLYPH_LIBRARIES: tuple[str, ...] = ("train_blocks", "train_blocks_large")
+#: AlphabetBlockLarge set; ``train_blocks_large_no_transparency`` is that set as one
+#: opaque mesh per block (no alpha-tested decals). Kept in sync with the ``objects``
+#: sources listed in ``asset_manifest.json``.
+GLYPH_LIBRARIES: tuple[str, ...] = (
+    "train_blocks",
+    "train_blocks_large",
+    "train_blocks_large_no_transparency",
+)
 
-#: Library used when a caller does not select one. All datagen / eval scenes use the
-#: AlphabetBlockLarge set; pass ``train_blocks`` explicitly for the original assets.
+#: library used when a caller does not select one; pass ``train_blocks`` for the original assets
 DEFAULT_GLYPH_LIBRARY = "train_blocks_large"
 
 #: Default glyph library for dataset-driven eval codegen (``run_eval_pipeline.sh``,
@@ -47,6 +51,7 @@ EVAL_DEFAULT_GLYPH_LIBRARY = "train_blocks_large"
 _GLYPH_LIBRARY_EXT: dict[str, str] = {
     "train_blocks": "usd",
     "train_blocks_large": "usda",
+    "train_blocks_large_no_transparency": "usda",
 }
 
 #: Orientation in which a glyph reads upright from the front camera. ``block_r``

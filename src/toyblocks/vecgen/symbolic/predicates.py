@@ -5,11 +5,9 @@
 - ``ori_of(b, o)``:  check_quat(q, ORI[o], yaw 40 deg, axis 5 deg)        (ori_of.py)
 - ``next_to(a, b)``: |dz| <= 0.02 and flush on one axis (+-0.03) centred on the other (+-0.04)
 - ``clear(b)``:      no block is ``on`` it
-- ``on_right(a, b)``: |dy| = half_a + half_b + 5 mm (+-0.03), |dx| <= 0.04, |dz| <= 0.02
-  (on_right.py; like the TAMP class and the env check, the side is not checked)
-- ``on_left`` / ``on_back`` / ``on_front(a, b)``: centre distance 0.065 / 0.065 / 0.05 (+-0.01)
-  along y / x / x, |dz| <= 0.01, the other axis within 0.04 (on_left.py, on_back.py,
-  on_front.py; side not checked)
+- ``on_front`` / ``on_back`` / ``on_left`` / ``on_right(a, b)``: a flush on that side of b
+  (+x / -x / -y / +y in b's edge frame), half a + half b + 5 mm apart (+-1 cm), offset across
+  by at most 1 cm, bottom faces level within 1 cm (:mod:`toyblocks.vecgen.symbolic.sides`)
 - ``pick_obstructs(a, b)``: xy distance <= 0.1 and |dz| <= 0.02 (no TAMP class; the env's
   ``pddl_goal_tensor_conversions.goal_pick_obstructs``)
 
@@ -34,6 +32,7 @@ from toyblocks.vecgen.math import (
     world_extents,
 )
 from toyblocks.vecgen.symbolic.pddl import And, Fact, Not, Or
+from toyblocks.vecgen.symbolic.sides import SIDE_OF_PREDICATE, side_satisfied
 
 _S = math.sqrt(0.5)
 ORI_NAMES = [f"o{i}" for i in range(1, 25)]
@@ -74,10 +73,6 @@ TABLE_TOP_ABOVE_ROOT = 0.01
 TABLE_HALF_EXTENTS = (0.3, 0.4)  # sim2real slab is 0.6 x 0.8 after its -90 deg yaw
 YAW_TOL_DEG = 40.0
 AXIS_TOL_DEG = 5.0
-ADJACENCY_GAP = 0.005  # predicates/next_to.py, on_right's gap
-SIDE_CUBE_WIDTH = 0.045  # on_left / on_front / on_back assume a 4.5 cm cube
-SIDE_OFFSET = 0.02  # on_left.py / on_back.py
-FRONT_OFFSET = 0.005  # on_front.py
 PICK_OBSTRUCTS_XY = 0.1
 PICK_OBSTRUCTS_DZ = 0.02
 #: Predicates :func:`goal_facts_satisfied` can evaluate from poses.
@@ -179,41 +174,25 @@ def next_to(pose_a: Tensor, pose_b: Tensor, size_a: Tensor, size_b: Tensor) -> T
     return z_ok & (x_adj | y_adj)
 
 
-def _isclose(a: Tensor, b: Tensor | float, atol: float) -> Tensor:
-    return torch.isclose(a, torch.as_tensor(b, dtype=a.dtype, device=a.device).expand_as(a), atol=atol)
+def on_side(side: str, pose_a: Tensor, pose_b: Tensor, size_a: Tensor, size_b: Tensor) -> Tensor:
+    """``(on_<side> a b)``: a flush on ``side`` of b (:func:`sides.side_satisfied`)."""
+    return side_satisfied(pose_a, pose_b, size_a, size_b, side)
 
 
 def on_right(pose_a: Tensor, pose_b: Tensor, size_a: Tensor, size_b: Tensor) -> Tensor:
-    """``a`` beside ``b`` along y, touching with a 5 mm gap (sizes: body-frame edge lengths,
-    used unrotated as ``on_right.py`` does)."""
-    d = pose_a[..., :3] - pose_b[..., :3]
-    sep = (size_a[..., 1] + size_b[..., 1]) / 2 + ADJACENCY_GAP
-    return (
-        _isclose(d[..., 1].abs(), sep, 0.03)
-        & _isclose(pose_a[..., 2], pose_b[..., 2], 0.02)
-        & _isclose(pose_a[..., 0], pose_b[..., 0], 0.04)
-    )
+    return on_side("right", pose_a, pose_b, size_a, size_b)
 
 
-def _fixed_side(pose_a: Tensor, pose_b: Tensor, axis: int, distance: float) -> Tensor:
-    other = 1 - axis
-    return (
-        _isclose((pose_a[..., axis] - pose_b[..., axis]).abs(), distance, 0.01)
-        & _isclose(pose_a[..., 2], pose_b[..., 2], 0.01)
-        & _isclose(pose_a[..., other], pose_b[..., other], 0.04)
-    )
+def on_left(pose_a: Tensor, pose_b: Tensor, size_a: Tensor, size_b: Tensor) -> Tensor:
+    return on_side("left", pose_a, pose_b, size_a, size_b)
 
 
-def on_left(pose_a: Tensor, pose_b: Tensor) -> Tensor:
-    return _fixed_side(pose_a, pose_b, 1, SIDE_CUBE_WIDTH + SIDE_OFFSET)
+def on_back(pose_a: Tensor, pose_b: Tensor, size_a: Tensor, size_b: Tensor) -> Tensor:
+    return on_side("back", pose_a, pose_b, size_a, size_b)
 
 
-def on_back(pose_a: Tensor, pose_b: Tensor) -> Tensor:
-    return _fixed_side(pose_a, pose_b, 0, SIDE_CUBE_WIDTH + SIDE_OFFSET)
-
-
-def on_front(pose_a: Tensor, pose_b: Tensor) -> Tensor:
-    return _fixed_side(pose_a, pose_b, 0, SIDE_CUBE_WIDTH + FRONT_OFFSET)
+def on_front(pose_a: Tensor, pose_b: Tensor, size_a: Tensor, size_b: Tensor) -> Tensor:
+    return on_side("front", pose_a, pose_b, size_a, size_b)
 
 
 def pick_obstructs(pose_a: Tensor, pose_b: Tensor) -> Tensor:
@@ -229,14 +208,8 @@ def pair_predicate(
         return on(pose_a, pose_b)
     if pred == "next_to":
         return next_to(pose_a, pose_b, size_a, size_b)
-    if pred == "on_right":
-        return on_right(pose_a, pose_b, size_a, size_b)
-    if pred == "on_left":
-        return on_left(pose_a, pose_b)
-    if pred == "on_back":
-        return on_back(pose_a, pose_b)
-    if pred == "on_front":
-        return on_front(pose_a, pose_b)
+    if pred in SIDE_OF_PREDICATE:
+        return on_side(SIDE_OF_PREDICATE[pred], pose_a, pose_b, size_a, size_b)
     if pred == "pick_obstructs":
         return pick_obstructs(pose_a, pose_b)
     raise ValueError(f"{pred!r} is not a two-block geometric predicate")

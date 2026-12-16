@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 
 # End-to-end datagen smoke test: PDDL -> task package -> vecgen (FF + cuRobo
-# planning and Isaac execution in one loop) -> LeRobot dataset. Parameterized by --task so CI covers more than
-# one scene: `flip_pnp` runs the template's sim2real preset, `rotate` runs
-# droid_with_box_table (baked via generate_task_from_pddl.py --scene_preset_id).
+# planning and Isaac execution in one loop) -> LeRobot dataset. Parameterized by
+# --task: `flip_pnp` (reorient, then pick-and-place) and `rotate`, both in the
+# template's sim2real scene preset (the droid_with_box_table preset does not
+# build on Isaac Lab 3).
 # Both PDDLs carry the production randomization annotations, so codegen samples 8
 # distinct (block_size, table_height, friction) profiles -- which is what
 # tests/eval/scene_load.sh then needs in order to pick episodes across profiles.
@@ -46,24 +47,27 @@ while [[ $# -gt 0 ]]; do
         --debug) USE_DEBUGGER=true; shift ;;
         --no-ui) NO_UI=true; shift ;;
         --use-wandb) USE_WANDB=true; shift ;;
-        *) echo "Unkown option: $1. Run with --help for options"; exit 1 ;;
+        *) echo "Unknown option: $1. Run with --help for options"; exit 1 ;;
     esac
 done
 
 if [ "$SHOW_HELP" = true ]; then
     cat <<EOF
-Not sure what to put here, but this script does some cool stuff :D
+End-to-end datagen smoke test: PDDL -> task package -> vecgen -> LeRobot dataset,
+gated on the success rate. Needs jq and bc.
 Usage: ./tests/tamp/datagen.sh [OPTIONS]
 
 Options:
   -h, --help    Display this help message
   --mode        One of (generate-task | vecgen | save-to-wandb | all)
   --task        One of (flip_pnp | rotate | all). Default: all
-                  flip_pnp -> sim2real scene,             datasets/pnp_test
-                  rotate   -> droid_with_box_table scene, datasets/rotate_test
+                  flip_pnp -> sim2real scene, datasets/pnp_test
+                  rotate   -> sim2real scene, datasets/rotate_test
   --record-data Also record camera videos (needed by tests/eval/scene_load.sh)
   --debug       Run with post-mortem debugging mode enabled to stop and break when we get a crash
   --no-ui       Runs the script without fzf prompting with its TUI for user input
+  --use-wandb   With --mode all, also push results.json and videos to Weights & Biases
+                (project toyblocks-ci; needs WANDB_API_KEY or a wandb login)
 
 Example: ./tests/tamp/datagen.sh --mode all --task rotate --record-data --no-ui
 EOF
@@ -119,8 +123,8 @@ cat << 'EOF' > "${TMP_DIR}/flip_pnp_r_on_red.pddl"
 )
 EOF
 
-# Second scene coverage: same randomization triple, ROTATE action only, run in
-# droid_with_box_table so the two recorded datasets carry different scene_ids.
+# Second task: same randomization triple, ROTATE action only, in the same
+# sim2real scene as flip_pnp.
 # block_r is declared under block_r_e, not the abstract `block` supertype: the
 # rotate action takes `?b - block` so either grounds it, but every task_gen
 # script, every checked-in problem and the oracle's _LETTER_BLOCK_TYPES map
@@ -173,13 +177,10 @@ select_task() {
             TASK_SLUG=rotate_test
             DATA_DIR=datasets/rotate_test
             # robot_id: see flip_pnp (the obs-contract goldens).
-            SCENE_ARGS=(--scene_preset_id droid_with_box_table --robot_id fr3_robotiq_gripper_softer)
-            # vecgen measured 16/16 (seed 0, RTX 5090); 0.9 fails at the second
-            # failure of 16.
-            # The droid_with_box_table table baseline differs from sim2real, so
-            # sampled reset states can sit further from the arm's comfortable
-            # workspace -- planning success is the first thing to check if this
-            # case degrades below 0.9 or trips MIN_POLICIES.
+            # The default scene, as flip_pnp: the Isaac 5 droid_with_box_table preset does not build
+            # on Isaac Lab 3 (no robot_table articulation).
+            SCENE_ARGS=(--robot_id fr3_robotiq_gripper_softer)
+            # 0.9 fails at the second failure of 16.
             SUCCESS_THRESHOLD=0.9
             MIN_POLICIES=8
             ;;
@@ -355,7 +356,7 @@ run_all_stages() {
     echo "[INFO]: ${DATA_DIR} total=${total_policies} success_rate=${success_rate}"
 
     # Both halves of the gate exit non-zero, not just sad: this is the only
-    # quality gate -- CI chains ./tests/eval/scene_load.sh after this script, and
+    # quality gate -- ./tests/eval/scene_load.sh runs on these datasets next, and
     # verifying the scene of a 10%-success datagen run is verifying almost
     # nothing. Note this aborts any remaining --task, by design.
     if (( total_policies < MIN_POLICIES )); then
@@ -387,6 +388,6 @@ for t in "${TASKS[@]}"; do
         vecgen) vecgen_record ;;
         save-to-wandb) save_to_wandb ;;
         all) run_all_stages ;;
-        *) echo "Unkown 'mode' option ${MODE}. Use [generate-task|vecgen|save-to-wandb|all]"; exit 1 ;;
+        *) echo "Unknown 'mode' option ${MODE}. Use [generate-task|vecgen|save-to-wandb|all]"; exit 1 ;;
     esac
 done

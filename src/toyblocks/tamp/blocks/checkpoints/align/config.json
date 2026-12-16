@@ -1,0 +1,1182 @@
+{
+    "_wandb": {
+      "value": {
+        "cli_version": "0.26.1",
+        "m": [],
+        "python_version": "3.12.8",
+        "t": {
+          "1": [
+            1,
+            50
+          ],
+          "2": [
+            1,
+            50
+          ],
+          "3": [
+            3,
+            5,
+            13,
+            14,
+            15,
+            16,
+            61,
+            62
+          ],
+          "4": "3.12.8",
+          "5": "0.26.1",
+          "12": "0.26.1",
+          "13": "linux-x86_64"
+        }
+      }
+    },
+    "amp": {
+      "value": "float16"
+    },
+    "auto_resume": {
+      "value": true
+    },
+    "batch_size": {
+      "value": 8192
+    },
+    "buffer": {
+      "value": {
+        "data_cuda": false,
+        "pixels_cuda": false,
+        "prefetch_queue_len": 4,
+        "size": 102400000,
+        "store_async": true
+      }
+    },
+    "checkpoint": {
+      "value": "runs/sac-ToyBlocks-Align-v0/state-2026-rate_kernel-ss15-ne4096-gs16-buf102M-h100-newton-nodistractors-rot6d-g099-noposfloor-nomaxtcp/models/latest.pt"
+    },
+    "compile": {
+      "value": true
+    },
+    "cuda": {
+      "value": true
+    },
+    "cudagraphs": {
+      "value": true
+    },
+    "cudagraphs_warmup": {
+      "value": 2
+    },
+    "distill": {
+      "value": null
+    },
+    "env": {
+      "value": {
+        "_post_parse_cfg_args": [],
+        "control_mode": "arm_relative_joint_target_no_gripper",
+        "device": "cuda:0",
+        "disable_fabric": false,
+        "enable_cameras": false,
+        "env_cfg": {
+          "action_noise_model": null,
+          "action_space": "Box(-1.0, 1.0, (4096, 7), float32)",
+          "always_spawn_cameras": false,
+          "auto_reset": true,
+          "camera_cfgs": {
+            "front_camera": {
+              "background_color": null,
+              "class_type": "isaaclab.sensors.camera.tiled_camera.TiledCamera",
+              "cloning_contexts": [],
+              "colorize_instance_id_segmentation": true,
+              "colorize_instance_segmentation": true,
+              "colorize_semantic_segmentation": true,
+              "data_types": [
+                "rgb",
+                "distance_to_image_plane",
+                "instance_segmentation",
+                "semantic_segmentation"
+              ],
+              "debug_vis": false,
+              "depth_clipping_behavior": "none",
+              "height": 360,
+              "isp_cfg": null,
+              "offset": {
+                "convention": "ros",
+                "pos": [
+                  0.944958,
+                  0.000714,
+                  0.48414
+                ],
+                "rot": [
+                  0.6272114,
+                  0.6272114,
+                  -0.3265056,
+                  -0.3265056
+                ]
+              },
+              "prim_path": "/World/envs/env_[^/]+/FrontCamera",
+              "renderer_cfg": {
+                "class_type": "isaaclab_newton.renderers.newton_warp_renderer.NewtonWarpRenderer",
+                "cloning_contexts": [
+                  "isaaclab_newton.cloner.NewtonReplicateContext"
+                ],
+                "colorize_instance_segmentation": true,
+                "colorize_semantic_segmentation": true,
+                "create_default_light": true,
+                "depth_clipping_behavior": "none",
+                "enable_ambient_lighting": true,
+                "enable_backface_culling": false,
+                "enable_shadows": false,
+                "enable_textures": true,
+                "kernel_block_dim": 64,
+                "launcher_type": null,
+                "max_distance": 1000,
+                "render_order": "tiled",
+                "renderer_type": "newton_warp",
+                "semantic_filter": "*:*",
+                "tile_rendering_height": 8,
+                "tile_rendering_width": 8,
+                "use_cuda_graph": true
+              },
+              "semantic_filter": "*:*",
+              "spawn": {
+                "clipping_range": [
+                  0.05,
+                  100
+                ],
+                "copy_from_source": true,
+                "distortion": null,
+                "f_stop": 0,
+                "focal_length": 0.61417474746875,
+                "focus_distance": 400,
+                "func": "isaaclab.sim.spawners.sensors.sensors.spawn_camera",
+                "horizontal_aperture": 1,
+                "horizontal_aperture_offset": 0,
+                "lock_camera": true,
+                "projection_type": "pinhole",
+                "semantic_tags": null,
+                "spawn_path": null,
+                "vertical_aperture": 0.5625,
+                "vertical_aperture_offset": 0,
+                "visible": true
+              },
+              "update_latest_camera_pose": true,
+              "update_period": 0,
+              "width": 640
+            },
+            "gripper_camera": {
+              "background_color": null,
+              "class_type": "isaaclab.sensors.camera.tiled_camera.TiledCamera",
+              "cloning_contexts": [],
+              "colorize_instance_id_segmentation": true,
+              "colorize_instance_segmentation": true,
+              "colorize_semantic_segmentation": true,
+              "data_types": [
+                "rgb",
+                "distance_to_image_plane",
+                "instance_segmentation",
+                "semantic_segmentation"
+              ],
+              "debug_vis": false,
+              "depth_clipping_behavior": "none",
+              "height": 360,
+              "isp_cfg": null,
+              "offset": {
+                "convention": "ros",
+                "pos": [
+                  0.031,
+                  0.074,
+                  0.022
+                ],
+                "rot": [
+                  0.005634,
+                  -0.169037,
+                  0.985593,
+                  -0.000966
+                ]
+              },
+              "prim_path": "/World/envs/env_[^/]+/Robot/panda/robotiq_arg2f_base_link/GripperCamera",
+              "renderer_cfg": {
+                "class_type": "isaaclab_newton.renderers.newton_warp_renderer.NewtonWarpRenderer",
+                "cloning_contexts": [
+                  "isaaclab_newton.cloner.NewtonReplicateContext"
+                ],
+                "colorize_instance_segmentation": true,
+                "colorize_semantic_segmentation": true,
+                "create_default_light": true,
+                "depth_clipping_behavior": "none",
+                "enable_ambient_lighting": true,
+                "enable_backface_culling": false,
+                "enable_shadows": false,
+                "enable_textures": true,
+                "kernel_block_dim": 64,
+                "launcher_type": null,
+                "max_distance": 1000,
+                "render_order": "tiled",
+                "renderer_type": "newton_warp",
+                "semantic_filter": "*:*",
+                "tile_rendering_height": 8,
+                "tile_rendering_width": 8,
+                "use_cuda_graph": true
+              },
+              "semantic_filter": "*:*",
+              "spawn": {
+                "clipping_range": [
+                  0.05,
+                  100
+                ],
+                "copy_from_source": true,
+                "distortion": null,
+                "f_stop": 0,
+                "focal_length": 0.57830572128125,
+                "focus_distance": 400,
+                "func": "isaaclab.sim.spawners.sensors.sensors.spawn_camera",
+                "horizontal_aperture": 1,
+                "horizontal_aperture_offset": 0,
+                "lock_camera": true,
+                "projection_type": "pinhole",
+                "semantic_tags": null,
+                "spawn_path": null,
+                "vertical_aperture": 0.5625,
+                "vertical_aperture_offset": 0,
+                "visible": true
+              },
+              "update_latest_camera_pose": true,
+              "update_period": 0,
+              "width": 640
+            },
+            "left_camera": {
+              "background_color": null,
+              "class_type": "isaaclab.sensors.camera.tiled_camera.TiledCamera",
+              "cloning_contexts": [],
+              "colorize_instance_id_segmentation": true,
+              "colorize_instance_segmentation": true,
+              "colorize_semantic_segmentation": true,
+              "data_types": [
+                "rgb",
+                "distance_to_image_plane",
+                "instance_segmentation",
+                "semantic_segmentation"
+              ],
+              "debug_vis": false,
+              "depth_clipping_behavior": "none",
+              "height": 480,
+              "isp_cfg": null,
+              "offset": {
+                "convention": "ros",
+                "pos": [
+                  0.15,
+                  0.4,
+                  0.45
+                ],
+                "rot": [
+                  0.151496,
+                  -0.317428,
+                  0.84482,
+                  -0.403198
+                ]
+              },
+              "prim_path": "/World/envs/env_[^/]+/LeftCamera",
+              "renderer_cfg": {
+                "class_type": "isaaclab_physx.renderers.isaac_rtx_renderer.IsaacRtxRenderer",
+                "cloning_contexts": [],
+                "colorize_instance_id_segmentation": true,
+                "colorize_instance_segmentation": true,
+                "colorize_semantic_segmentation": true,
+                "depth_clipping_behavior": "none",
+                "enable_scene_partitioning": true,
+                "global_settings": {
+                  "ambient_light_intensity": null,
+                  "ambient_occlusion_denoiser_mode": null,
+                  "antialiasing_mode": null,
+                  "carb_settings": null,
+                  "dlss_mode": null,
+                  "dome_light_upper_lower_strategy": null,
+                  "enable_ambient_occlusion": null,
+                  "enable_cached_raytracing": null,
+                  "enable_direct_lighting": null,
+                  "enable_dl_denoiser": null,
+                  "enable_dlssg": null,
+                  "enable_global_illumination": null,
+                  "enable_reflections": null,
+                  "enable_shadows": null,
+                  "enable_translucency": null,
+                  "max_bounces": null,
+                  "max_samples_per_launch": null,
+                  "samples_per_pixel": null,
+                  "show_all_partitions_by_default": null,
+                  "split_clearcoat": null,
+                  "split_glass": null,
+                  "split_rough_reflection": null,
+                  "subpixel_mode": null,
+                  "view_tile_limit": null
+                },
+                "launcher_type": null,
+                "renderer_type": "isaac_rtx",
+                "semantic_filter": "*:*"
+              },
+              "semantic_filter": "*:*",
+              "spawn": {
+                "clipping_range": [
+                  0.1,
+                  3
+                ],
+                "copy_from_source": true,
+                "distortion": null,
+                "f_stop": 0,
+                "focal_length": 2.12,
+                "focus_distance": 0.6,
+                "func": "isaaclab.sim.spawners.sensors.sensors.spawn_camera",
+                "horizontal_aperture": 5.139,
+                "horizontal_aperture_offset": 0,
+                "lock_camera": true,
+                "projection_type": "pinhole",
+                "semantic_tags": null,
+                "spawn_path": null,
+                "vertical_aperture": null,
+                "vertical_aperture_offset": 0,
+                "visible": true
+              },
+              "update_latest_camera_pose": true,
+              "update_period": 0.1,
+              "width": 640
+            }
+          },
+          "compute_final_obs": false,
+          "decimation": 4,
+          "distance_threshold": 0.01,
+          "distractor_barrier_prob": 0,
+          "distractor_barrier_reject_max_iters": 16,
+          "distractor_distance_threshold": 0.03,
+          "distractor_orientation_threshold": 0.5,
+          "distractor_stack_prob": 0.5,
+          "domain_randomization": {
+            "actuation_offset_range": [
+              -0.05,
+              0.05
+            ],
+            "block_size": [
+              0.04,
+              0.04,
+              0.04
+            ],
+            "block_size_num_buckets": 64,
+            "block_size_range": [
+              0.03,
+              0.05
+            ],
+            "com_offset_ranges": {
+              "block": 0.01
+            },
+            "ctrl_delay_step_range": [
+              0,
+              1
+            ],
+            "density_ranges": {
+              "block": [
+                300,
+                700
+              ]
+            },
+            "dynamic_friction_ranges": {
+              "robot::inner_finger$": [
+                0.75,
+                1
+              ],
+              "table+block": [
+                0.75,
+                1
+              ]
+            },
+            "link_mass_range": [
+              0.8,
+              1.2
+            ],
+            "pd_gain_scale_range": [
+              0.5,
+              1.5
+            ],
+            "randomize_actuation_offset": true,
+            "randomize_block_size": true,
+            "randomize_com": true,
+            "randomize_ctrl_delay": false,
+            "randomize_density": true,
+            "randomize_friction": true,
+            "randomize_link_mass": true,
+            "randomize_pd_gains": true,
+            "randomize_restitution": false,
+            "randomize_rfi_lim": true,
+            "randomize_torque_rfi": true,
+            "restitution_ranges": {
+              "block": [
+                0,
+                0
+              ],
+              "table": [
+                0,
+                0
+              ]
+            },
+            "rfi_lim": 0.025,
+            "rfi_lim_range": [
+              0.8,
+              1.2
+            ],
+            "static_friction_ranges": {
+              "robot::inner_finger$": [
+                0.55,
+                0.6
+              ],
+              "table+block": [
+                0.38,
+                0.7
+              ]
+            }
+          },
+          "enable_distractors": false,
+          "enable_visual_markers": false,
+          "env_slots": [],
+          "episode_length_s": 6,
+          "events": null,
+          "frame_transformers": {
+            "ee": {
+              "class_type": "isaaclab.sensors.frame_transformer.frame_transformer.FrameTransformer",
+              "cloning_contexts": [],
+              "debug_vis": false,
+              "prim_path": "/World/envs/env_[^/]+/Robot/panda/base_link",
+              "source_frame_offset": {
+                "pos": [
+                  0,
+                  0,
+                  0
+                ],
+                "rot": [
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              "target_frames": [
+                {
+                  "name": "end_effector",
+                  "offset": {
+                    "pos": [
+                      0,
+                      0,
+                      0.2418
+                    ],
+                    "rot": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ]
+                  },
+                  "prim_path": "/World/envs/env_[^/]+/Robot/panda/panda_link7"
+                }
+              ],
+              "update_period": 0,
+              "visualizer_cfg": {
+                "class_type": "isaaclab.markers.visualization_markers.VisualizationMarkers",
+                "markers": {
+                  "frame": {
+                    "activate_contact_sensors": false,
+                    "articulation_props": null,
+                    "articulation_props_create_if_missing": false,
+                    "collision_props": null,
+                    "copy_from_source": true,
+                    "deformable_props": null,
+                    "ensure_drives_exist": false,
+                    "fix_root_link": null,
+                    "fixed_tendons_props": null,
+                    "func": "isaaclab.sim.spawners.from_files.from_files.spawn_from_usd",
+                    "joint_drive_props": null,
+                    "joint_drive_props_create_if_missing": false,
+                    "make_uninstanceable": false,
+                    "mass_props": null,
+                    "mass_props_create_if_missing": false,
+                    "physics_material": null,
+                    "physics_material_path": "material",
+                    "rigid_props": null,
+                    "scale": [
+                      0.05,
+                      0.05,
+                      0.05
+                    ],
+                    "semantic_tags": null,
+                    "spatial_tendons_props": null,
+                    "spawn_path": null,
+                    "surface_deformable_props": null,
+                    "usd_path": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.1/Isaac/Props/UIElements/frame_prim.usd",
+                    "variants": null,
+                    "visible": true,
+                    "visual_material": null,
+                    "visual_material_path": "material",
+                    "volume_deformable_props": null
+                  }
+                },
+                "prim_path": "/Visuals/franka_droid_ee_frame"
+              }
+            }
+          },
+          "geodesic_grid_margin": 0.25,
+          "geodesic_grid_n": 128,
+          "ignore_terminations": true,
+          "init_randomization": {
+            "block_candidate_poses": 8,
+            "block_reject_max_iters": 64,
+            "block_spawn_robot_dist_range": [
+              0.35,
+              0.75
+            ],
+            "block_spawn_x_range": [
+              -0.24,
+              0.24
+            ],
+            "block_spawn_y_range": [
+              -0.3,
+              0.3
+            ],
+            "block_spawn_yaw_range": [
+              -3.141592653589793,
+              3.141592653589793
+            ],
+            "distractor_reject_max_iters": 64,
+            "distractor_spawn_x_range": [
+              -0.26,
+              0.26
+            ],
+            "distractor_spawn_y_range": [
+              -0.3,
+              0.3
+            ],
+            "distractor_spawn_yaw_range": [
+              -3.141592653589793,
+              3.141592653589793
+            ],
+            "distractor_stack_spawn_yaw_range": [
+              -0.5235987755982988,
+              0.5235987755982988
+            ],
+            "ee_col_candidates": 8,
+            "ee_col_reject_max_iters": 64,
+            "ee_footprint_half_length": 0.08,
+            "ee_footprint_half_width": 0.021,
+            "ee_ik_candidates": 8,
+            "ee_ik_reject_max_iters": 64,
+            "ee_tilt_noise": 0.3490658503988659,
+            "ee_tip_below_tcp": 0.0388,
+            "ee_x_noise": 0.04,
+            "ee_y_noise": 0.04,
+            "ee_yaw_noise": 3.141592653589793,
+            "ee_z_noise": 0.02,
+            "goal_reject_max_iters": 64,
+            "goal_spawn_x_range": [
+              -0.24,
+              0.24
+            ],
+            "goal_spawn_y_range": [
+              -0.3,
+              0.3
+            ],
+            "goal_xy_offset_max_radius": 0.15,
+            "goal_xy_offset_min_radius": 0.05,
+            "goal_yaw_range": [
+              -1.57,
+              1.57
+            ],
+            "randomize_block_pose": true,
+            "randomize_goal_pose": true,
+            "randomize_init_joint_vel": 0,
+            "randomize_table_height": true,
+            "randomize_table_orientation": true,
+            "robot_init_qpos_noise": 0.2,
+            "table_height_range": 0.15,
+            "table_pitch_range": 0.03490658503988659,
+            "table_roll_range": 0.03490658503988659
+          },
+          "is_finite_horizon": false,
+          "log_dir": null,
+          "max_stack_height": 4,
+          "min_num_distractors": 2,
+          "num_actions": null,
+          "num_distractors": 9,
+          "num_distractors_in_obs": 5,
+          "num_observations": null,
+          "num_rerenders_on_reset": 1,
+          "num_states": null,
+          "obs": {
+            "noise_scales": {
+              "agent.joint_pos_arm": {
+                "applicator": "add",
+                "range": [
+                  -0.01,
+                  0.01
+                ]
+              },
+              "agent.joint_pos_gripper": {
+                "applicator": "add",
+                "range": [
+                  -0.01,
+                  0.01
+                ]
+              },
+              "agent.joint_vel_arm": {
+                "applicator": "mul",
+                "range": [
+                  0.5,
+                  1.5
+                ]
+              },
+              "agent.joint_vel_gripper": {
+                "applicator": "mul",
+                "range": [
+                  0.5,
+                  1.5
+                ]
+              }
+            }
+          },
+          "obs_mode": "state",
+          "observation_noise_model": null,
+          "observation_space": "Dict('policy': Dict('state': Box(-inf, inf, (4096, 15, 41), float32)))",
+          "orientation_threshold": 0.2,
+          "prob_buckets": [
+            0.1,
+            0.1,
+            0.3,
+            0.5
+          ],
+          "reach_z_frac": [
+            0.5,
+            1
+          ],
+          "record_metrics": true,
+          "rerender_on_reset": false,
+          "reward": {
+            "act_mag_weight": 1,
+            "act_rate_weight": 1,
+            "distractor_coef": 0.5,
+            "distractor_ori_weight": 1,
+            "distractor_pos_weight": 1,
+            "dof_acc_weight": 1,
+            "dof_vel_weight": 1,
+            "joint_tracking_weight": 1,
+            "max_tcp_rate_weight": 0,
+            "ori_core": 0.3,
+            "ori_fine_weight": 1,
+            "ori_inner_weight": 2,
+            "ori_mark_tol": 0.02,
+            "ori_rate_band": [
+              0.3,
+              0.1
+            ],
+            "ori_rate_fall": 0.25,
+            "ori_rate_target": 3,
+            "ori_rate_weight": 1,
+            "pos_core": 0.05,
+            "pos_fine_weight": 1,
+            "pos_floor_radius": 0.01,
+            "pos_inner_weight": 2,
+            "pos_mark_tol": 0.005,
+            "pos_rate_band": [
+              0.04,
+              0.02
+            ],
+            "pos_rate_fall": 0.04,
+            "pos_rate_target": 0.15,
+            "pos_rate_weight": 1,
+            "rate_floor": 0.1,
+            "rate_regress_scale": 1.2,
+            "reach_mark_tol": 0.005,
+            "reach_rate_band": [
+              0.02,
+              0.005
+            ],
+            "reach_rate_fall": 0.015,
+            "reach_rate_target": 0.06,
+            "reach_rate_weight": 1,
+            "reg_coef": 1.5,
+            "reg_tilt_beta": 0.2,
+            "success_coef": 4,
+            "success_exit_scale": 1.2,
+            "success_hold": 0.03,
+            "success_inner_frac": 0.5,
+            "task_coef": 2,
+            "tcp_rate_weight": 1.5,
+            "tcp_smoothness_weight": 1,
+            "torque_weight": 1
+          },
+          "robot": {
+            "control_mode": "arm_relative_joint_target_no_gripper",
+            "ee_tip_offset": [
+              0,
+              0,
+              0.2806
+            ],
+            "ee_tip_width": 0.022,
+            "gripper_close_fraction": 0.8,
+            "robot_id": "fr3_robotiq_gripper_softer"
+          },
+          "robot_self_collisions": true,
+          "scene": {
+            "class_type": "toyblocks.tasks.blocks_task_interactive_scene.BlocksTaskInteractiveScene",
+            "clone_cfg": {
+              "clone_combinations": [],
+              "clone_strategy": "isaaclab.cloner.cloner_strategies.sequential",
+              "clone_template": "/World/envs/env_{}",
+              "replicate_physics": true
+            },
+            "clone_in_fabric": false,
+            "env_spacing": 10,
+            "filter_collisions": true,
+            "lazy_sensor_update": true,
+            "num_envs": 4096,
+            "replicate_physics": true
+          },
+          "scene_preset_id": "sim2real",
+          "seed": 1,
+          "sim": {
+            "create_stage_in_memory": false,
+            "default_visualizer_cfg": {
+              "background_color": [
+                0.3,
+                0.55,
+                0.82
+              ],
+              "class_type": "isaaclab_visualizers.kit.kit_visualizer.KitVisualizer",
+              "cloning_contexts": [],
+              "create_viewport": false,
+              "dock_position": "SAME",
+              "enable_live_plots": true,
+              "enable_markers": true,
+              "eye": [
+                1.8,
+                1.2,
+                1.2
+              ],
+              "focal_length": 12,
+              "headless": false,
+              "live_plots_update_interval": 5,
+              "lookat": [
+                0.5,
+                -0.2,
+                0
+              ],
+              "max_visible_envs": null,
+              "origin_env_index": 0,
+              "origin_track_path": null,
+              "origin_type": "env",
+              "randomly_sample_visible_envs": true,
+              "streaming_cam_eye": [
+                4,
+                -4,
+                3
+              ],
+              "streaming_cam_renderer_cfg": {
+                "class_type": "isaaclab_physx.renderers.isaac_rtx_renderer.IsaacRtxRenderer",
+                "cloning_contexts": [],
+                "colorize_instance_id_segmentation": true,
+                "colorize_instance_segmentation": true,
+                "colorize_semantic_segmentation": true,
+                "depth_clipping_behavior": "none",
+                "enable_scene_partitioning": true,
+                "global_settings": {
+                  "ambient_light_intensity": null,
+                  "ambient_occlusion_denoiser_mode": null,
+                  "antialiasing_mode": null,
+                  "carb_settings": null,
+                  "dlss_mode": null,
+                  "dome_light_upper_lower_strategy": null,
+                  "enable_ambient_occlusion": null,
+                  "enable_cached_raytracing": null,
+                  "enable_direct_lighting": null,
+                  "enable_dl_denoiser": null,
+                  "enable_dlssg": null,
+                  "enable_global_illumination": null,
+                  "enable_reflections": null,
+                  "enable_shadows": null,
+                  "enable_translucency": null,
+                  "max_bounces": null,
+                  "max_samples_per_launch": null,
+                  "samples_per_pixel": null,
+                  "show_all_partitions_by_default": null,
+                  "split_clearcoat": null,
+                  "split_glass": null,
+                  "split_rough_reflection": null,
+                  "subpixel_mode": null,
+                  "view_tile_limit": null
+                },
+                "launcher_type": null,
+                "renderer_type": "isaac_rtx",
+                "semantic_filter": "*:*"
+              },
+              "streaming_cam_target_prim_path": null,
+              "streaming_depth_max": 10,
+              "streaming_depth_min": 0.1,
+              "streaming_envs": 32,
+              "streaming_gt_types": [
+                "rgb"
+              ],
+              "streaming_sensor_prim_path": null,
+              "streaming_view": false,
+              "tiled_cam_env_indices": null,
+              "tiled_cam_eye": null,
+              "tiled_cam_num": null,
+              "tiled_cam_prim_path": null,
+              "tiled_cam_target_prim_path": null,
+              "tiled_cam_view": null,
+              "viewport_name": null,
+              "visible_env_indices": null,
+              "visualizer_type": "kit",
+              "window_height": 720,
+              "window_width": 1280
+            },
+            "device": "cuda:0",
+            "dt": 0.01,
+            "enable_scene_query_support": false,
+            "gravity": [
+              0,
+              0,
+              -9.81
+            ],
+            "log_dir": null,
+            "logging_level": "WARNING",
+            "physics": {
+              "bvh_constructor_gaussian": "cubql",
+              "bvh_constructor_geometry": "cubql",
+              "bvh_constructor_scene": "sah",
+              "class_type": "isaaclab_newton.physics.mjwarp_manager.NewtonMJWarpManager",
+              "collision_cfg": null,
+              "collision_decimation": 0,
+              "debug_mode": false,
+              "default_shape_cfg": {
+                "gap": 0.01,
+                "kd": 200,
+                "ke": 10000,
+                "margin": 0,
+                "mu": 1
+              },
+              "deterministic": false,
+              "deterministic_mode": "not_guaranteed",
+              "launcher_type": null,
+              "load_visual_shapes": null,
+              "num_substeps": 4,
+              "soft_contact_cfg": null,
+              "solver_cfg": {
+                "actuator_gears": null,
+                "ccd_iterations": 35,
+                "class_type": "isaaclab_newton.physics.mjwarp_manager.NewtonMJWarpManager",
+                "cone": "pyramidal",
+                "default_actuator_gear": null,
+                "disable_contacts": false,
+                "disable_sensors": false,
+                "enable_multiccd": false,
+                "impratio": 1,
+                "integrator": "implicitfast",
+                "iterations": 100,
+                "ls_iterations": 50,
+                "ls_parallel": false,
+                "nconmax": null,
+                "njmax": 1024,
+                "save_to_mjcf": null,
+                "solver": "newton",
+                "solver_type": "mujoco_warp",
+                "tolerance": 0.000001,
+                "update_data_interval": 1,
+                "use_mujoco_contacts": false,
+                "use_mujoco_cpu": false
+              },
+              "use_cuda_graph": true
+            },
+            "physics_material": {
+              "density": null,
+              "dynamic_friction": 0.5,
+              "func": "isaaclab.sim.spawners.materials.physics_materials.spawn_rigid_body_material",
+              "restitution": 0,
+              "static_friction": 0.5
+            },
+            "physics_prim_path": "/physicsScene",
+            "render_interval": 4,
+            "save_logs_to_file": true,
+            "use_fabric": true,
+            "use_newton_actuators": false,
+            "visualizer_cfgs": []
+          },
+          "single_action_space": "Box(-1.0, 1.0, (7,), float32)",
+          "single_observation_space": "Dict('policy': Dict('state': Box(-inf, inf, (15, 41), float32)))",
+          "spawn_only_cameras": null,
+          "state_space": null,
+          "termination": {
+            "act_mag": false,
+            "act_rate": false,
+            "joint_acc_ratio": false,
+            "joint_tracking": false,
+            "joint_vel_ratio": false,
+            "tcp_rate": false,
+            "tcp_smoothness": false,
+            "torque": false
+          },
+          "thresholds": {
+            "act_mag": [
+              0.7,
+              1.4,
+              2.1
+            ],
+            "act_rate": [
+              0.9,
+              1.8,
+              2.7
+            ],
+            "joint_acc_limits": [
+              15,
+              7.5,
+              10,
+              12.5,
+              15,
+              20,
+              20
+            ],
+            "joint_acc_ratio": [
+              0.8,
+              1.6,
+              2.4
+            ],
+            "joint_tracking": [
+              0.1,
+              0.2,
+              0.3
+            ],
+            "joint_vel_ratio": [
+              0.2,
+              0.4,
+              0.6
+            ],
+            "tcp_rate": [
+              0.006,
+              0.012,
+              0.018
+            ],
+            "tcp_smoothness": [
+              0.004,
+              0.008,
+              0.012
+            ],
+            "torque": [
+              21,
+              35,
+              49
+            ]
+          },
+          "ui_window_class_type": "isaaclab.envs.ui.base_env_window.BaseEnvWindow",
+          "use_geodesic_map": true,
+          "video_recorders": [],
+          "viewer": {
+            "asset_name": "robot",
+            "body_name": null,
+            "cam_prim_path": "/OmniverseKit_Persp",
+            "env_index": 0,
+            "eye": [
+              1.8,
+              1.2,
+              1.2
+            ],
+            "lookat": [
+              0.5,
+              -0.2,
+              0
+            ],
+            "origin_type": "env",
+            "resolution": [
+              1280,
+              720
+            ]
+          },
+          "wait_for_textures": true,
+          "xr": null
+        },
+        "env_cfg_hook": null,
+        "experience": "",
+        "headless": true,
+        "ignore_terminations": true,
+        "info": false,
+        "kit_args": "",
+        "max_episode_steps": 150,
+        "num_envs": 4096,
+        "obs_mode": null,
+        "record_video_path": null,
+        "rendering_mode": "balanced",
+        "seed": 1,
+        "task": "ToyBlocks-Align-v0",
+        "verbose": false,
+        "wrappers": [
+          "functools.partial(<class 'toyblocks.rl.envs.wrappers.make_obs.MakeObsWrapper'>, policy_obs_keys={'policy': ['agent.joint_pos_arm_noisy', 'agent.joint_target_action_arm', 'state.object_pos', 'state.object_rot6d', 'state.block_sizes', 'state.reach_deficit', 'state.pos_deficit', 'state.ori_deficit', 'goal.goal_pos', 'goal.goal_rot6d', 'goal.axis_angle_error']}, stack_keys=[('policy', 'state', 15, (0, 0))])"
+        ],
+        "zoom_out_viewer": false
+      }
+    },
+    "eval_env": {
+      "value": {
+        "_post_parse_cfg_args": [],
+        "control_mode": "arm_relative_joint_target_no_gripper",
+        "device": "cuda:0",
+        "disable_fabric": false,
+        "enable_cameras": true,
+        "env_cfg": null,
+        "env_cfg_hook": null,
+        "experience": "",
+        "headless": true,
+        "ignore_terminations": true,
+        "info": false,
+        "kit_args": "",
+        "max_episode_steps": 150,
+        "num_envs": 16,
+        "obs_mode": null,
+        "record_episode_kwargs": {
+          "info_on_video": true,
+          "save_trajectory": false
+        },
+        "record_video_path": "runs/sac-ToyBlocks-Align-v0/state-2026-rate_kernel-ss15-ne4096-gs16-buf102M-h100-newton-nodistractors-rot6d-g099-noposfloor-nomaxtcp/eval_videos",
+        "rendering_mode": "balanced",
+        "seed": 1,
+        "task": "ToyBlocks-Align-v0",
+        "verbose": false,
+        "wrappers": [
+          "functools.partial(<class 'toyblocks.rl.envs.wrappers.make_obs.MakeObsWrapper'>, policy_obs_keys={'policy': ['agent.joint_pos_arm_noisy', 'agent.joint_target_action_arm', 'state.object_pos', 'state.object_rot6d', 'state.block_sizes', 'state.reach_deficit', 'state.pos_deficit', 'state.ori_deficit', 'goal.goal_pos', 'goal.goal_rot6d', 'goal.axis_angle_error']}, stack_keys=[('policy', 'state', 15, (0, 0))])"
+        ],
+        "zoom_out_viewer": false
+      }
+    },
+    "eval_env_train_distribution": {
+      "value": null
+    },
+    "eval_freq": {
+      "value": 10240000
+    },
+    "grad_steps_per_iteration": {
+      "value": 16
+    },
+    "learning_starts": {
+      "value": 131072
+    },
+    "logger": {
+      "value": {
+        "clear_out": false,
+        "exp_name": "sac-ToyBlocks-Align-v0/state-2026-rate_kernel-ss15-ne4096-gs16-buf102M-h100-newton-nodistractors-rot6d-g099-noposfloor-nomaxtcp",
+        "tensorboard": false,
+        "wandb": true,
+        "wandb_dir": "./wandb",
+        "wandb_entity": "ai2-robotics",
+        "wandb_group": "sac-toyblocks_skills",
+        "wandb_id": "twgbnywf",
+        "wandb_project": "toyblocks-rl",
+        "wandb_tags": [],
+        "workspace": "runs"
+      }
+    },
+    "max_time_s": {
+      "value": null
+    },
+    "name": {
+      "value": "sac"
+    },
+    "network": {
+      "value": {
+        "actor": {
+          "arch_cfg": {
+            "block_feature_dim": 128,
+            "n_blocks": 2,
+            "output_mode": "activation"
+          },
+          "type": "rezero_mlp"
+        },
+        "actor_input_proj": null,
+        "critic": {
+          "arch_cfg": {
+            "block_feature_dim": 256,
+            "n_blocks": 2,
+            "output_mode": "activation"
+          },
+          "type": "rezero_mlp"
+        },
+        "critic_input_proj": null,
+        "shared_backbone": null
+      }
+    },
+    "num_eval_steps": {
+      "value": 150
+    },
+    "num_iterations": {
+      "value": 2500000
+    },
+    "per_env_buffer_size": {
+      "value": 25000
+    },
+    "pixel_latency": {
+      "value": [
+        0,
+        0
+      ]
+    },
+    "pixel_stack": {
+      "value": 3
+    },
+    "policy_obs_key": {
+      "value": "state"
+    },
+    "sac": {
+      "value": {
+        "actor_noise_zeta_max": 16,
+        "actor_noise_zeta_mu": 2,
+        "alpha": 0.01,
+        "alpha_lr": 0.0003,
+        "autotune": true,
+        "bootstrap": "truncate",
+        "ensemble_reduction": "min",
+        "gamma": 0.99,
+        "log_std_max": 2,
+        "log_std_min": -10,
+        "max_v": 5,
+        "min_q": 2,
+        "min_v": -5,
+        "num_bins": 101,
+        "num_q": 2,
+        "policy_frequency": 2,
+        "policy_lr": 0.0003,
+        "q_lr": 0.0003,
+        "reward_normalization": "auto",
+        "target_network_frequency": 2,
+        "tau": 0.005
+      }
+    },
+    "save_freq": {
+      "value": 1024000
+    },
+    "save_model_backups": {
+      "value": true
+    },
+    "seed": {
+      "value": 2026
+    },
+    "state_latency": {
+      "value": [
+        0,
+        0
+      ]
+    },
+    "state_stack": {
+      "value": 15
+    },
+    "steps_per_env_per_iteration": {
+      "value": 1
+    },
+    "steps_per_iteration": {
+      "value": 4096
+    },
+    "torch_deterministic": {
+      "value": true
+    },
+    "total_timesteps": {
+      "value": 10240000000
+    },
+    "utd": {
+      "value": 0.00390625
+    }
+  }

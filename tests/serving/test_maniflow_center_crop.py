@@ -14,6 +14,7 @@ from tests.serving.policy_input_fixture import (
 from toyblocks.serving.obs_transforms.maniflow import (
     ManiflowObsTransform,
     _center_crop_box,
+    _center_crop_intrinsics,
     _center_crop_resize_nearest_nhw,
 )
 from toyblocks.serving.obs_transforms.maniflow_blocks_table import (
@@ -90,7 +91,23 @@ def test_target_heatmap_center_peak_unchanged_under_crop() -> None:
     assert (x, y) == peak
 
 
-def test_camera_intrinsics_independent_of_center_crop() -> None:
+def test_center_crop_intrinsics_preserve_rays() -> None:
+    """A cropped+resized pixel back-projects along the ray of its source pixel."""
+    h = w = 224
+    ratio = 0.95
+    top, left, crop = _center_crop_box(h, w, ratio)
+    k = np.array([[200.0, 190.0, 110.0, 115.0]], dtype=np.float32)
+    kc = _center_crop_intrinsics(k, h, w, ratio)[0]
+    s = w / crop
+    for u_out, v_out in [(0.0, 0.0), (223.0, 223.0), (50.0, 170.0)]:
+        # Inverse of align_corners=False resize, then undo the crop offset.
+        u_src = (u_out + 0.5) / s - 0.5 + left
+        v_src = (v_out + 0.5) / s - 0.5 + top
+        assert (u_src - k[0, 2]) / k[0, 0] == pytest.approx((u_out - kc[2]) / kc[0], abs=1e-6)
+        assert (v_src - k[0, 3]) / k[0, 1] == pytest.approx((v_out - kc[3]) / kc[1], abs=1e-6)
+
+
+def test_camera_intrinsics_crop_adjusted() -> None:
     kwargs = dict(
         depth_keys=("front_depth", "gripper_depth"),
         include_ptmap=False,
@@ -100,8 +117,11 @@ def test_camera_intrinsics_independent_of_center_crop() -> None:
     no_crop = ManiflowBlocksTableObsTransform(center_crop_ratio=None, **kwargs)(obs)
     with_crop = ManiflowBlocksTableObsTransform(center_crop_ratio=0.95, **kwargs)(obs)
     assert np.allclose(
-        no_crop["camera_intrinsics"],
+        _center_crop_intrinsics(no_crop["camera_intrinsics"], 224, 224, 0.95),
         with_crop["camera_intrinsics"],
+    )
+    assert with_crop["camera_intrinsics"][0, 0, 0, 0] == pytest.approx(
+        no_crop["camera_intrinsics"][0, 0, 0, 0] * 224 / 212
     )
     rows = no_crop["camera_intrinsics"][0, 0]
     assert rows.shape == (2, 4)

@@ -21,6 +21,17 @@ ENDPOINT_SIGNS = torch.tensor([
     [-1, -1, -1],  # bottom_left_2
 ], dtype=torch.float32)
 
+_ENDPOINT_SIGNS_BY_DEVICE: dict[str, torch.Tensor] = {}
+
+
+def _endpoint_signs(device: torch.device | str) -> torch.Tensor:
+    """:data:`ENDPOINT_SIGNS` on ``device``, copied there once (not per call)."""
+    key = str(device)
+    if key not in _ENDPOINT_SIGNS_BY_DEVICE:
+        _ENDPOINT_SIGNS_BY_DEVICE[key] = ENDPOINT_SIGNS.to(device)
+    return _ENDPOINT_SIGNS_BY_DEVICE[key]
+
+
 def cube_corner_points(
     cube: RigidObject, cube_pos_w: torch.Tensor | None = None, cube_quat_w: torch.Tensor | None = None
 ) -> torch.Tensor:
@@ -42,13 +53,13 @@ def cube_corner_points(
              bottom_right_1 (3D), bottom_right_2 (3D), bottom_left_1 (3D), bottom_left_2 (3D)]
     """
     
-    num_envs = cube.data.root_pose_w.shape[0]
+    num_envs = cube.data.root_pose_w.torch.shape[0]
     bbox = get_bounding_box(cube)
     half_sizes = (bbox[:, 1] - bbox[:, 0]) / 2.0
-    cube_pos_w = cube.data.root_pos_w if cube_pos_w is None else cube_pos_w
-    cube_quat_w = cube.data.root_quat_w if cube_quat_w is None else cube_quat_w
+    cube_pos_w = cube.data.root_pos_w.torch if cube_pos_w is None else cube_pos_w
+    cube_quat_w = cube.data.root_quat_w.torch if cube_quat_w is None else cube_quat_w
 
-    signs = ENDPOINT_SIGNS.to(cube.device)  # (8, 3)
+    signs = _endpoint_signs(cube.device)  # (8, 3)
     endpoints_local = signs.unsqueeze(0) * half_sizes.unsqueeze(1)  # (num_envs, 8, 3)
     
     # Transform endpoints from cube local frame to world frame (batched)
@@ -75,7 +86,7 @@ def get_bounding_box(asset: AssetBase):
         return _BBOX_CACHE[asset.cfg.prim_path]
     obj_spawn = asset.cfg.spawn
     if isinstance(obj_spawn, CuboidCfg):
-        b = asset.data.root_pose_w.shape[0]
+        b = asset.data.root_pose_w.torch.shape[0]
         assert isinstance(asset, RigidObject)
         s = torch.tensor(obj_spawn.size, dtype=torch.float32)  # (3,)
         bbox = torch.stack([-s / 2, s / 2], dim=0).unsqueeze(0).expand(b, -1, -1)  # (b, 2, 3)
@@ -84,12 +95,12 @@ def get_bounding_box(asset: AssetBase):
     elif isinstance(obj_spawn, UsdFileCfg) or isinstance(obj_spawn, MultiAssetSpawnerCfg):
         bbox_cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), includedPurposes=[UsdGeom.Tokens.default_])
 
-        num_envs = asset.data.root_pose_w.shape[0]
+        num_envs = asset.data.root_pose_w.torch.shape[0]
         bboxes = torch.zeros(num_envs, 2, 3, dtype=torch.float32, device=asset.device)
         for i in range(num_envs):
             prim_path = asset.cfg.prim_path 
-            if ".*" in prim_path: 
-                prim_path = prim_path.replace(".*", str(i))
+            if "[^/]+" in prim_path: 
+                prim_path = prim_path.replace("[^/]+", str(i))
             prim = asset.stage.GetPrimAtPath(prim_path)
             bbox = bbox_cache.ComputeLocalBound(prim)
             transform = np.asarray(bbox.GetMatrix())
@@ -113,6 +124,6 @@ def distractors_pos_and_quat(distractors: List[RigidObject]) -> Tuple[torch.Tens
         Tuple of pos and quat tensors. (num_envs * num_distractors, 3) and (num_envs * num_distractors, 4)
     """
 
-    poses = torch.stack([distractor.data.root_pos_w for distractor in distractors], dim=1).reshape(-1, 3)
-    quats = torch.stack([distractor.data.root_quat_w for distractor in distractors], dim=1).reshape(-1, 4)
+    poses = torch.stack([distractor.data.root_pos_w.torch for distractor in distractors], dim=1).reshape(-1, 3)
+    quats = torch.stack([distractor.data.root_quat_w.torch for distractor in distractors], dim=1).reshape(-1, 4)
     return poses, quats

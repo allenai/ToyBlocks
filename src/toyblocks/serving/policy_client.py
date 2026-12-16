@@ -46,8 +46,8 @@ class PolicyClientAdapter:
       step).
     - **unbatched**: the observation is split per environment and
       ``policy.infer`` is called once for each env.  Use this when the policy
-      server only accepts single (unbatched) observations (e.g. the
-      single-agent Molmo2 HL + LL server).
+      server only accepts single (unbatched) observations (e.g. the default
+      openpi VLA serving setup).
     """
 
     def __init__(

@@ -9,9 +9,16 @@ from collections import deque
 
 import torch
 
-from toyblocks.vecgen.play import PlayConfig, PlayEngine, program_skills, read_symbolic_state
+from toyblocks.vecgen.play import (
+    PlayConfig,
+    PlayEngine,
+    evaluable_fact,
+    program_skills,
+    read_symbolic_state,
+)
 from toyblocks.vecgen.program import Program, SkillCall
 from toyblocks.vecgen.symbolic.pddl import Fact, Problem
+from toyblocks.vecgen.symbolic.predicates import ORI_QUATERNIONS, goal_facts_satisfied, ori_index
 from toyblocks.vecgen.symbolic.programs import program_from_plan
 
 EDGE = 0.04
@@ -123,3 +130,23 @@ def test_a_reset_state_matching_several_profiles_is_played_once() -> None:
     eng = _chain_engine([0, 1], {0: [0, 1, 2], 1: [0, 1, 2]}, one_chain=True)
     got = [eng._chain_reset_state(e) for e in (0, 1, 1, 0, 1)]
     assert got == [0, 1, 2, None, None]
+
+
+def test_dfa_orientation_checks_are_evaluable() -> None:
+    blocks = {"block_a": 0}
+    assert evaluable_fact("ori_of", ["block_a", "o10"], blocks, "table")
+    assert not evaluable_fact("ori_of", ["block_a", "o99"], blocks, "table")
+    assert not evaluable_fact("ori_of", ["block_z", "o10"], blocks, "table")
+    assert evaluable_fact("on_table", ["block_a"], blocks, "table")
+    assert not evaluable_fact("near", ["block_a", "table"], blocks, "table")
+
+
+def test_ori_of_holds_only_for_the_block_orientation() -> None:
+    poses = torch.zeros(1, 1, 7)
+    poses[0, 0, 2] = 0.02
+    poses[0, 0, 3:7] = ORI_QUATERNIONS[ori_index("o10")]
+    sizes = torch.full((1, 1, 3), 0.04)
+    table = torch.tensor([[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]])
+    facts = [Fact("ori_of", ("block_a", "o10")), Fact("ori_of", ("block_a", "o2"))]
+    got = goal_facts_satisfied(facts, {"block_a": 0}, poses, sizes, table)
+    assert [bool(g[0]) for g in got] == [True, False]

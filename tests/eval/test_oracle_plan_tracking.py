@@ -86,6 +86,17 @@ def test_step_violations_name_covered_and_stacked_blocks() -> None:
     assert ls.step_violations("pnp_table_block", "block_a", "block_c", live) == []
 
 
+def test_step_violations_name_a_block_off_the_steps_faces() -> None:
+    live = ls.LiveState(support={"block_a": None}, on_table={"block_a"}, ori={"block_a": "o24"})
+    assert ls.step_violations("reorient", "block_a", None, live, ("o21", "o2")) == [
+        "block_a is in o24, not o21 (or o2)"
+    ]
+    assert ls.step_violations("reorient", "block_a", None, live, ("o24", "o6")) == []  # start face
+    assert ls.step_violations("reorient", "block_a", None, live, ("o16", "o24")) == []  # end face
+    live.ori.clear()  # tilted past tolerance (mid-skill): no orientation to judge
+    assert ls.step_violations("reorient", "block_a", None, live, ("o21", "o2")) == []
+
+
 def test_corrected_init_replaces_observed_facts_and_keeps_the_rest() -> None:
     expected = {
         "(initialized )", "(yaw_next cw o1 o2)", "(at robot block_c)", "(handempty robot)",
@@ -186,9 +197,11 @@ class _Sim:
         self.base_env, self.env_index = world, 0
         self.robots: dict[str, Any] = {}
         self.scene = types.SimpleNamespace(sensors={}, rigid_objects={}, env_origins=torch.zeros(1, 3))
+        self.xy: dict[str, tuple[float, float]] = {}  # block -> base-frame xy (default 0.5, 0)
 
     def get_pose(self, name: str, env_idx: int | None = 0, local: bool = True) -> torch.Tensor:
-        return torch.tensor([0.5, 0.0, self.base_env.z(name), 1.0, 0.0, 0.0, 0.0])
+        x, y = self.xy.get(name, (0.5, 0.0))
+        return torch.tensor([x, y, self.base_env.z(name), 1.0, 0.0, 0.0, 0.0])
 
     def get_velocity(self, name: str, env_idx: int | None = 0, local: bool = False) -> torch.Tensor:
         return torch.zeros(6)
@@ -290,6 +303,98 @@ def test_mid_step_replan_when_the_block_to_rotate_got_stacked(make_oracle: Any, 
     assert first["action"] == "pnp_block_table" and first["args"][1] == "block_a"
 
 
+def test_mid_step_replan_when_the_block_shows_neither_of_the_steps_faces(
+    make_oracle: Any, tmp_path: Path
+) -> None:
+    world = _World()
+    oracle = make_oracle(_problem(tmp_path, ON_TABLE_ABC, "(ori_of block_a o2)"), world, replan=True)
+    assert [(s["action"], s["args"][3:5]) for s in oracle.get_plan_summary()] == [("rotate", ["o1", "o2"])]
+    every = type(oracle)._DRIFT_CHECK_EVERY
+    world.ori["block_a"] = "o2"  # turned, waiting for the hand to lift: the step's end face
+    _ticks(oracle, 2 * every)
+    assert oracle.replans == 0
+    world.ori["block_a"] = "o3"  # e.g. set down a quarter turn off: o2 is no longer one rotate away
+    _ticks(oracle, 2 * every)
+    assert oracle.replans == 1
+    first = oracle.get_plan_summary()[0]
+    assert first["action"] == "rotate" and first["args"][3] == "o3"
+
+
+def test_replan_derives_flip_and_rotate_feasibility_from_the_live_poses(
+    make_oracle: Any, tmp_path: Path
+) -> None:
+    world = _World()
+    oracle = make_oracle(_problem(tmp_path, ON_TABLE_ABC, "(ori_of block_a o2)"), world, replan=True)
+    sim = oracle._simulator
+    sim.env_profile = types.SimpleNamespace(get_cube_scale=lambda i: 1.0)
+    # block_a now stands too close to the robot for a rotate (x < 0.325), the others far off
+    sim.xy = {"block_a": (0.30, 0.0), "block_b": (0.55, 0.22), "block_c": (0.55, -0.22)}
+    derived = oracle._live_derived_facts(["block_a", "block_b", "block_c"])
+    assert "(cant_rotate block_a)" in derived and "(cant_rotate block_b)" not in derived
+    world.ori["block_a"] = "o3"  # off the plan's faces: re-plan
+    _ticks(oracle, 2 * type(oracle)._DRIFT_CHECK_EVERY)
+    assert oracle.replans == 1
+    first = oracle.get_plan_summary()[0]
+    assert first["action"] != "rotate", oracle.get_plan_summary()  # moved, or flipped, first
+
+
+def _mid_pick_drift_oracle(make_oracle: Any, tmp_path: Path, held: dict[str, bool]) -> tuple[Any, _World]:
+    world = _World()
+    oracle = make_oracle(
+        _problem(tmp_path, ON_TABLE_ABC, "(on block_a block_b)"), world, replan=True, include_coords=False
+    )
+    assert [a for a, _ in _plan(oracle)] == ["pnp_table_block"]
+    # Held but never lifted (the pick's lift test fails): grasped only once in 'place'.
+    oracle._is_object_grasped = lambda env_idx: held["v"] and oracle.phase_of(env_idx) == "place"
+    world.on = {("block_c", "block_b")}  # the place target got covered mid-pick
+    return oracle, world
+
+
+def test_mid_pick_drift_with_the_block_in_hand_places_it_on_the_table_then_replans(
+    make_oracle: Any, tmp_path: Path
+) -> None:
+    held = {"v": True}
+    oracle, _ = _mid_pick_drift_oracle(make_oracle, tmp_path, held)
+    _ticks(oracle, 2 * type(oracle)._DRIFT_CHECK_EVERY)
+    assert oracle.replans == 0  # no pick -> push / re-planned prompt while holding the block
+    assert oracle.get_current_high_level_action(0) == "place on table"
+    held["v"] = False  # released
+    action = oracle.get_current_high_level_action(0)
+    assert oracle.replans == 1 and action == "pick"
+    assert oracle.get_plan_summary()[0]["action"] == "pnp_block_table"  # block_c off block_b first
+
+
+def test_mid_pick_drift_with_an_empty_gripper_keeps_picking(make_oracle: Any, tmp_path: Path) -> None:
+    oracle, _ = _mid_pick_drift_oracle(make_oracle, tmp_path, {"v": False})
+    _ticks(oracle, 4 * type(oracle)._DRIFT_CHECK_EVERY)
+    assert oracle.replans == 0 and oracle.get_current_high_level_action(0) == "pick"
+
+
+def test_skill_blockers_name_the_reach_and_neighbour_rules_for_the_steps_direction() -> None:
+    derived = ["(cant_rotate block_a)", "(rotate_obstructs block_b block_a cw)", "(reorient_obstructs block_c block_a forward)"]
+    assert ls.skill_blockers("rotate", "block_a", "cw", derived) == [
+        "block_a cannot rotate cw from where it stands",
+        "block_b too close for block_a to rotate cw",
+    ]
+    assert ls.skill_blockers("reorient", "block_a", "forward", derived) == ["block_c too close for block_a to reorient forward"]
+    assert ls.skill_blockers("reorient", "block_a", "backward", derived) == []
+    assert ls.skill_blockers("pnp_table_table", "block_a", "cw", derived) == []
+
+
+def test_step_start_replans_when_a_neighbour_blocks_the_rotate(make_oracle: Any, tmp_path: Path) -> None:
+    world = _World()
+    oracle = make_oracle(_problem(tmp_path, ON_TABLE_ABC, "(ori_of block_a o2)"), world, replan=True)
+    sim = oracle._simulator
+    sim.env_profile = types.SimpleNamespace(get_cube_scale=lambda i: 1.0)
+    # block_b set down 5 cm from block_a: inside datagen's 10 cm rotate clearance
+    sim.xy = {"block_a": (0.50, 0.0), "block_b": (0.50, 0.05), "block_c": (0.55, -0.22)}
+    _ticks(oracle, 4 * type(oracle)._DRIFT_CHECK_EVERY)
+    assert oracle.replans == 0  # mid-step: the hand may be on the block, no clearance check
+    oracle._set_phase_for_current_action(0)  # a step boundary
+    assert oracle.replans == 1
+    assert oracle.get_plan_summary()[0]["action"] != "rotate", oracle.get_plan_summary()
+
+
 def test_replans_are_capped(make_oracle: Any, tmp_path: Path) -> None:
     world = _World()
     oracle = make_oracle(_problem(tmp_path, ON_TABLE_ABC, "(ori_of block_a o2)"), world, replan=True, max_replans=0)
@@ -306,3 +411,143 @@ def test_no_replanning_unless_asked(make_oracle: Any, tmp_path: Path) -> None:
     for _ in range(4 * type(oracle)._DRIFT_CHECK_EVERY):
         oracle.get_current_high_level_action(0)
     assert oracle.replans == 0
+
+
+def test_ll_place_gate_holds_a_finished_place_until_the_ll_ends_it(make_oracle: Any, tmp_path: Path) -> None:
+    world = _World()
+    oracle = make_oracle(_problem(tmp_path, ON_TABLE_ABC, "(on block_a block_b) (on block_c block_a)"), world)
+    oracle.ll_place_gate = True
+    world.on = {("block_a", "block_b")}  # step 0 placed, released and settled
+    oracle._advance(0)
+    assert oracle.current_plan_index_of(0) == 0  # waits for the LL's place end
+    oracle.notify_ll_place_done()
+    oracle._advance(0)
+    assert oracle.current_plan_index_of(0) == 1
+
+
+def test_ll_place_gate_is_capped(make_oracle: Any, tmp_path: Path) -> None:
+    world = _World()
+    oracle = make_oracle(_problem(tmp_path, ON_TABLE_ABC, "(on block_a block_b) (on block_c block_a)"), world)
+    oracle.ll_place_gate = True
+    world.on = {("block_a", "block_b")}
+    for _ in range(oracle._LL_PLACE_WAIT_CAP):
+        oracle._advance(0)
+    assert oracle.current_plan_index_of(0) == 0
+    oracle._advance(0)  # an LL that never ends the place does not stall the plan
+    assert oracle.current_plan_index_of(0) == 1
+
+
+def test_without_the_ll_place_gate_a_released_place_advances_at_once(make_oracle: Any, tmp_path: Path) -> None:
+    world = _World()
+    oracle = make_oracle(_problem(tmp_path, ON_TABLE_ABC, "(on block_a block_b) (on block_c block_a)"), world)
+    world.on = {("block_a", "block_b")}
+    oracle._advance(0)
+    assert oracle.current_plan_index_of(0) == 1
+
+
+class _Hand:
+    """The robot adapter's TCP (``ee_world_pos``) at a settable world height."""
+
+    def __init__(self, z: float) -> None:
+        self.z = z
+
+    def ee_world_pos(self) -> torch.Tensor:
+        return torch.tensor([0.5, 0.0, self.z])
+
+
+def _rotate_oracle(make_oracle: Any, tmp_path: Path) -> tuple[Any, _World, _Hand]:
+    world = _World()
+    oracle = make_oracle(_problem(tmp_path, ON_TABLE_ABC, "(ori_of block_a o2)"), world)
+    assert [a for a, _ in _plan(oracle)] == ["rotate"]
+    hand = _Hand(world.z("block_a") + 0.20)  # approaching from above
+    oracle._simulator.robots["robot"] = hand
+    return oracle, world, hand
+
+
+def _ticks(oracle: Any, n: int) -> None:
+    for _ in range(n):
+        oracle.get_current_high_level_action(0)
+
+
+def test_a_turned_block_completes_the_rotate_only_once_the_hand_lifts_clear(
+    make_oracle: Any, tmp_path: Path
+) -> None:
+    oracle, world, hand = _rotate_oracle(make_oracle, tmp_path)
+    _ticks(oracle, 3)
+    hand.z = world.z("block_a") + 0.01  # in contact, turning the block
+    _ticks(oracle, 3)
+    world.ori["block_a"] = "o2"  # ori_of holds mid-skill, the hand still on the block
+    _ticks(oracle, 20)
+    assert oracle.current_plan_index_of(0) == 0
+    hand.z += oracle._SKILL_LIFT + 0.01  # retracted
+    _ticks(oracle, oracle._SKILL_CLEAR_TICKS - 1)
+    assert oracle.current_plan_index_of(0) == 0  # needs consecutive clear ticks
+    _ticks(oracle, 1)
+    assert oracle.current_plan_index_of(0) == 1
+    assert oracle.get_current_high_level_action(0) == "done"
+
+
+def test_the_rotate_gate_waits_for_the_block_to_come_to_rest(make_oracle: Any, tmp_path: Path) -> None:
+    oracle, world, hand = _rotate_oracle(make_oracle, tmp_path)
+    hand.z = world.z("block_a") + 0.01
+    _ticks(oracle, 2)
+    world.ori["block_a"] = "o2"
+    hand.z += 0.05
+    sim = oracle._simulator
+    sim.get_velocity = lambda name, env_idx=0, local=False: torch.tensor([0.3, 0.0, 0.0, 0.0, 0.0, 0.0])
+    _ticks(oracle, 10)
+    assert oracle.current_plan_index_of(0) == 0  # still sliding
+    sim.get_velocity = lambda name, env_idx=0, local=False: torch.zeros(6)
+    _ticks(oracle, oracle._SKILL_CLEAR_TICKS)
+    assert oracle.current_plan_index_of(0) == 1
+
+
+def test_the_clear_streak_restarts_when_the_orientation_is_lost(make_oracle: Any, tmp_path: Path) -> None:
+    oracle, world, hand = _rotate_oracle(make_oracle, tmp_path)
+    hand.z = world.z("block_a") + 0.01
+    _ticks(oracle, 2)
+    hand.z += 0.05
+    world.ori["block_a"] = "o2"
+    _ticks(oracle, oracle._SKILL_CLEAR_TICKS - 1)
+    world.ori["block_a"] = "o1"  # knocked back over
+    _ticks(oracle, 1)
+    world.ori["block_a"] = "o2"
+    _ticks(oracle, oracle._SKILL_CLEAR_TICKS - 1)
+    assert oracle.current_plan_index_of(0) == 0
+    _ticks(oracle, 1)
+    assert oracle.current_plan_index_of(0) == 1
+
+
+def test_the_rotate_gate_waits_for_the_gripper_to_open(make_oracle: Any, tmp_path: Path) -> None:
+    oracle, world, hand = _rotate_oracle(make_oracle, tmp_path)
+    hand._gripper_open = torch.tensor([False])  # fingers closed on the block
+    hand.z = world.z("block_a") + 0.01
+    _ticks(oracle, 2)
+    world.ori["block_a"] = "o2"
+    hand.z += 0.05  # lifted clear, the block at rest, but not yet released
+    _ticks(oracle, oracle._SKILL_CLEAR_TICKS + 5)
+    assert oracle.current_plan_index_of(0) == 0
+    hand._gripper_open = torch.tensor([True])
+    _ticks(oracle, oracle._SKILL_CLEAR_TICKS)
+    assert oracle.current_plan_index_of(0) == 1
+
+
+def test_the_rotate_gate_is_capped(make_oracle: Any, tmp_path: Path) -> None:
+    oracle, world, hand = _rotate_oracle(make_oracle, tmp_path)
+    hand.z = world.z("block_a") + 0.01
+    _ticks(oracle, 2)
+    world.ori["block_a"] = "o2"  # the hand never leaves the block
+    _ticks(oracle, oracle._SKILL_WAIT_CAP)
+    assert oracle.current_plan_index_of(0) == 0
+    _ticks(oracle, 1)  # an LL that never retracts does not stall the plan
+    assert oracle.current_plan_index_of(0) == 1
+
+
+def test_without_a_readable_hand_the_rotate_falls_back_to_the_cap(make_oracle: Any, tmp_path: Path) -> None:
+    world = _World()
+    oracle = make_oracle(_problem(tmp_path, ON_TABLE_ABC, "(ori_of block_a o2)"), world)
+    world.ori["block_a"] = "o2"
+    _ticks(oracle, oracle._SKILL_WAIT_CAP)
+    assert oracle.current_plan_index_of(0) == 0
+    _ticks(oracle, 1)
+    assert oracle.current_plan_index_of(0) == 1

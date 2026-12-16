@@ -5,12 +5,12 @@ their own. render already falls back to the base name, and discover_jobs records
 it "an item made up only of variants resolves no env at all and the whole item dies at 'No env
 found' -- 4 items of aug27_pnp_2r2g_soft failed 8x into the DLQ exactly this way".
 
-Nothing pinned that behaviour. It is load-bearing for the pending render of
+Nothing pinned that behaviour. It is load-bearing for the pending re-render of
 sep3_ai2_stack_PARTIAL5k: of its 167 source problems only 83 have an exactly-named env under
 `sep3_ai2_reorient_fixed/envs`; the other 84 resolve solely through this fallback. A regression
 would not fail loudly per problem -- it would silently drop half the dataset.
 
-Pure path/AST work: no Isaac, no GPU, no datasets.
+Pure path/AST work: no Isaac, no GPU, no network storage.
 """
 import ast
 import re

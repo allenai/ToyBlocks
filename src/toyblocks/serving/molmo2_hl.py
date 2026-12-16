@@ -1,6 +1,6 @@
 """Batched Molmo2 high-level (HL) policy: camera frames + goal prompt -> action string.
 
-The model side of ``sim2real/rollout/molmo2_server.py`` on the ``sim2real`` branch
+The model side of ``sim2real/servers/molmo2.py`` on the ``sim2real`` branch
 (bf16 weights, greedy decode with a small token budget, the
 ``Previous action: {prev}. {goal}`` question), generalised to many envs per
 call: every request's examples are padded into one batch by the checkpoint's own
@@ -126,7 +126,8 @@ def html_v2_to_pixel(
         x1, y1 = min(x1, image_size[0]), min(y1, image_size[1])
     else:
         x0, y0, (x1, y1) = 0, 0, image_size
-    y_px = y0 + y / 1000 * (y1 - y0) - point_y_offset_px  # undo training's --point_y_offset_px (targets moved down)
+    # Undo training's --point_y_offset_px (targets moved down); clamp so a point near the top stays in frame.
+    y_px = max(0.0, y0 + y / 1000 * (y1 - y0) - point_y_offset_px)
     return f"{action} <{x0 + x / 1000 * (x1 - x0):.0f}, {y_px:.0f}>", match.group(0)
 
 
@@ -170,7 +171,10 @@ class HLContract:
             label = stack_label(pddl_goal)
             if self.html_v2_variant:
                 # molmo_flow stack_instruction: "stack T teal 10", only letter blocks upper-case.
-                return " ".join(["stack"] + [t if len(t) == 1 and t.isalpha() else t.lower() for t in label.split()[1:]])
+                return " ".join(
+                    ["stack"]
+                    + [t if len(t) == 1 and t.isalpha() else t.lower() for t in label.split()[1:]]
+                )
             return label
         raise ValueError(
             "the HL checkpoint's config records no hl_prompt_mode, so the goal prompt "
@@ -328,7 +332,7 @@ class Molmo2HLPolicy:
         t0 = time.perf_counter()
         with torch.device("meta"):
             model = model_cfg.build_model()
-        # bf16 weights (sim2real molmo2_server): half the memory of the fp32
+        # bf16 weights (sim2real servers/molmo2.py): half the memory of the fp32
         # checkpoint and faster decode; the forward ran under bf16 autocast anyway.
         # Cast on the meta device so the fp32 copy is never allocated (molmo_flow's
         # molmoact inference wrapper loads the same way).
@@ -384,11 +388,17 @@ class Molmo2HLPolicy:
             )
         return out
 
-    def _generate_batch(self, images: Sequence[list[np.ndarray]], questions: Sequence[str]) -> list[str]:
+    def _generate_batch(
+        self, images: Sequence[list[np.ndarray]], questions: Sequence[str]
+    ) -> list[str]:
         t0 = time.perf_counter()
         examples = [
             self.preprocessor(
-                dict(image=list(ims), question=q, style="user_qa" if self.contract.html_v2_variant else "demo")
+                dict(
+                    image=list(ims),
+                    question=q,
+                    style="user_qa" if self.contract.html_v2_variant else "demo",
+                )
             )
             for ims, q in zip(images, questions)
         ]
@@ -399,8 +409,9 @@ class Molmo2HLPolicy:
         batch = self.collator(examples)
         batch = {k: v.to(self.device) for k, v in batch.items() if torch.is_tensor(v)}
         t1 = time.perf_counter()
-        with torch.inference_mode(), torch.autocast(
-            torch.device(self.device).type, enabled=True, dtype=torch.bfloat16
+        with (
+            torch.inference_mode(),
+            torch.autocast(torch.device(self.device).type, enabled=True, dtype=torch.bfloat16),
         ):
             result = self.model.generate(batch, max_steps=self.max_new_tokens)
         token_ids = result.token_ids[:, 0].tolist()

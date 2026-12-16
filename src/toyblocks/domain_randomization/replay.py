@@ -57,8 +57,8 @@ def _set_table_height(sim, env_ids: List[int], deltas: List[float]) -> None:
         return
     table = sim.scene.rigid_objects["workspace_table"]
     eids = torch.tensor(env_ids, device=sim.device)
-    pose = table.data.root_pose_w[eids].clone()
-    base_z = table.data.default_root_state[eids, 2] if hasattr(table.data, "default_root_state") else pose[:, 2]
+    pose = table.data.root_pose_w.torch[eids].clone()
+    base_z = table.data.default_root_pose.torch[eids, 2]
     pose[:, 2] = base_z + torch.tensor(deltas, device=sim.device, dtype=pose.dtype)
     table.write_root_pose_to_sim(pose, env_ids=eids)
 
@@ -92,7 +92,7 @@ def park_inactive_objects(sim: Any, wave: Sequence[Dict[str, Any]],
         pose[:, :3] = origins[idx]
         pose[:, 0] += PARK_STEP * k
         pose[:, 2] += PARK_LOCAL_Z
-        pose[:, 3] = 1.0
+        pose[:, 6] = 1.0                      # identity, xyzw (Isaac Lab 3)
         obj.write_root_pose_to_sim(pose, env_ids=idx)
         if hasattr(obj, "write_root_velocity_to_sim"):
             obj.write_root_velocity_to_sim(torch.zeros(len(ids), 6, device=sim.device), env_ids=idx)

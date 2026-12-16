@@ -10,7 +10,7 @@ goal. The planner and executor are unchanged — you author only the goal-select
 ## 1. Mental model
 
 Per environment the loop is: read the symbolic state → **DFA picks the next goal** → write a PDDL
-problem → TAMP solves it → execute one episode → repeat, never resetting until the DFA accepts or
+problem → the FF planner solves it → execute one episode → repeat, never resetting until the DFA accepts or
 rejects.
 
 A DFA is **states** + ordered **transitions**. Each transition has:
@@ -76,6 +76,8 @@ python -c "from toyblocks.playdata.dfa import catalog; import json; print(json.d
 | `counter_ge` / `counter_lt` | `name`, `n` | memory counter `name` ≥ / < `n` |
 | `collected_ge` | `name`, `n` | memory *list* `name` has ≥ `n` items |
 | `holds` | `pred`, `args` | raw predicate; args may be literals or `@memkey` |
+| `is_bound` | `var` | memory `var` holds a block (false after a `bind_random_block` that found none) |
+| `block_is_found_letter` | `var`, `letter`, `oris=`(8 camera-visible) | the block bound to `var` is a `letter` block at a camera-visible orientation |
 
 Combinators `not`, `all`, `any` nest guards.
 
@@ -83,12 +85,13 @@ Combinators `not`, `all`, `any` nest guards.
 
 | effect | params | does |
 |---|---|---|
-| `bind_random_block` | `var`, `clear_only`, `glyph`, `exclude_glyph` | bind `var` to a random block (blind pick; optional filters) |
+| `bind_random_block` | `var`, `clear_only`, `glyph`, `exclude_glyph`, `avoid` | bind `var` to a random block (blind pick; optional filters; `avoid` skips the blocks in the named memory lists), or `None` if none qualifies |
 | `bind_letter_block` | `var`, `letter` | bind `var` to the block whose asset is `letter` |
 | `incr` | `name`, `by=1` | increment a counter |
 | `reset` | `name`, `value=0` | reset a counter/value |
 | `set` | `name`, `value` | set a memory value |
 | `record_found_letter` | `var`, `letter`, `into` | if `var` is a revealed `letter` block, append it to list `into` (deduped) |
+| `list_add` | `name`, `var` | append the block bound to `var` to memory list `name` (deduped) |
 
 ### Moves — the emitted PDDL goal for one episode (→ ProposedGoal)
 
@@ -99,6 +102,7 @@ Combinators `not`, `all`, `any` nest guards.
 | `flip_or_rotate` | `var`, `rotate_prob=0.5` | random flip OR rotate (the honest random-walk move) |
 | `set_ori` | `var`, `o` | `(ori_of B o)` — absolute target (⚠ see §5) |
 | `on_table` | `var` | `(on_table B table)` |
+| `move_to_side` | `var` | `(on_table_side B table)` — set the block aside at the side of the table. vecgen play cannot check this goal yet, so the run stops with a `ValueError`: do not use it |
 | `stack` | `a`, `b` | `(on A B)` |
 | `next_to` | `a`, `b` | `(next_to A B)` |
 
@@ -206,34 +210,53 @@ python scripts/generate_task_from_pddl.py \
 # -> outputs/mytask/<slug>/  (env package + reset_states.pkl)
 ```
 
-### 3 · Run the DFA (vecgen play: FF plans each goal, vecgen executes it)
+### 3 · Run the DFA
+
+Play runs on the vecgen engine (`scripts/vecgen/run.py --play`, see `src/toyblocks/vecgen/play.py`):
+each goal the DFA emits is one FF call from the symbolic state read off the sim, and the plan runs as
+batched vecgen skills.
 
 ```bash
 python scripts/vecgen/run.py --play \
   --env-path outputs/mytask/<slug> \
   --pddl outputs/mytask/tasks/<problem>.pddl \
-  --domain src/toyblocks/tamp/blocks/domain.pddl \
   --dfa-spec src/toyblocks/playdata/dfa/library/find_as.yaml \
   --dfa-param letter=A target_count=3 \
-  --num-envs 8 --max-plans-total 800 \
-  --disallowed-actions push_to_right push_next_to --missed-goals-to-failure \
-  --record datasets/mytask --summary datasets/mytask/summary.json \
-  --record-videos --enable_cameras --headless
+  --num-envs 8 --max-plans-total 800 --missed-goals-to-failure \
+  --record datasets/mytask --mark-complete --headless
 ```
-
-The play pipeline takes the same strategy: `scripts/datagen/run_playdata_pipeline.py ... --dfa-spec <yaml>
---dfa-param k=v ...` (add `--play-record-videos` for camera videos while playing).
 
 | input | what it controls |
 |---|---|
-| `--dfa-spec` | path to your strategy YAML (omit → random-goal proposer, the old behavior) |
-| `--dfa-param k=v` | override a `params` value; repeatable (values parsed as YAML scalars) |
+| `--dfa-spec` | path to your strategy YAML (omit → random / balanced goals) |
+| `--dfa-param k=v ...` | override `params` values; one flag, several `k=v` (values parsed as YAML scalars) |
 | `--pddl` | supplies the PDDL object declarations (the block universe) |
 | `--env-path` | the stage-1 env package (its reset states seed each env) |
-| `--num-envs` | parallel independent searches (envs are matched to reset states by scene profile) |
-| `--max-plans-total` | stop after this many executed plans (the run's budget) |
-| `--one-chain-per-reset-state` | after ACCEPT / REJECT move to the next unplayed reset state (else a random one) |
-| `--record-videos --enable_cameras` | record the front / gripper cameras; without them Parquet only (images can come from the render stage) |
+| `--num-envs` | parallel independent searches (a multiple of the env's scene-profile count, here 8, or smaller) |
+| `--max-plans-total` / `--max-plans-per-env` | stop after this many executed plans in total / per env |
+| `--record` | record a LeRobot dataset (Parquet only) |
+| `--missed-goals-to-failure` | record episodes whose goal was missed into `blocks_failure` (without it every episode goes to `blocks_success`) |
+| `--mark-complete` | write `results.json` (with the `play_data` counters, e.g. `policy_accepts`, `policy_rejects`) and `.execution_complete` into `--record` |
+| `--record-videos --enable_cameras` | also record the scene cameras; without them images come from the render stage |
+
+`scripts/datagen/run_playdata_pipeline.py` runs steps 1–3 (plus render, merge and annotation) end to
+end and takes the same `--dfa-spec` / `--dfa-param`. It plays each reset state as one chain of at most
+`--max-plans-per-env` plans (default 20): ACCEPT, REJECT or the cap ends the chain, and the next reset
+state starts a fresh search. Set the cap to at least the strategy's own budget (`find_as.yaml`:
+`max_picks` × `moves_per_block` = 120), or long searches stop at the cap without reaching ACCEPT or
+REJECT:
+
+```bash
+python scripts/datagen/run_playdata_pipeline.py --experiment-id mytask \
+  --task-gen-script "scripts/task_gen/find_as.py" --num-pddls 5 \
+  --dfa-spec src/toyblocks/playdata/dfa/library/find_as.yaml --dfa-param letter=A target_count=3 \
+  --max-plans-per-env 120 --play-record-videos
+```
+
+`--play-record-videos` records the front and gripper camera videos while playing; without it
+(and without a `--render-pass`) the dataset holds Parquet only. `find_as.py` gives each problem a
+different distractor set; to load such a merge with LeRobotDataset, see the known limits in the
+[play data guide](../../../../docs/source/user_guide/workflows/isaac6/play_data.md#known-limits).
 
 ---
 
@@ -267,8 +290,8 @@ Then `{ digit_readable: { at_least: 3 } }` works in any YAML. Moves return
   `python -c "from toyblocks.playdata.dfa import load_dfa_spec; load_dfa_spec('.../mine.yaml')"`.
 - **Always give a budget out.** Include a `REJECT` edge (e.g. `counter_ge(picks, max_picks)`) so a
   search that never succeeds still terminates and resets, instead of looping forever.
-- **Cluttered scenes (> 5 blocks):** keep the `isolate` action commented out in `domain.pddl` — its RL
-  policy is sized for 5 distractors and crashes the batch otherwise.
+- **Actions play never plans:** `push_to_right`, `push_next_to` and `isolate` have no vecgen skill, so
+  `run.py --play` removes them from the domain FF plans with.
 - **"Found" orientations** are the 8 camera-verified poses in `registries.FOUND_ORIS` (rendered via
   `scripts/render_orientations.py`). Override per guard with `oris: [...]` if your asset differs.
 - **Reproducible, divergent:** per-env RNG is seeded from the run seed + env index; re-running the same

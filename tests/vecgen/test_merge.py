@@ -304,3 +304,41 @@ def test_failure_only_first_problem_merges_no_failures(tmp_path: Path) -> None:
             (meta / "info.json").write_text("{}")
     assert M.is_vectorized_layout(base)
     assert M.get_dataset_paths(base) == [base / "problem_b" / "blocks_success"]
+
+
+def test_record_dirs_merge_only_blocks_success(tmp_path: Path) -> None:
+    """scripts/vecgen/run.py --record dirs, given themselves or by their parent."""
+    runs = tmp_path / "runs"
+    for run, splits in (
+        ("run_a", ["blocks_failure", "blocks_success"]),
+        ("run_b", ["blocks_success"]),
+        ("run_c", ["blocks_failure"]),
+    ):
+        for split in splits:
+            meta = runs / run / split / "meta"
+            meta.mkdir(parents=True)
+            (meta / "info.json").write_text("{}")
+    assert M.get_dataset_paths(runs / "run_a") == [runs / "run_a" / "blocks_success"]
+    assert M.get_dataset_paths(runs / "run_b") == [runs / "run_b" / "blocks_success"]
+    assert M.get_dataset_paths(runs / "run_c") == []
+    assert M.get_dataset_paths(runs) == [
+        runs / "run_a" / "blocks_success",
+        runs / "run_b" / "blocks_success",
+    ]
+
+
+def test_cli_merges_record_dirs(tmp_path: Path) -> None:
+    """merge_datasets.py --input_dirs <record dir> <record dir> merges their blocks_success."""
+    records: list[Path] = []
+    for name, eps, seed in (("a", [30, 25], 1), ("b", [10], 2)):
+        make_dataset(tmp_path, name, eps, ["flip blue"], ["block_red"], seed=seed)
+        make_dataset(tmp_path / "fail", name, [40], ["flip blue"], ["block_red"], seed=seed + 10)
+        record = tmp_path / f"data_{name}"
+        (tmp_path / f"problem_{name}").rename(record)
+        (tmp_path / "fail" / f"problem_{name}" / "blocks_success").rename(record / "blocks_failure")
+        records.append(record)
+    out = tmp_path / "merged"
+    argv = ["--input_dirs", *map(str, records), "--output_dir", str(out), "--cameras", "all"]
+    assert M.main([*argv, "--num_workers", "2"]) == 0
+    info = json.loads((out / "meta" / "info.json").read_text())
+    assert (info["total_episodes"], info["total_frames"]) == (3, 30 + 25 + 10)

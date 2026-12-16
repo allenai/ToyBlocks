@@ -73,7 +73,7 @@ def resolve_spill_dir(staging_root: Optional[str] = None) -> Path:
     """Where over-budget frames are spilled: ``TOYBLOCKS_RECORDER_SPILL_DIR``, else the video
     staging root, else the system temp dir. Must be node-local disk (not tmpfs, not network storage)."""
     raw = os.environ.get("TOYBLOCKS_RECORDER_SPILL_DIR", "").strip()
-    return Path(raw or staging_root or os.environ.get("RENDER_VIDEO_STAGING") or tempfile.gettempdir())
+    return Path(raw or staging_root or os.environ.get("RERENDER_VIDEO_STAGING") or tempfile.gettempdir())
 
 
 def _spill_min_free_bytes() -> int:
@@ -163,8 +163,8 @@ def _shard_dir_free(candidate: Path) -> bool:
     """A shard dir is free when it is missing, or exists but holds nothing yet.
 
     Callers routinely ``mkdir`` the problem dir before constructing the recorder
-    (execute_plans / the datagen pipeline / render.py). Counting that empty dir
-    as taken pushed shard 0 to ``<dir>__s001``; under render.py, which does no
+    (execute_plans / the datagen pipeline / rerender.py). Counting that empty dir
+    as taken pushed shard 0 to ``<dir>__s001``; under rerender.py, which does no
     resume scan, every attempt then landed in a fresh sibling that its output
     verifier and completion oracle never looked at, so the item failed forever.
     A dir with any content is still a shard that must not be overwritten.
@@ -282,6 +282,21 @@ class StdoutCapture:
         return getattr(self._original, name)
 
 
+#: Robotiq 2F-85 drive joint: the gripper scalar of ``observation.state.gripper_position`` and
+#: ``action.gripper_raw`` / ``action.gripper_position``. Its articulation index depends on the
+#: backend (7 on PhysX; 9 on Newton, where the left mimic followers come first).
+GRIPPER_DRIVE_JOINT = "finger_joint"
+
+
+def gripper_joint_index(joint_names: Sequence[str]) -> Optional[int]:
+    """Index of the gripper scalar in ``joint_names``: :data:`GRIPPER_DRIVE_JOINT` when the robot has
+    it, else the first joint after the 7 arm joints (non-Robotiq grippers), else ``None``."""
+    names = list(joint_names)
+    if GRIPPER_DRIVE_JOINT in names:
+        return names.index(GRIPPER_DRIVE_JOINT)
+    return 7 if len(names) > 7 else None
+
+
 class IsaacDataRecorderLeRobot:
     """LeRobot data recorder with comprehensive feature extraction.
 
@@ -351,6 +366,7 @@ class IsaacDataRecorderLeRobot:
             rgb_codec: str = "libsvtav1",
             hl_overlay_camera: Optional[str] = None,
             hl_overlay_side_by_side: bool = False,
+            hl_latency_video: bool = False,
         ):
         """Configure the recorder, discover scene sensors, and create the LeRobot dataset.
 
@@ -406,22 +422,25 @@ class IsaacDataRecorderLeRobot:
                 Molmo2 previous action / prompt when staged). ``None`` records no overlay.
             hl_overlay_side_by_side: Make the overlay twice as wide, with the staged oracle HL
                 drawn on a right-hand copy of the frame (``--oracle_comparison``).
+            hl_latency_video: With ``hl_overlay_camera``, also record
+                ``observation.images.<cam>_hl_latency`` (``--save_hl_latency_video``), twice as
+                wide: left, the fresh HL on the current frame; right, the aged HL the LL acted on,
+                drawn on the frame that HL was computed from (the current frame when none is
+                staged). Inputs come from :meth:`set_hl_overlay_batched`.
         """
         self.scene = scene
         # The problem output directory. Its provenance name (``source_problem``)
         # comes from the base, but the actual dataset is written into the first
         # collision-free shard dir so a resumed run never overwrites a shard a
         # previous (preempted) run already finalized.
-        if not data_dir:
-            raise ValueError("IsaacDataRecorderLeRobot needs data_dir, the directory to write the dataset to")
-        self._shard_base_dir = data_dir
+        self._shard_base_dir = data_dir if data_dir else "datasets/lerobot"
         self._source_problem = _problem_name_from_data_dir(self._shard_base_dir)
         self._enable_sharding = enable_sharding
         if enable_sharding:
             shard_dir, self._shard_index = next_free_shard(self._shard_base_dir)
         else:
             # Callers that are not the datagen orchestrator write ONE dataset per problem dir and
-            # have no resume-from-preemption story. render is the case in point: its output
+            # have no resume-from-preemption story. rerender is the case in point: its output
             # verifier, --resume, the orchestrator's completion oracle, merge and annotate all read
             # the problem dir itself, so a sibling __sNNN renders fully and then fails verification
             # forever. Such a caller says so here instead of having to keep the dir empty to coax
@@ -451,8 +470,8 @@ class IsaacDataRecorderLeRobot:
         self._extra_rgb_gop = extra_rgb_gop
         self._rgb_gop = rgb_gop
         # Where the encoder stages videos before publishing. None -> node-local scratch. It must
-        # NOT be on a network filesystem: the mp4 `moov` trailer is written at close(), and a
-        # silent short write over the network produces a moov-less file with no exception raised.
+        # NOT be on network storage: the mp4 `moov` trailer is written at close(), and a silent short write
+        # over network storage produces a moov-less file with no exception raised.
         self._video_staging_root = video_staging_root or None
         self._record_videos = bool(record_videos)
         if not self._record_videos and enable_goal_annotation:
@@ -523,6 +542,7 @@ class IsaacDataRecorderLeRobot:
         # keys ("camera:<name>") when the features schema is built.
         self._hl_overlay_src = f"observation.images.{hl_overlay_camera}"
         self._hl_overlay_side_by_side = bool(hl_overlay_side_by_side)
+        self._hl_latency_video = bool(hl_latency_video) and hl_overlay_camera is not None
         self._hl_overlays: List[Optional[tuple]] = [None] * num_envs
 
         # Auto-reset envs: the next episode's s_0, sampled on the step that reset the env (or by
@@ -657,6 +677,10 @@ class IsaacDataRecorderLeRobot:
         self._cuboid_color_maps: List[dict] = [{} for _ in range(num_envs)]
         self._cuboid_palette = None
 
+        # Per-env block faces (flags.yaml randomize_block_faces): {block: record}. Visual only, so
+        # it changes no string; it is carried into block_variable_map. Empty = off.
+        self._face_maps: List[dict] = [{} for _ in range(num_envs)]
+
         # Find wrist body index for wrench extraction
         self._init_wrench_sensor()
 
@@ -749,9 +773,9 @@ class IsaacDataRecorderLeRobot:
         credited again (the historical silent, GPU-holding hang).
 
         An encoder that is alive but cannot drain the budget is reported, not waited on silently:
-        a warning every minute, and after ``_queue_full_abort_s`` (``RENDER_QUEUE_FULL_ABORT_S``,
+        a warning every minute, and after ``_queue_full_abort_s`` (``RERENDER_QUEUE_FULL_ABORT_S``,
         default 900 s; 0 disables) an :class:`EncoderProcessError`, so a stalled encoder fails the
-        item instead of holding the GPU until the render watchdog (the 2026-09-15 render stall).
+        item instead of holding the GPU until the render watchdog (the 2026-09-15 rerender stall).
         """
         import time as _time
         proc = writer.process
@@ -884,7 +908,7 @@ class IsaacDataRecorderLeRobot:
         # Fail an item after this long with the budget full and a LIVE encoder. Legitimate
         # backpressure is seconds; minutes means the encoder cannot keep up at this configuration
         # and will not recover. 0 disables (wait forever).
-        self._queue_full_abort_s = float(os.environ.get("RENDER_QUEUE_FULL_ABORT_S", 900))
+        self._queue_full_abort_s = float(os.environ.get("RERENDER_QUEUE_FULL_ABORT_S", 900))
         # Each writer gets its share of the cores for its encode pool (TMP3_ENCODER_THREADS still
         # sizes a single writer).
         encode_threads = (
@@ -1210,6 +1234,11 @@ class IsaacDataRecorderLeRobot:
                 "dtype": "video", "shape": [height, overlay_w, 3], "names": ["height", "width", "channels"],
                 "info": {"video.fps": self.fps, "video.height": height, "video.width": overlay_w, "video.channels": 3, "video.is_depth_map": False, "has_audio": False},
             }
+            if self._hl_latency_video:
+                features[f"observation.images.{self._hl_overlay_camera}_hl_latency"] = {
+                    "dtype": "video", "shape": [height, width * 2, 3], "names": ["height", "width", "channels"],
+                    "info": {"video.fps": self.fps, "video.height": height, "video.width": width * 2, "video.channels": 3, "video.is_depth_map": False, "has_audio": False},
+                }
 
         if self._goal_annotator:
             features.update(self._goal_annotator.feature_schema(height, width))
@@ -1231,6 +1260,28 @@ class IsaacDataRecorderLeRobot:
         if arr.shape[0] == 1:
             return np.array(np.squeeze(arr, axis=0), dtype=np.float32, copy=True)
         return np.array(arr, dtype=np.float32, copy=True)
+
+    @staticmethod
+    def _sim_quat_np(quat: Any) -> np.ndarray:
+        """Sim quaternions ``[..., 4]`` -> float32 numpy ``[qw, qx, qy, qz]``.
+
+        Isaac Lab 3 data (``ProxyArray``, which has ``.warp``) are ``(x, y, z, w)``; the dataset
+        keeps the ``(w, x, y, z)`` convention it was recorded in on Isaac Lab 2 (and that the FK'd
+        ``action.ee_target`` and every reader of the data use)."""
+        xyzw = hasattr(quat, "warp")
+        out = (quat.torch if xyzw else quat).detach().cpu().numpy().astype(np.float32)
+        return out[..., [3, 0, 1, 2]] if xyzw else out
+
+    @staticmethod
+    def _sim_pose_np(pose: Any) -> np.ndarray:
+        """Sim poses / root states ``[..., >=7]`` (position, quaternion, ...) -> float32 numpy
+        with the quaternion as ``[qw, qx, qy, qz]`` (see :meth:`_sim_quat_np`)."""
+        xyzw = hasattr(pose, "warp")
+        out = (pose.torch if xyzw else pose).detach().cpu().numpy().astype(np.float32)
+        if xyzw:
+            out = out.copy()
+            out[..., 3:7] = out[..., [6, 3, 4, 5]]
+        return out
 
     def _quaternion_to_euler(self, quat: np.ndarray) -> np.ndarray:
         """Convert quaternion [w, x, y, z] to euler angles [roll, pitch, yaw]."""
@@ -1516,6 +1567,14 @@ class IsaacDataRecorderLeRobot:
         if palette is not None:
             self._cuboid_palette = palette
 
+    def set_face_map(self, mapping: dict, env_idx: int = 0):
+        """Set this env's {block: face record}; {} clears it.
+
+        Call it for EVERY episode, empty or not: a slot keeps whatever was last set, so skipping
+        the call for an episode without faces would stamp the previous episode's onto it.
+        """
+        self._face_maps[env_idx] = dict(mapping or {})
+
     def set_error(self, error_str: str, env_idx: int = 0):
         """Append an error description to the per-env error log."""
         if self.error_logs[env_idx]:
@@ -1638,6 +1697,7 @@ class IsaacDataRecorderLeRobot:
             cache['joint_effort_limits'] = robot_block[:, off:off+n_joints]; off += n_joints
             cache['joint_vel_limits'] = robot_block[:, off:off+n_joints]; off += n_joints
             cache['joint_pos_target'] = robot_block[:, off:off+n_joints]
+            cache['gripper_idx'] = gripper_joint_index(art.joint_names)
 
             # Absolute EE target pose (base frame) via FK on the commanded arm
             # joint targets — mirrors how the joint target is recorded.
@@ -1655,7 +1715,7 @@ class IsaacDataRecorderLeRobot:
                     d.joint_vel_limits[0].cpu().numpy().astype(np.float32).tolist()
                 )
 
-            root_state = d.root_state_w[:, :7].cpu().numpy().astype(np.float32)
+            root_state = self._sim_pose_np(d.root_state_w)[:, :7]
 
             # Per-env base frame
             base_pos = root_state[:, :3]
@@ -1664,7 +1724,7 @@ class IsaacDataRecorderLeRobot:
             base_quat_inv[:, 1:] *= -1
 
             # All robot link poses in the robot-base frame.
-            link_poses_w = d.body_link_pose_w[:, :, :7].cpu().numpy().astype(np.float32)
+            link_poses_w = self._sim_pose_np(d.body_link_pose_w)[:, :, :7]
             if link_poses_w.shape[1] != len(self._robot_link_names):
                 raise RuntimeError(
                     "robot body pose count does not match the discovered link names"
@@ -1684,7 +1744,7 @@ class IsaacDataRecorderLeRobot:
                     self.ee_body_idx if self.ee_body_idx is not None
                     else len(art.body_names) - 1
                 )
-                ee_pose_w = d.body_link_pose_w[:, ee_idx, :].cpu().numpy().astype(np.float32)
+                ee_pose_w = link_poses_w[:, ee_idx, :]
                 cache['ee_pose_local'] = self._world_to_local_np_batched(
                     ee_pose_w, base_pos, base_quat_inv,
                 )
@@ -1704,11 +1764,8 @@ class IsaacDataRecorderLeRobot:
             for obj_name in self._object_names:
                 if obj_name in self.scene.rigid_objects:
                     obj = self.scene.rigid_objects[obj_name]
-                    rpw = obj.data.root_pose_w
-                    if rpw.dim() > 1:
-                        obj_w = rpw[:, :7].cpu().numpy().astype(np.float32)
-                    else:
-                        obj_w = rpw[:7].cpu().numpy().astype(np.float32).reshape(1, 7)
+                    rpw = self._sim_pose_np(obj.data.root_pose_w)
+                    obj_w = rpw[:, :7] if rpw.ndim > 1 else rpw[:7].reshape(1, 7)
                     obj_poses_local[obj_name] = self._world_to_local_np_batched(
                         obj_w, base_pos[:obj_w.shape[0]], base_quat_inv[:obj_w.shape[0]],
                     )
@@ -1756,7 +1813,7 @@ class IsaacDataRecorderLeRobot:
 
             try:
                 pos_w = cam_data.pos_w.cpu().numpy().astype(np.float32)
-                quat_w = cam_data.quat_w_world.cpu().numpy().astype(np.float32)
+                quat_w = self._sim_quat_np(cam_data.quat_w_world)
                 cam_pose_w = np.concatenate([pos_w, quat_w], axis=-1)
                 if robot_name:
                     bp = cache['_base_pos'][:cam_pose_w.shape[0]]
@@ -1784,7 +1841,7 @@ class IsaacDataRecorderLeRobot:
                 images[f'cam_rgb_{cam_name}'] = self._rgb_uint8(output['rgb'])
             try:
                 pos_w = cam_data.pos_w.cpu().numpy().astype(np.float32)
-                quat_w = cam_data.quat_w_world.cpu().numpy().astype(np.float32)
+                quat_w = self._sim_quat_np(cam_data.quat_w_world)
                 cam_pose_w = np.concatenate([pos_w, quat_w], axis=-1)
                 if robot_name:
                     bp = cache['_base_pos'][:cam_pose_w.shape[0]]
@@ -2135,6 +2192,10 @@ class IsaacDataRecorderLeRobot:
             frame[f"observation.images.{self._hl_overlay_camera}_hl_overlay"] = (
                 self._draw_hl_overlay(frame[self._hl_overlay_src], overlay)
             )
+            if self._hl_latency_video:
+                frame[f"observation.images.{self._hl_overlay_camera}_hl_latency"] = (
+                    self._draw_hl_latency(frame[self._hl_overlay_src], overlay)
+                )
 
         image_dict: Dict[str, np.ndarray] = {}
         for key in list(frame.keys()):
@@ -2155,23 +2216,52 @@ class IsaacDataRecorderLeRobot:
         self._frame_counts[env_idx] += 1
 
     def _draw_hl_overlay(self, img: np.ndarray, overlay: Optional[tuple]) -> np.ndarray:
-        """The HL overlay frame: heatmap + HL text (and Molmo2 prev action / prompt) on *img*."""
+        """The HL overlay frame: target ring + HL text (and Molmo2 prev action / prompt) on *img*."""
+        from toyblocks.eval.oracle.parse import parse_oracle_action, parse_oracle_second_xy
         from toyblocks.utils.visualization_utils import (
+            draw_push_target,
+            draw_target_ring,
             overlay_heatmap_and_text,
             overlay_hl_input_debug,
         )
 
-        text, heatmap, prev_action, prompt, oracle_text, oracle_heatmap = overlay or (None,) * 6
+        text, heatmap, prev_action, prompt, oracle_text, oracle_heatmap = (overlay or (None,) * 9)[:6]
+        # push_align ("push <side> u,v tu,tv"): the ring marks u,v; mark the target tu,tv.
+        left_img = img
+        target_xy = parse_oracle_second_xy(text) if text else None
+        if target_xy is not None:
+            xy = parse_oracle_action(text)[1]
+            if xy is not None:
+                left_img = draw_push_target(img, xy, target_xy)
         if prev_action is None and prompt is None:
-            left = overlay_heatmap_and_text(img, heatmap, text)
+            left = overlay_heatmap_and_text(draw_target_ring(left_img, heatmap), None, text)
         else:
             left = overlay_hl_input_debug(
-                overlay_heatmap_and_text(img, heatmap),
+                draw_target_ring(left_img, heatmap),
                 prev_action=prev_action or "", prompt=prompt or "", hl_output=text or "",
             )
         if not self._hl_overlay_side_by_side:
             return left
-        right = overlay_heatmap_and_text(img, oracle_heatmap, oracle_text)
+        right = overlay_heatmap_and_text(draw_target_ring(img, oracle_heatmap), None, oracle_text)
+        return np.concatenate([left, right], axis=1)
+
+    def _draw_hl_latency(self, img: np.ndarray, overlay: Optional[tuple]) -> np.ndarray:
+        """The HL latency frame: fresh HL on *img* | aged HL on the frame it was computed from."""
+        from PIL import Image
+
+        from toyblocks.utils.visualization_utils import draw_target_ring, overlay_heatmap_and_text
+
+        text, heatmap = (overlay or (None,) * 9)[:2]
+        fresh_text, fresh_heatmap, cond = (overlay or (None,) * 9)[6:9]
+        right_img = img
+        if cond is not None:
+            right_img = cond[..., :3]
+            if right_img.shape[:2] != img.shape[:2]:
+                right_img = np.asarray(
+                    Image.fromarray(right_img).resize((img.shape[1], img.shape[0]), Image.BILINEAR)
+                )
+        left = overlay_heatmap_and_text(draw_target_ring(img, fresh_heatmap), None, fresh_text)
+        right = overlay_heatmap_and_text(draw_target_ring(right_img, heatmap), None, text)
         return np.concatenate([left, right], axis=1)
 
     def _shm_put(self, writer: "_Writer", images: Dict[str, np.ndarray]) -> Optional[Dict[str, Any]]:
@@ -2389,11 +2479,12 @@ class IsaacDataRecorderLeRobot:
             from toyblocks.domain_randomization.block_colors import rewrite_tokens as _rw_colors
             frame["pddl_goal"] = _rw_colors(frame["pddl_goal"], _cm)
             frame["task"] = _rw_colors(frame["task"], _cm)
-        # One unified lookup for BOTH families, written whenever either randomizer ran.
-        if _gm or _cm:
+        # One unified lookup for every block family, written whenever any randomizer ran.
+        _fm = self._face_maps[env_idx]
+        if _gm or _cm or _fm:
             from toyblocks.domain_randomization.block_variables import block_variable_map_json
             frame["block_variable_map"] = block_variable_map_json(
-                _gm or None, _cm or None, self._cuboid_palette)
+                _gm or None, _cm or None, self._cuboid_palette, _fm or None)
         else:
             frame["block_variable_map"] = ""
         frame[SOURCE_PROBLEM_KEY] = self._source_problems[env_idx]
@@ -2517,7 +2608,8 @@ class IsaacDataRecorderLeRobot:
             frame["observation.state.joint_velocity"] = cache['joint_vel'][env_idx][:7].copy()
             frame["observation.state.joint_acceleration"] = cache['joint_acc'][env_idx][:7].copy()
             frame["observation.state.joint_effort"] = applied_torque[:7].copy()
-            gripper_val = float(joint_pos[7]) if len(joint_pos) > 7 else 0.0
+            gi = cache.get('gripper_idx')
+            gripper_val = float(joint_pos[gi]) if gi is not None else 0.0
             frame["observation.state.gripper_position"] = np.array([gripper_val], dtype=np.float32)
             state_vals = np.empty(8, dtype=np.float32)
             state_vals[:7] = joint_pos[:7]
@@ -2543,7 +2635,7 @@ class IsaacDataRecorderLeRobot:
             frame["action.joint_position"] = rows['joint_action_delta'][ri].copy()
             frame["action.joint_target"] = joint_pos_target[:7].copy()
             frame["action.relative_joint_target"] = rows['relative_jt'][ri].copy()
-            raw_gripper_target = float(joint_pos_target[7]) if len(joint_pos_target) > 7 else 0.0
+            raw_gripper_target = float(joint_pos_target[gi]) if gi is not None else 0.0
             gripper_action_val = 1.0 if raw_gripper_target > self._gripper_binarize_threshold else 0.0
             frame["action.gripper_raw"] = np.array([raw_gripper_target], dtype=np.float32)
             frame["action.gripper_position"] = np.array([gripper_action_val], dtype=np.float32)
@@ -2573,7 +2665,8 @@ class IsaacDataRecorderLeRobot:
             applied_torque = cache['applied_torque'][env_idx]
             frame["observation.state.joint_effort"] = applied_torque[:7].copy()
 
-            gripper_val = float(joint_pos[7]) if len(joint_pos) > 7 else 0.0
+            gi = cache.get('gripper_idx')
+            gripper_val = float(joint_pos[gi]) if gi is not None else 0.0
             frame["observation.state.gripper_position"] = np.array(
                 [gripper_val], dtype=np.float32,
             )
@@ -2624,7 +2717,7 @@ class IsaacDataRecorderLeRobot:
             frame["action.joint_target"] = joint_action_target
             frame["action.relative_joint_target"] = relative_jt
 
-            raw_gripper_target = float(joint_pos_target[7]) if len(joint_pos_target) > 7 else 0.0
+            raw_gripper_target = float(joint_pos_target[gi]) if gi is not None else 0.0
             thr = self._gripper_binarize_threshold
             gripper_action_val = 1.0 if raw_gripper_target > thr else 0.0
             frame["action.gripper_raw"] = np.array(
@@ -2876,8 +2969,7 @@ class IsaacDataRecorderLeRobot:
             meta = root / "meta"
             meta.mkdir(parents=True, exist_ok=True)
             extra = meta / "extra"
-            if domain_p or problem_p or ll_env:
-                extra.mkdir(parents=True, exist_ok=True)
+            extra.mkdir(parents=True, exist_ok=True)
 
             with open(meta / "recording_config.json", "w") as f:
                 json.dump(recording_cfg, f, indent=2)
@@ -2907,13 +2999,6 @@ class IsaacDataRecorderLeRobot:
                 for name in ("block_config.json", "init.py"):
                     p = ll_path / name
                     _copy_logged(p, name)
-                # Env packages also carry the generated problems and the tables describing
-                # what was spawned. A multi-problem package holds several, hence the glob.
-                for name in ("problems.json", "profiles.json",
-                             "non_sim_state_randomizations.json"):
-                    _copy_logged(ll_path / name, name)
-                for p in sorted((ll_path / "problems").glob("*.pddl")):
-                    _copy_logged(p, p.name)
                 if instance_ids:
                     for iid in instance_ids:
                         p = ll_path / f"{int(iid)}.json"
@@ -3050,12 +3135,18 @@ class IsaacDataRecorderLeRobot:
         prompts: Optional[Sequence[str]] = None,
         oracle_texts: Optional[Sequence[str]] = None,
         oracle_heatmaps: Optional[np.ndarray] = None,
+        fresh_texts: Optional[Sequence[str]] = None,
+        fresh_heatmaps: Optional[np.ndarray] = None,
+        conditioning_images: Optional[np.ndarray] = None,
     ) -> None:
         """Stage every env's HL overlay inputs for the step about to run (``hl_overlay_camera``).
 
         ``heatmaps`` / ``oracle_heatmaps`` are ``(num_envs, H, W)``. ``prev_actions`` / ``prompts``
         are the learned HL's Molmo2 inputs (``None`` for the oracle HL); ``oracle_*`` the
-        comparison oracle's HL for the right-hand panel. Kept until restaged.
+        comparison oracle's HL for the right-hand panel. ``fresh_*`` (the newest HL) and
+        ``conditioning_images`` (``(num_envs, H, W, 3)``, the frame the aged HL was computed
+        from) feed the ``hl_latency_video`` stream, where ``texts`` / ``heatmaps`` are the aged
+        HL. Kept until restaged.
         """
         if self._hl_overlay_camera is None:
             return
@@ -3067,6 +3158,10 @@ class IsaacDataRecorderLeRobot:
             self._hl_overlays[i] = (
                 str(texts[i]), at(heatmaps, i), at(prev_actions, i), at(prompts, i),
                 at(oracle_texts, i), at(oracle_heatmaps, i),
+                at(fresh_texts, i), at(fresh_heatmaps, i),
+                # Copied: the caller's batch is rebuilt in place on later steps.
+                None if conditioning_images is None or i >= len(conditioning_images)
+                else np.array(conditioning_images[i], dtype=np.uint8),
             )
 
     def _predict_episode_video_path(self, writer: "_Writer", success: bool, ep_idx: int) -> str:
@@ -3331,6 +3426,9 @@ class IsaacDataRecorderLeRobot:
         if self._hl_overlay_camera is not None:
             frame[f"observation.images.{self._hl_overlay_camera}_hl_overlay"] = self._draw_hl_overlay(
                 frame[f"observation.images.{self._hl_overlay_camera}"], None)
+            if self._hl_latency_video:
+                frame[f"observation.images.{self._hl_overlay_camera}_hl_latency"] = self._draw_hl_latency(
+                    frame[f"observation.images.{self._hl_overlay_camera}"], None)
         if self._tactile_camera_names:
             t_height, t_width = self._get_tactile_camera_resolution()
             for cam_name in self._tactile_camera_names:
@@ -3408,7 +3506,7 @@ class IsaacDataRecorderLeRobot:
                 f"video encoder subprocess {writer.index} already dead before finalize "
                 f"(exitcode={writer.process.exitcode}); skipping finalize send. "
                 f"This dataset is INCOMPLETE (completed flag stays false) and will be "
-                f"rendered on a --resume relaunch."
+                f"re-rendered on a --resume relaunch."
             )
             return
         logger.info(
@@ -3448,7 +3546,7 @@ class IsaacDataRecorderLeRobot:
                 logger.error(
                     f"video encoder {writer.index} HUNG: no progress for {STALL_GRACE_S}s "
                     f"(heartbeat={hb}); terminating. Tail videos may be incomplete — the post-write / "
-                    f"upload validator will flag them; --resume renders this problem."
+                    f"upload validator will flag them; --resume re-renders this problem."
                 )
                 writer.force_terminated = True
                 proc.terminate()
@@ -3512,7 +3610,7 @@ class IsaacDataRecorderLeRobot:
             self._await_writer(writer)
         # True if any encoder did NOT finish cleanly (died, or had to be force-terminated after a
         # hang). The caller must then withhold render_params.completed=true so the incomplete problem
-        # is rendered on a --resume relaunch instead of being uploaded with truncated tail videos.
+        # is re-rendered on a --resume relaunch instead of being uploaded with truncated tail videos.
         self._writer_force_terminated = any(w.force_terminated for w in self._writers)
 
         for writer in self._writers:

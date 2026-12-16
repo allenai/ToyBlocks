@@ -11,10 +11,80 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import torch
 
+#: Control modes whose arm action is absolute joint targets (holds, settles and replays
+#: write the current joint positions as the action): binary gripper command, or the raw
+#: finger_joint target (``arm_joint_gripper_position``, for ``action.gripper_raw`` checkpoints).
+ABS_JOINT_CONTROL_MODES: tuple[str, ...] = ("arm_joint_gripper_binary", "arm_joint_gripper_position")
+#: The absolute-joint control mode whose gripper action is the finger_joint target in rad.
+GRIPPER_POSITION_CONTROL_MODE = "arm_joint_gripper_position"
+#: The absolute-joint control mode whose gripper action is a binary open/close command.
+GRIPPER_BINARY_CONTROL_MODE = "arm_joint_gripper_binary"
+#: Obs transforms of toyblocks-trained policies, whose arm actions are absolute joint targets.
+ABS_JOINT_OBS_TRANSFORMS = frozenset(
+    {"maniflow", "maniflow_blocks_table", "pi05_blocks_table", "droid_blocks_table"}
+)
+
 logger = logging.getLogger(__name__)
+
+
+def dataset_has_gripper_raw(dataset_path: str | None) -> bool | None:
+    """Whether every LeRobot dataset at ``dataset_path`` (a root or a directory of roots) records
+    ``action.gripper_raw``; None when no dataset meta is readable."""
+    if not dataset_path:
+        return None
+    from toyblocks.utils.episode_dataset import _discover_lerobot_roots, _load_lerobot_info
+
+    try:
+        infos = [_load_lerobot_info(r) for r in _discover_lerobot_roots(Path(dataset_path))]
+    except (OSError, ValueError):
+        return None
+    infos = [i for i in infos if i]
+    if not infos:
+        return None
+    return all("action.gripper_raw" in i.get("features", {}) for i in infos)
+
+
+def resolve_control_mode(args: Any, server_meta: dict[str, Any] | None) -> None:
+    """Set ``args.control_mode`` when it was not given, from what drives the actions.
+
+    Replay follows the dataset's gripper column and a served policy its declared gripper action
+    (ToyBlocks policies act in absolute joints). Anything else keeps the env config default.
+    """
+    has_raw = dataset_has_gripper_raw(getattr(args, "dataset_path", None))
+    if args.replay and args.control_mode == GRIPPER_POSITION_CONTROL_MODE and has_raw is False:
+        raise ValueError(
+            f"--control_mode {GRIPPER_POSITION_CONTROL_MODE} replays action.gripper_raw, which "
+            f"{args.dataset_path} does not record; pass --control_mode {GRIPPER_BINARY_CONTROL_MODE}."
+        )
+    if args.control_mode is not None:
+        return
+    if args.replay:
+        mode = GRIPPER_POSITION_CONTROL_MODE if has_raw else GRIPPER_BINARY_CONTROL_MODE
+        why = {
+            True: "the dataset records action.gripper_raw",
+            False: "the dataset has no action.gripper_raw",
+            None: "the dataset meta is unreadable",
+        }[has_raw]
+    elif server_meta is not None:
+        if server_meta.get("gripper_action") == "raw":
+            mode, why = GRIPPER_POSITION_CONTROL_MODE, "the served checkpoint's gripper action is raw"
+        elif args.obs_transform in ABS_JOINT_OBS_TRANSFORMS:
+            mode, why = GRIPPER_BINARY_CONTROL_MODE, "the served checkpoint's gripper action is binary"
+        else:
+            return
+    else:
+        return
+    args.control_mode = mode
+    print(f"[INFO]: --control_mode not set; using {mode!r} ({why})", flush=True)
+
+
+def _t(x: Any) -> torch.Tensor:
+    """Isaac Lab 3 asset data (``ProxyArray``) -> torch; plain tensors pass through."""
+    return getattr(x, "torch", x)
 
 
 def _joint_vectors_to_gains_dict(
@@ -159,9 +229,9 @@ def read_pd_gains_from_robot(base_env, n_arm: int = 7) -> dict[str, list[float]]
     """
     robot = base_env.robot.articulation
     gains: dict[str, list[float]] = {
-        "stiffness": robot.data.joint_stiffness[0, :n_arm].detach().cpu().tolist(),
-        "damping": robot.data.joint_damping[0, :n_arm].detach().cpu().tolist(),
-        "effort": robot.data.joint_effort_limits[0, :n_arm].detach().cpu().tolist(),
+        "stiffness": _t(robot.data.joint_stiffness)[0, :n_arm].detach().cpu().tolist(),
+        "damping": _t(robot.data.joint_damping)[0, :n_arm].detach().cpu().tolist(),
+        "effort": _t(robot.data.joint_effort_limits)[0, :n_arm].detach().cpu().tolist(),
     }
     logger.info("Read PD gains from robot config: %s", gains)
     return gains
@@ -466,12 +536,12 @@ class PDModeController:
         """
         device = self._device
         robot = self._base_env.robot.articulation
-        n_joints = robot.data.joint_pos.shape[1]
+        n_joints = _t(robot.data.joint_pos).shape[1]
         n_arm = min(7, n_joints)
 
-        stiff = robot.data.joint_stiffness.clone()
-        damp = robot.data.joint_damping.clone()
-        eff = robot.data.joint_effort_limits.clone()
+        stiff = _t(robot.data.joint_stiffness).clone()
+        damp = _t(robot.data.joint_damping).clone()
+        eff = _t(robot.data.joint_effort_limits).clone()
 
         stiff_gains_t = torch.tensor(
             self._stiff_gains["stiffness"][:n_arm], device=device, dtype=torch.float32
@@ -626,25 +696,31 @@ def settle_hold_action(base_env) -> torch.Tensor:
     """``(num_envs, arm_dim + 1)`` action that holds every env where the legacy settle did.
 
     The arm part is each env's current arm joint positions, which is a hold only
-    for an absolute joint-position arm term (``arm_joint_gripper_binary``). The
-    gripper part is the binary command (``-1`` close, ``+1`` open) that
-    reproduces the finger target already on the articulation: the legacy settle
+    for an absolute joint-position arm term (:data:`ABS_JOINT_CONTROL_MODES`). The
+    gripper part reproduces the finger target already on the articulation: that
+    target itself for a position gripper term, else the binary command (``-1``
+    close, ``+1`` open) that selects it. The legacy settle
     froze the arm and left that target untouched. ``base_env.actions`` would be
     the wrong source -- auto-reset does not clear it, so a switch on an
     episode's first step would hold with the previous episode's last command.
     """
     controllers = base_env.robot.controller
     arm, gripper = controllers.get("arm"), controllers.get("gripper")
-    required = ("_open_command", "_close_command", "_joint_ids")
+    position_gripper = getattr(base_env.robot, "control_mode", None) == GRIPPER_POSITION_CONTROL_MODE
+    required = ("_joint_ids",) if position_gripper else ("_open_command", "_close_command", "_joint_ids")
     if arm is None or gripper is None or not all(hasattr(gripper, a) for a in required):
         raise ValueError(
-            "the deferred PD-switch settle needs an 'arm' joint action plus a binary "
-            f"'gripper' action term to build its hold action; got controllers "
+            "the deferred PD-switch settle needs an 'arm' joint action plus a binary or "
+            f"position 'gripper' action term to build its hold action; got controllers "
             f"{sorted(controllers)}."
         )
     data = base_env.robot.articulation.data
-    arm_pos = data.joint_pos[:, arm._joint_ids].clone()
-    target = data.joint_pos_target[:, gripper._joint_ids]
+    from toyblocks.eval.obs_adapter import controller_joint_ids
+
+    arm_pos = _t(data.joint_pos)[:, controller_joint_ids(arm)].clone()
+    target = _t(data.joint_pos_target)[:, controller_joint_ids(gripper)]
+    if position_gripper:
+        return torch.cat([arm_pos, target[:, :1].to(arm_pos.dtype)], dim=-1)
     open_cmd = gripper._open_command.to(target.device)
     close_cmd = gripper._close_command.to(target.device)
     # Signed distance past the open/close midpoint, along the closing direction
@@ -691,9 +767,9 @@ class DeferredSettle:
       its backstop's ``_success_streak``, the HL latency clock
       (``hl_sim_time_ms``), ``RecordMetrics`` (one ``step_metrics`` row per hold
       step) and interval events all advance on hold steps.
-    * Hold frames appear in the sensor-obs video, which freezes for ``k`` frames
-      per switch; tools matching its frames to recorded rows by index will
-      misalign (the LeRobot dataset skips hold rows).
+    * Hold frames appear in the ``env.render()`` video, which freezes for ``k``
+      frames per switch; tools matching its frames to recorded rows by index
+      will misalign (the LeRobot dataset skips hold rows).
     * Each switch costs ``k`` extra rendered ``env.step()`` calls, where the raw
       substeps were never rendered. An env that thrashes between modes spends
       extra steps holding; its timeout budget is unchanged but the run takes

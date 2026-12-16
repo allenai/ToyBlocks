@@ -165,7 +165,7 @@ COUNTS = [3, 2, 4, 1]
 
 
 def test_problem_aligned_slice_is_allowed():
-    """Whole-problem slices are the normal case, and those must RUN.
+    """Whole-problem slices are what a sharded render emits, and those must RUN.
 
     This was the 2026-10-02 outage: the guard refused --episode_offset outright, the worker always
     passes one, and all 123 workers of a 5000-episode run exited having rendered nothing.

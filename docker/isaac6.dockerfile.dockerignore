@@ -1,0 +1,5 @@
+# docker/isaac6.dockerfile builds from a fresh clone (docker/build_isaac6_image.sh), which needs .git
+# (jobs `git fetch` in the image; cuRobo's setuptools_scm version) and the IsaacLab clone and the
+# curobo / maniflow-tb / molmo2 submodules the repo .dockerignore drops.
+**/__pycache__/
+*.egg-info/

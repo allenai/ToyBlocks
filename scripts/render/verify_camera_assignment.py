@@ -9,7 +9,7 @@ For a target episode, score EVERY episode's camera against the target's own dept
 how many blocks project onto themselves. If the target's own camera wins, the assignment is right.
 If some other episode's camera wins clearly, it is misassigned.
 
-  python verify_camera_assignment.py --dataset data/datasets/merged/train/<name> --episode 16
+  python verify_camera_assignment.py --dataset data/<exp>/merged/<name> --episode 16
 """
 import argparse, json, sys
 from pathlib import Path

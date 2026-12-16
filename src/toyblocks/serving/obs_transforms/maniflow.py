@@ -189,6 +189,25 @@ def _center_crop_resize(chw: np.ndarray, ratio: float) -> np.ndarray:
     return t.numpy().copy()
 
 
+def _center_crop_intrinsics(k_rows: np.ndarray, h: int, w: int, ratio: float) -> np.ndarray:
+    """``(..., 4)`` ``[fx, fy, cx, cy]`` on the ``H x W`` grid → K of the center-cropped,
+    resized-back image (same box as :func:`_center_crop_box`).
+
+    Crop + resize is a pure change of intrinsics. With ``align_corners=False`` resizing,
+    pixel ``u`` in the crop maps to ``s * (u - left) + (s - 1) / 2`` with ``s = W / crop``,
+    so ``fx' = s * fx`` and ``cx' = s * (cx - left) + (s - 1) / 2`` (likewise for y). This
+    matches hvla ``JointImageAugment.crop_intrinsics`` in training.
+    """
+    top, left, crop = _center_crop_box(h, w, ratio)
+    sx, sy = w / float(crop), h / float(crop)
+    out = np.array(k_rows, dtype=np.float32, copy=True)
+    out[..., 0] = k_rows[..., 0] * sx
+    out[..., 1] = k_rows[..., 1] * sy
+    out[..., 2] = (k_rows[..., 2] - left) * sx + (sx - 1.0) / 2.0
+    out[..., 3] = (k_rows[..., 3] - top) * sy + (sy - 1.0) / 2.0
+    return out
+
+
 def _center_crop_resize_nearest_nhw(nhw: np.ndarray, ratio: float) -> np.ndarray:
     """(N, H, W) float32 → same crop box as RGB, resized back with nearest."""
     import torch
@@ -238,8 +257,9 @@ class ManiflowObsTransform(BaseObsTransform):
             and ``target_heatmap`` to the same central ``int(H * ratio)`` square
             and resize back (RGB bilinear+antialias; depth and heatmap nearest),
             matching a checkpoint trained with ``random_crop_ratio=ratio``.
-            ``camera_intrinsics`` are not crop-adjusted (training uses nominal K
-            at the model grid). ``None`` (default) feeds the full frame.
+            ``camera_intrinsics`` are crop-adjusted to the cropped+resized grid (hvla
+            training folds its random crop into K the same way), so the depth
+            back-projection stays metric. ``None`` (default) feeds the full frame.
         include_ptmap: Emit ``front_ptmap`` / ``gripper_ptmap`` (zeros) alongside
             RGB. ``_make_policy_client`` sets this from whether the server's
             advertised ``obs_keys`` declare the ptmap inputs, so a pure-RGB
@@ -539,19 +559,23 @@ class ManiflowObsTransform(BaseObsTransform):
             out[depth_key] = resized[:, None, None, ...]  # (B, 1, 1, H, W)
 
             # Native K per camera (front vs gripper): episode ingest, calibrated
-            # preset, or default sim render on the obs — never crop-adjusted.
+            # preset, or default sim render on the obs — rescaled to the model grid,
+            # then crop-adjusted to match the depth center crop above.
             # Squashing a 640x360 frame into a square grid distorts the aspect
             # ratio; training rescales fx/fy independently the same way, so this
             # replicates that rather than correcting it.
             K = self.get_intrinsics(obs, cam)  # (N, 3, 3)
             sx = target_w / float(native_w)
             sy = target_h / float(native_h)
-            intrinsics_rows.append(
-                np.stack(
-                    [K[:, 0, 0] * sx, K[:, 1, 1] * sy, K[:, 0, 2] * sx, K[:, 1, 2] * sy],
-                    axis=-1,
-                ).astype(np.float32)  # (N, 4)
-            )
+            k_rows = np.stack(
+                [K[:, 0, 0] * sx, K[:, 1, 1] * sy, K[:, 0, 2] * sx, K[:, 1, 2] * sy],
+                axis=-1,
+            ).astype(np.float32)  # (N, 4)
+            if self.center_crop_ratio is not None:
+                k_rows = _center_crop_intrinsics(
+                    k_rows, target_h, target_w, self.center_crop_ratio
+                )
+            intrinsics_rows.append(k_rows)
         out["camera_intrinsics"] = np.stack(intrinsics_rows, axis=1)[
             :, None, ...
         ]  # (B, 1, N_cams, 4)

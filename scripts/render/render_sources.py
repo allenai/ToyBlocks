@@ -1,14 +1,30 @@
-"""Source-episode enumeration shared by render.py and the local pipeline.
+"""Dispatcher for PARALLEL rendering across K GPUs / workstations (flat episode-level).
 
-Enumerates a vecgen execution root's episodes in the canonical order render.py renders them
-(sorted problems x [blocks_success, blocks_failure] x episode 0..n-1), with the per-root caches, and
-resolves the member problems of ``problem_grp_*`` group directories (``render.py --split_groups``).
+Enumerates all source episodes in the SAME canonical order render.py uses (sorted problems x
+[blocks_success, blocks_failure] x episode 0..n-1), splits them into K disjoint contiguous slices,
+and emits one `render.py --episode_offset O --max_episodes M` command per worker (all same --N /
+--num_envs). Because slices are problem-aligned, every worker can write straight into the SAME output dir:
+no worker shares a problem with another, so the result needs no merge step.
+
+    # print the K commands (run each on a separate GPU/workstation):
+    python render_sources.py <src> --envs_dir <envs> --flags <yaml> \
+        --workers 4 --N 1 --num_envs 8 --output_root <out>
+
+    # or run them locally, in sequence (for testing):
+    python render_sources.py <src> ... --workers 2 --run
+
+A "render job" = one output copy; source episode -> N copies. Worker k renders source episodes
+[k*M, (k+1)*M) => render-jobs [k*M*N, (k+1)*M*N). M = ceil(T / K).
 """
 from __future__ import annotations
 
+import argparse
 import json
+import math
 import os
 import re
+import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -23,7 +39,7 @@ def _split_episode_count(sub: Path) -> int:
             return n
     except (OSError, ValueError, TypeError):
         pass
-    import pandas as pd  # heavy; only on the fallback path
+    import pandas as pd                                    # heavy; only on the fallback path
     ids = set()
     for f in sorted((sub / "data").glob("chunk-*/file-*.parquet")):
         try:
@@ -41,7 +57,7 @@ def _enum_cache_load(root: Path, problems: list, splits_wanted: tuple):
     """Return the cached [(problem, split, ep)] list, or None if absent/stale/unusable.
 
     Validated against `problems` -- the problem_* dir names from the ONE root listing the caller
-    already had to do. That listing is a single round-trip; the scan it replaces is ~6 per
+    already had to do. That listing is a single storage round-trip; the scan it replaces is ~6 per
     problem (exists + is_dir + read x 2 splits), which on a 2400-problem source is ~25 minutes of
     pure latency before the first worker can spawn.
 
@@ -58,7 +74,7 @@ def _enum_cache_load(root: Path, problems: list, splits_wanted: tuple):
     Coverage is read from `scanned` when present and otherwise DERIVED from the rows, so caches
     already written by a skipped run (schema 1, no `scanned`) are correctly rejected rather than
     trusted -- that is why this does not need a schema bump, which would invalidate every good
-    cache already written and force a ~25-minute rescan per source.
+    cache on network storage and force a ~25-minute rescan per source.
     """
     f = root / ENUM_CACHE_NAME
     try:
@@ -120,7 +136,7 @@ _SHARD_SUFFIX = re.compile(r"__s\d+$")
 def _group_split_members(sub: Path) -> dict:
     """{source_problem: sorted episode indices} for one split of a group, from its parquet.
     Episodes in an unreadable parquet have no known member and are left out (as rendering would)."""
-    import pyarrow.parquet as pq  # heavy; only for group sources
+    import pyarrow.parquet as pq                        # heavy; only for group sources
     members: dict = {}
     for f in sorted((sub / "data").glob("chunk-*/file-*.parquet")):
         try:
@@ -272,17 +288,17 @@ def _enumerate_source_episodes(src: str, skip_failures: bool = False):
                       file=sys.stderr, flush=True)
                 return cached
         # This walk is O(problems x splits) filesystem round-trips and MUST cover the whole source
-        # even when only a few problems will be rendered: --episode_offset is absolute into this
-        # list, so a filtered scan would re-target every slice. On a
-        # 2400-problem source it can run for many minutes; without progress it is indistinguishable
-        # from a hang, and a stuck-looking orchestrator invites someone to kill a healthy run.
+        # even when only a few problems will be rendered: item offsets are absolute into this list,
+        # so a filtered scan would re-target every slice. On a 2400-problem source it can run for
+        # many minutes; without progress it is indistinguishable from a hang, and a stuck-looking
+        # run invites someone to kill a healthy one.
         _t0 = time.time()
         splits = []                                   # (problem, split, n_eps) -> the cache payload
         _n = len(problem_dirs)
         # Announce the scan BEFORE it starts. The cache miss is the whole reason for the silence,
         # and saying so up front is what tells an operator the run is working rather than wedged.
         print(f"[enumerate] cache miss -- cold scan of {_n} problem(s) under {root}. "
-              f"This is O(problems x splits) filesystem round-trips and can take many minutes; "
+              f"This is O(problems x splits) storage round-trips and can take many minutes; "
               f"progress follows.", file=sys.stderr, flush=True)
         # Progress on BOTH counts and time. The old rule (every 250, and only when >=500 problems)
         # left a 397-problem source completely silent for its whole scan -- 12 min of nothing on
@@ -311,3 +327,128 @@ def _enumerate_source_episodes(src: str, skip_failures: bool = False):
         for e in range(_n_eps(root)):
             out.append((root.name, "blocks", e))
     return out
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("src", help="source dataset dir (unmerged problem_*/blocks_* or a flat dataset)")
+    p.add_argument("--envs_dir", required=True, help="per-problem env packages dir")
+    p.add_argument("--flags", required=True, help="render flags yaml")
+    p.add_argument("--workers", "-K", type=int, required=True, help="number of parallel workers/GPUs")
+    p.add_argument("--N", type=int, default=1, help="renders per episode (-N)")
+    p.add_argument("--num_envs", type=int, default=8, help="parallel envs per worker (same for all)")
+    p.add_argument("--output_root", required=True, help="root for fragment outputs (<root>/frag_XXX)")
+    p.add_argument("--max_total", type=int, default=None, help="cap total episodes distributed "
+                   "(render only the first N globally; for testing / partial parallel runs)")
+    p.add_argument("--python", default=".venv/bin/python", help="python used for --run")
+    p.add_argument("--render_args", default="--skip_initial_step --rtx_warmup_frames 16 --depth_codec hevc",
+                   help="extra args passed through to every render.py call")
+    p.add_argument("--assets_paths", type=str, nargs="*", default=None,
+                   help="ordered extra HDRI/skybox asset roots forwarded to every worker (first match "
+                        "wins per file, repo default last); e.g. a fast/local /tmp/assets/environments "
+                        "so the Docker image ships without the skybox pool")
+    p.add_argument("--run", action="store_true", help="execute the K commands locally in sequence "
+                   "(for testing); otherwise just print them")
+    args = p.parse_args(argv)
+
+    # --skip_failure_episodes reaches the workers through --render_args, so the planner has to
+    # honour it too: --episode_offset indexes THIS list, and enumerating both splits here while the
+    # workers render only blocks_success re-targets every fragment.
+    _skip = "--skip_failure_episodes" in args.render_args.split()
+    if _skip:
+        print("[dispatch] --skip_failure_episodes seen in --render_args: enumerating "
+              "blocks_success only, to stay in lockstep with the workers")
+    glob = enumerate_source_episodes(args.src, skip_failures=_skip)
+    T = len(glob)
+    if T == 0:
+        raise SystemExit(f"no source episodes found under {args.src}")
+    if args.max_total is not None:
+        T = min(T, args.max_total)
+        glob = glob[:T]
+        print(f"[dispatch] --max_total {args.max_total}: distributing first {T} episode(s)")
+    K = max(1, args.workers)
+    M = math.ceil(T / K)
+    here = Path(__file__).resolve().parent
+    rr = str(here / "render.py")
+
+    print(f"[dispatch] {T} source episodes -> {K} worker(s), M={M} episodes/worker "
+          f"(N={args.N} => up to {M*args.N} render-jobs/worker), num_envs={args.num_envs}")
+
+    cmds = []
+    for k in range(K):
+        off = k * M
+        if off >= T:
+            break                                    # fewer non-empty fragments than K (small T)
+        count = min(M, T - off)
+        frag_out = str(Path(args.output_root) / f"frag_{k:03d}")
+        # preview which problems/splits this worker touches
+        sl = glob[off:off + count]
+        touched = sorted({(pp, ss) for pp, ss, _ in sl})
+        cmd = [args.python, "-u", rr, args.src, "--envs_dir", args.envs_dir,
+               "--output", frag_out, "--flags", args.flags,
+               "-N", str(args.N), "--num_envs", str(args.num_envs),
+               "--episode_offset", str(off), "--max_episodes", str(count)]
+        cmd += args.render_args.split()
+        if args.assets_paths:                        # LAST so nargs="*" consumes only the path list
+            cmd += ["--assets_paths"] + list(args.assets_paths)
+        cmds.append((k, cmd, frag_out))
+        print(f"[dispatch] worker {k}: episodes [{off},{off+count}) "
+              f"({count} eps across {len(touched)} problem/split) -> {frag_out}")
+        print("   " + " ".join(cmd))
+
+    if not args.run:
+        print(f"\n[dispatch] {len(cmds)} command(s) above. Run each on a separate GPU/workstation; "
+              f"they write directly into {args.output_root} and need no merge step.")
+        return 0
+
+    # local sequential execution (testing). render.py's Isaac teardown frequently hangs AFTER the
+    # render+finalize is complete ("all jobs done"), which would stall a plain subprocess.run; so we
+    # watch the worker's log for that marker and, once seen, give a short grace period then kill the
+    # worker's own process group (safe — render_params is already finalized). Remote workers each run
+    # on their own GPU so this only matters for local sequential --run.
+    def _log_has(path, marker):
+        try:
+            with open(path, "r", errors="ignore") as fh:
+                return marker in fh.read()
+        except OSError:
+            return False
+
+    for k, cmd, frag_out in cmds:
+        logf = Path(frag_out).parent / f"frag_{k:03d}.log"
+        logf.parent.mkdir(parents=True, exist_ok=True)
+        print(f"\n[dispatch] === RUN worker {k} -> {frag_out} (log {logf}) ===", flush=True)
+        with open(logf, "w") as lf:
+            proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+        pgid = os.getpgid(proc.pid)
+        finished = False
+        while True:
+            rc = proc.poll()
+            if _log_has(logf, "all jobs done"):
+                for _ in range(6):                       # grace for a clean exit before killing
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(5)
+                if proc.poll() is None:
+                    print(f"[dispatch] worker {k}: render done, teardown hung -> killing pgid {pgid}")
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                finished = True
+                break
+            if rc is not None:                            # exited without the done marker => failure
+                finished = _log_has(logf, "all jobs done")
+                break
+            time.sleep(10)
+        if not finished:
+            print(f"[dispatch] worker {k} FAILED. Tail of {logf}:")
+            print(subprocess.run(["tail", "-n", "30", str(logf)], capture_output=True, text=True).stdout)
+            return 2
+        print(f"[dispatch] worker {k} DONE -> {frag_out}")
+    print(f"\n[dispatch] all {len(cmds)} worker(s) done -> fragments under {args.output_root}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

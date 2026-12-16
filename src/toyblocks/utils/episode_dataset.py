@@ -22,7 +22,7 @@ scene-reconstruction keys:
   height when there's no absolute table pose.
 - ``scene_id`` / ``robot_id``: top-level per-step scene-identity columns (constant
   per dataset; see :func:`~toyblocks.utils.dataset_provenance.read_dataset_provenance`).
-- ``block_identity`` / ``policy_pddl_goal``: on glyph/colour renders, the
+- ``block_identity`` / ``policy_pddl_goal``: on glyph/colour rerenders, the
   recorded ``block_variable_map`` / ``glyph_map``; ``pddl_goal`` is then mapped
   back to source block names and the recorded (rendered) goal kept as
   ``policy_pddl_goal``.
@@ -77,7 +77,7 @@ _COL_PDDL_GOAL = "pddl_goal"
 # the policy / wandb prompt as-is; otherwise parse_prompt_for_setup derives
 # English from pddl_goal. Read into setup["hl_prompt"] by _row_to_setup.
 _COL_HL_PROMPT = "goal.hl_prompt"
-# Glyph/colour renders rename pddl_goal into the rendered identities while the
+# Glyph/colour rerenders rename pddl_goal into the rendered identities while the
 # pose columns keep the source block names. These per-episode maps (see
 # toyblocks.domain_randomization.block_variables) let _row_to_setup grade on the
 # source names (setup["pddl_goal"]) and keep the rendered goal for the policy
@@ -115,7 +115,7 @@ _COL_EPISODE_INDEX = "episode_index"
 _COL_IS_FIRST = "is_first"
 _COL_OBJ_POSE_PREFIX = "observation.state.object_pose."
 _COL_IMAGE_PREFIX = "observation.images."
-# Per-camera first-frame 3x3 K (row-major 9-vector). Randomized-camera renders
+# Per-camera first-frame 3x3 K (row-major 9-vector). Randomized-camera rerenders
 # vary K across episodes; eval applies this per env at reset instead of one
 # dataset-wide matrix. Short name is the segment after the last ':' (same
 # convention as dataset_provenance.camera_short_name).
@@ -397,10 +397,7 @@ def _expert_hl_calls(table: Any, first_idx: int, next_idx: int) -> int:
 
     One per recorded (action, args) run, a ``pnp`` counting twice (Molmo2 says pick, then
     place), plus the final ``done``. vecgen's ``init`` frames and empty cells are not actions.
-    A dataset without recorded HL actions counts only that ``done``.
     """
-    if _COL_HIGH_LEVEL_ACTION not in table.column_names:
-        return 1
     names = table.column(_COL_HIGH_LEVEL_ACTION)
     args = table.column(_COL_HIGH_LEVEL_ARGS) if _COL_HIGH_LEVEL_ARGS in table.column_names else None
     calls, prev = 1, None
@@ -623,7 +620,7 @@ def load_setups(
     ``path`` is a LeRobot root or a directory of LeRobot roots.
     ``episode_indices`` filters by ``episode_index`` (raises on missing); for
     multi-root layouts this matches across all children — see
-    ``docs/source/user_guide/workflows/evals/launch_eval.md``. ``limit`` (applied after filtering) caps output.
+    ``docs/eval_pipeline.md``. ``limit`` (applied after filtering) caps output.
 
     When *allow_duplicate_episodes* is True and ``episode_indices`` contains
     repeated values, the corresponding setup is duplicated in the output list
@@ -1732,7 +1729,7 @@ def _row_to_setup(
     # on an empty cell. Poses / HL state / PD mode come from ``row``.
     prompt_row = row if task_row is None else task_row
 
-    # TODO - hardcoded 7-DOF; derive from env config
+    # TODO: hardcoded 7-DOF; derive from env config
     joints = _to_list(table.column(_COL_JOINT_POS)[row].as_py())
     if len(joints) < 7:
         raise ValueError(f"{source}: {_COL_JOINT_POS} has {len(joints)} entries, expected >= 7")

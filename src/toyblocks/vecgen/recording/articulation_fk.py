@@ -5,7 +5,9 @@ with cuRobo; a caller without a motion planner (eval) uses this instead. The fix
 parent-to-child transform of every arm joint is read once off the live articulation
 (``T_child = T_parent * F * Rz(q)``), after which FK of any joint vector is a chain of 4x4
 products. Poses come out in the robot root frame, ``[x, y, z, qw, qx, qy, qz]``, like the
-recorder's other robot-frame columns.
+recorder's other robot-frame columns. On Isaac Lab 3 the articulation's poses (``ProxyArray``)
+and ``isaaclab.utils.math`` are ``(x, y, z, w)``; the 4x4 chain is convention-free, and only
+the output quaternion is reordered to the dataset's ``(w, x, y, z)``.
 
 The calibration assumes each arm joint turns about its child link's z axis (the Franka/FR3
 URDF convention); :meth:`ArticulationEEFK.check` measures it against the observed EE pose and
@@ -27,11 +29,17 @@ log = logging.getLogger(__name__)
 MAX_FK_ERROR_M = 1e-3
 
 
-def _pose_to_matrix(pose: torch.Tensor) -> torch.Tensor:
-    """``[..., 7]`` ``[x, y, z, qw, qx, qy, qz]`` -> ``[..., 4, 4]`` (float64)."""
+def _tensor(x: Any) -> torch.Tensor:
+    """Isaac Lab 3 asset data (``ProxyArray``) -> torch; tensors pass through."""
+    return getattr(x, "torch", x)
+
+
+def _pose_to_matrix(pose: Any) -> torch.Tensor:
+    """``[..., 7]`` sim pose (position + quaternion in the sim's convention) -> ``[..., 4, 4]``
+    (float64)."""
     from isaaclab.utils.math import make_pose, matrix_from_quat
 
-    pose = pose.to(torch.float64)
+    pose = _tensor(pose).to(torch.float64)
     return make_pose(pose[..., :3], matrix_from_quat(pose[..., 3:7]))
 
 
@@ -83,9 +91,9 @@ class ArticulationEEFK:
         link_ids = [bodies.index(n) for n in self._link_names]
         ee_id = bodies.index(self._ee_body_name)
         self._joint_ids = [joints.index(n) for n in self._joint_names]
-        poses = _pose_to_matrix(art.data.body_link_pose_w[0])  # [B, 4, 4]
-        root = _pose_to_matrix(art.data.root_link_pose_w[0])
-        q = art.data.joint_pos[0, self._joint_ids].to(torch.float64)
+        poses = _pose_to_matrix(_tensor(art.data.body_link_pose_w)[0])  # [B, 4, 4]
+        root = _pose_to_matrix(_tensor(art.data.root_link_pose_w)[0])
+        q = _tensor(art.data.joint_pos)[0, self._joint_ids].to(torch.float64)
         # Fixed base: everything from the root link to the first arm joint is one rigid transform.
         frames = [root] + [poses[i] for i in link_ids]
         self._root_to_base = torch.eye(4, dtype=torch.float64, device=root.device)
@@ -111,11 +119,11 @@ class ArticulationEEFK:
         if self._fixed is None:
             self._calibrate()
         art = self._art
-        q = art.data.joint_pos[:, self._joint_ids].to(torch.float64)
+        q = _tensor(art.data.joint_pos)[:, self._joint_ids].to(torch.float64)
         fk = self._chain(q)
         root = _pose_to_matrix(art.data.root_link_pose_w)
         ee = torch.linalg.inv(root) @ _pose_to_matrix(
-            art.data.body_link_pose_w[:, list(art.body_names).index(self._ee_body_name)]
+            _tensor(art.data.body_link_pose_w)[:, list(art.body_names).index(self._ee_body_name)]
         )
         err = float((fk[:, :3, 3] - ee[:, :3, 3]).norm(dim=-1).max())
         if err > MAX_FK_ERROR_M:
@@ -140,5 +148,7 @@ class ArticulationEEFK:
         )
         t = self._chain(q)
         quat = quat_from_matrix(t[:, :3, :3])
+        if hasattr(self._art.data.joint_pos, "warp"):  # Isaac Lab 3: (x, y, z, w) -> (w, x, y, z)
+            quat = quat[:, [3, 0, 1, 2]]
         quat = torch.where(quat[:, :1] < 0, -quat, quat)
         return torch.cat([t[:, :3, 3], quat], dim=-1).to(torch.float32).cpu().numpy()

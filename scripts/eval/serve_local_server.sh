@@ -17,10 +17,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/eval/_common.sh
 source "${SCRIPT_DIR}/_common.sh"
 
-# Free any process squatting the policy port / GPU from a previous run. Scoped to
-# this user's processes: `pkill -f` matches on the whole command line, so on a
-# shared node an unscoped pattern kills other people's servers too.
-pkill -9 -u "$(id -u)" -f "toyblocks.serving.serve_maniflow_policy" || true
+# Free POLICY_PORT from a previous run: kill only the process listening on it, and only if it is
+# this user's. A command-line match (pkill -f) would also kill this user's servers on other ports,
+# e.g. another eval's.
+_PORT_PIDS="$(lsof -t -a -u "$(id -u)" -iTCP:"$POLICY_PORT" -sTCP:LISTEN 2>/dev/null || true)"
+if [ -n "$_PORT_PIDS" ]; then
+  echo "stopping the process(es) listening on POLICY_PORT ${POLICY_PORT}: ${_PORT_PIDS//$'\n'/ }"
+  # shellcheck disable=SC2086  # one pid per word
+  kill -9 $_PORT_PIDS || true
+fi
 
 # =============================================================================
 # POLICY SERVER LAUNCH (foreground)
@@ -30,7 +35,7 @@ if [ "$POLICY_NAME" = "maniflow" ] || [ "$POLICY_NAME" = "molmo2_maniflow" ]; th
   export H_VLA_PATH
   export PYTHONPATH="${PYTHONPATH:-}:${H_VLA_PATH}"
 
-  # No repo default for the checkpoint (it is machine-specific), so check it here rather
+  # No repo default for the checkpoint (a per-user path), so check it here rather
   # than letting the model load fail on an empty path.
   if [ -z "$MODEL_PATH" ]; then
     echo "MODEL_PATH is required for ${POLICY_NAME}; set it in scripts/eval/_common.sh or export it" >&2

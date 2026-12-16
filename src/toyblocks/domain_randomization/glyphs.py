@@ -111,7 +111,8 @@ def library_supported(usd_path: str | None) -> bool:
     Unknown/unparseable paths return False on purpose: rendering a confidently wrong letter is
     worse than skipping the block, because the wrong letter is a real glyph that looks correct.
     """
-    return bool(usd_path) and SUPPORTED_LIBRARY in str(usd_path)
+    # path component, not substring: train_blocks_large_no_transparency has no decals shader
+    return bool(usd_path) and f"{SUPPORTED_LIBRARY}/" in str(usd_path)
 
 
 def authored_glyph(block: str) -> str | None:
@@ -243,7 +244,7 @@ def assign_glyphs(block_names: Sequence[str], rng, charsets=None) -> Dict[str, s
 
     REPRODUCIBILITY: the pool WIDTH is part of the rng stream, so widening GLYPHS from 35 to 36
     (when "10" became assignable) changed this draw -- measured 97.5% of (n, seed) pairs differ.
-    A dataset rendered before that commit will NOT render identically from its own seed. Each
+    A dataset rendered before that commit will NOT re-render identically from its own seed. Each
     episode is still self-consistent, because its map is recorded and drives both the pixels and
     the text; what changed is only which letters a given seed produces. Do not "fix" this by
     quietly trimming the pool here -- that would break the runs made since just as silently.

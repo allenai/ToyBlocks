@@ -66,10 +66,14 @@ class TemplateEnv(BaseEnv):
     def _setup_scene_objects(self):
         pass
 
+    def _setup_domain_randomization_values(self):
+        pass
+
     def _after_scene_setup(self):
-        # before the first environment is reset, we call this function once
-        # useful for initializing anything that may need access to instantiated objects e.g. kinematics
-        return
+        # Runs once after the scene is instantiated. base_env's hook initializes kinematics and
+        # the nominal mass/inertia/com caches from the now-available scene objects; autogen envs
+        # need it (e.g. reset reads self.kinematics)
+        super()._after_scene_setup()
 
     def _compute_intermediate_values(self):
         # Codegen injects PDDL goal checks here that set self._goal_success.
@@ -197,6 +201,12 @@ class TemplateEnv(BaseEnv):
             return torch.randint(0, self.num_reset_states, (len(env_t),), device=self.device)
         return sample_compatible_reset_states(ok, self._env_slot_ids(env_t))
 
+    def _sample_reset_states_for_slots(self, env_ids: Sequence[int]) -> torch.Tensor:
+        """Pick a random reset-state index for each env slot, matching its baked profile
+        (block size / table height / friction are baked per slot). Matching is by profile
+        value, see :meth:`_sample_profile_matched_reset_states`."""
+        return self._sample_profile_matched_reset_states(env_ids)
+
     def _reset_idx(self, env_ids: Sequence[int] | None, instance_ids: Sequence[int] | None = None):
         super()._reset_idx(env_ids)
         if self.queue_client is not None:
@@ -205,16 +215,9 @@ class TemplateEnv(BaseEnv):
             self._write_instance_layout_json_block_poses(env_ids)
             setups = self.queue_client.fetch_reset_states(env_ids)
             for eid_t, setup in zip(env_ids, setups):
-                eid = int(eid_t) if isinstance(eid_t, torch.Tensor) else eid_t
                 if setup is not None:
-                    apply_setup(
-                        self,
-                        eid,
-                        setup,
-                        apply_recorded_joint_velocity=(
-                            self.queue_client.apply_recorded_joint_velocity
-                        ),
-                    )
+                    eid = int(eid_t) if isinstance(eid_t, torch.Tensor) else eid_t
+                    apply_setup(self, eid, setup)
             return
         if self.reset_states is not None:
             if instance_ids is not None:
@@ -225,17 +228,18 @@ class TemplateEnv(BaseEnv):
                     is_relative=True,
                 )
             else:
+                # Block size / table height / friction are baked per env slot                       
+                sampled = self._sample_reset_states_for_slots(env_ids)
                 self.set_state_dict(
-                    tree_utils.slice(
-                        self.reset_states, self._sample_profile_matched_reset_states(env_ids)
-                    ),
+                    tree_utils.slice(self.reset_states, sampled),
                     env_ids=env_ids,
                     is_relative=True,
                 )
         else:
+            # isaac6/Newton writes are per-env: position must be (len(env_ids), num_joints), not a
             pose = torch.tensor(
                 [0.0, -np.pi / 4, 0.0, -3 * np.pi / 4, 0.0, np.pi / 2, 0.0], device=self.device
-            )
+            ).repeat(len(env_ids), 1)
             ids = [0, 1, 2, 3, 4, 5, 6]
             self.robot.articulation.write_joint_position_to_sim(
                 pose, joint_ids=ids, env_ids=env_ids
@@ -244,6 +248,7 @@ class TemplateEnv(BaseEnv):
         # randomize table friction
         table = self.scene.rigid_objects["workspace_table"]
         set_rigid_body_friction(
+            self,
             asset=table,
             static_friction=self.randomizations["friction"]["static_friction"][
                 self._env_slot_ids(env_ids)
@@ -282,22 +287,3 @@ class TemplateEnv(BaseEnv):
             )
             table.write_root_pose_to_sim(pose, env_ids=env_ids)
         self._write_instance_layout_json_block_poses(env_ids)
-
-    def _before_sim_step(self, substep: int) -> None:
-        super()._before_sim_step(substep)
-        if self.queue_client is None:
-            return
-        from toyblocks.utils.episode_queue import park_placed_blocks
-
-        # A frame rendered after this substep must not show the blocks parked;
-        # step() renders once the incremented counter hits the render interval.
-        renders = (self._sim_step_counter + 1) % self.cfg.sim.render_interval == 0
-        if not (renders and (self.sim.has_gui() or self.sim.has_rtx_sensors())):
-            park_placed_blocks(self)
-
-    def _after_sim_step(self, substep: int) -> None:
-        super()._after_sim_step(substep)
-        if self.queue_client is not None:
-            from toyblocks.utils.episode_queue import restore_placed_blocks
-
-            restore_placed_blocks(self)

@@ -1,0 +1,22 @@
+# uv overrides for the real-robot env (the `deployment` extra; README section 1).
+# pyproject's [tool.uv] override-dependencies minus the Isaac Lab 3 / Newton block:
+# rcs-core is built against libmujoco 3.10, so the sim env's mujoco~=3.12 override
+# makes `import rcs` fail. Install with `uv pip install --no-config ... --override
+# <this file>` and keep it in step with pyproject's overrides.
+ml-dtypes==0.4.1
+tensorstore==0.1.74
+typing-extensions>=4.13.0
+tyro>=1.0.13
+viser>=1.0.29
+websockets>=13.1,<17
+lerobot==0.4.3
+huggingface_hub>=1.3.4
+fsspec==2024.6.1
+transformers>=4.37.1,<5.18
+numpy>=2,<2.5
+torch==2.15.0
+torchvision==0.29.2
+torchaudio==2.11.1
+torchcodec==1.0.0
+packaging>=20,<27
+gymnasium>=1.1.1,<2

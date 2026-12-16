@@ -5,7 +5,7 @@ Kept deliberately FREE of isaaclab imports: the encoder runs under a
 ``forkserver`` context (see ``ENCODER_CTX``). The old plain-``fork`` default made
 the encoder copy-on-write inherit the parent's (num_envs-scaled) Isaac/CUDA
 footprint -> ~50GB RSS and OOM at high num_envs. ``spawn`` can't be used because
-render.py launches Isaac at module import, so a spawned child would re-launch
+rerender.py launches Isaac at module import, so a spawned child would re-launch
 Isaac. ``forkserver`` (with the server started BEFORE Isaac, and this lean module
 preloaded) forks the encoder from a clean ~2-3GB (torch+lerobot+av, no isaaclab)
 server instead of the ~26GB Isaac parent -> bounded memory regardless of num_envs.
@@ -68,7 +68,7 @@ except Exception:                           # forkserver worker may load us as _
     from _video_validate import has_moov
 
 # Forkserver context: the encoder forks from a clean, pre-Isaac server (started early by
-# render.py with this module preloaded), NOT from the Isaac-heavy parent.
+# rerender.py with this module preloaded), NOT from the Isaac-heavy parent.
 ENCODER_CTX = mp.get_context("forkserver")
 SHM_KEY = "__shm__"  # == toyblocks.vecgen.recording._shm_slots.SHM_KEY (a frame's slot descriptor)
 # The forkserver preloads ``__main__`` by default, and spawn's main-module fixup re-imports the
@@ -173,6 +173,39 @@ def resolve_encode_threads() -> int:
     except Exception:
         n = os.cpu_count() or 4
     return max(2, n)
+
+
+def staging_min_free_gib() -> float:
+    """Free space the staging disk must have before an episode starts its videos
+    (``RERENDER_STAGING_MIN_FREE_GB``, default 20 like the recorder's spill guard)."""
+    return float(os.environ.get("RERENDER_STAGING_MIN_FREE_GB", "").strip() or 20)
+
+
+def wait_for_staging_space(path: str, wait_s: Optional[float] = None, poll_s: float = 15.0) -> bool:
+    """True once ``path``'s disk has staging_min_free_gib() free; False if it stays short for
+    ``wait_s`` (``RERENDER_STAGING_WAIT_S``, default 600). Space usually comes back as the node's
+    other renders publish their videos, so a short wait saves the episode."""
+    need = staging_min_free_gib()
+    wait = (float(os.environ.get("RERENDER_STAGING_WAIT_S", "").strip() or 600)
+            if wait_s is None else wait_s)
+    deadline, said = time.monotonic() + wait, -1e9
+    while True:
+        try:
+            free = shutil.disk_usage(path).free / 2 ** 30
+        except OSError:
+            return True                                  # cannot tell: never block on it
+        if free >= need:
+            return True
+        now = time.monotonic()
+        if now >= deadline:
+            logger.error(f"staging disk {path}: {free:.1f} GiB free < {need:.0f} GiB "
+                         f"after {wait:.0f}s; not starting this episode's videos")
+            return False
+        if now - said >= 60:
+            logger.info(f"staging disk {path}: {free:.1f} GiB free < {need:.0f} GiB; waiting "
+                        f"up to {deadline - now:.0f}s before starting an episode")
+            said = now
+        time.sleep(min(poll_s, deadline - now))
 
 
 class EncoderProcessError(RuntimeError):
@@ -298,7 +331,7 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
 
     # --extra_depth variants: an ADDITIONAL depth video written alongside the main one, into
     # videos/observation.depth.<cam>_<variant>/. Matches the layout and encode of the reference
-    # dataset (aug07_color_pnp_rendering_textrand_only_updated_N1), whose files carry
+    # dataset (aug07_color_pnp_rerendering_textrand_only_updated_N1), whose files carry
     # x264 settings `qp=0 keyint=1` at 224x224 -- i.e. the SAME rg8 codec config as the main
     # rg8 path, only downscaled. Kept lossless + GOP 1 on purpose: every frame is an intra
     # keyframe so a loader can random-access any episode index without keyframe seeking.
@@ -364,8 +397,8 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
         # still-flushing encoder (which truncates tail videos -> missing moov).
         self._heartbeat = heartbeat
         # Videos are staged here before publishing to _data_dir. Defaults to node-local scratch;
-        # see the staging_dir comment in run() for why this must not live on a network filesystem.
-        self._staging_root = staging_root or os.environ.get("RENDER_VIDEO_STAGING") \
+        # see the staging_dir comment in run() for why this must not live on network storage.
+        self._staging_root = staging_root or os.environ.get("RERENDER_VIDEO_STAGING") \
             or tempfile.gettempdir()
         # mp.Value the parent reads after finalize: number of (episode, feature) videos that could
         # NOT be published. Non-zero means the dataset has holes and MUST NOT be marked complete.
@@ -576,7 +609,7 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
         made every withhold unrecoverable AND unfalsifiable: there was nothing left to prove whether
         the file was really bad or whether has_moov had produced a false negative. Quarantine keeps
         it next to the dataset, where it can be inspected and, if it is actually intact, published
-        directly with no render at all.
+        directly with no re-render at all.
         """
         if not src or not os.path.exists(src):
             return None
@@ -605,7 +638,7 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
                 self._defects.value += 1
         # Also record WHICH (episode, feature) is missing, not just how many. The count alone
         # cannot drive a targeted patch -- reconstructing the list afterwards meant a full listing
-        # of ~115k files over network storage. One JSONL line per defect, appended.
+        # of ~115k objects over the storage gateway. One JSONL line per defect, appended.
         quarantined = self._quarantine(src, ep_idx, fkey) if src else None
         try:
             with open(os.path.join(self._data_dir, "_video_defects.jsonl"), "a") as fh:
@@ -616,10 +649,10 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
             logger.error(f"could not record defect sidecar: {type(e).__name__}: {e}")
 
     def _publish(self, src: str, dest: str, tries: int = 3) -> bool:
-        """Copy a validated staging file to its final path and CONFIRM it landed intact.
+        """Copy a validated staging file to its final path on network storage and CONFIRM it landed intact.
 
         Staging is local, so `src` stays valid and a failed publish is retryable -- the whole point
-        of staging locally. Verify size + moov at the destination: a short write over a
+        of moving staging off network storage. Verify size + moov at the destination: a short write over a
         network filesystem does not necessarily raise.
         """
         for attempt in range(1, tries + 1):
@@ -647,6 +680,8 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
         """
         valid = set()
         for fkey, (container, stream, path) in vids.items():
+            if container is None:                        # refused episode: nothing was written
+                continue
             closed = False
             try:
                 for packet in stream.encode():
@@ -720,16 +755,43 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
             pass
 
     def _open_episode_streams(self, env_staging: str, cam_configs: dict) -> Dict[str, Any]:
-        """Open one staging container per camera key for a new episode."""
-        if os.path.exists(env_staging):
-            shutil.rmtree(env_staging)
-        os.makedirs(env_staging, exist_ok=True)
+        """Open one staging container per camera key for a new episode.
+
+        On a staging disk that stays short of space the episode gets placeholder streams instead
+        (no container, no file): a video started there would be cut off with no moov anyway. Its
+        frames are dropped and the writer records each video as a defect ("staging file absent"),
+        which fails a rerender problem so another node renders it. After one refusal later
+        episodes in this process check once without waiting."""
+        refused = getattr(self, "_staging_refused", False)
+        if not wait_for_staging_space(self._staging_root, wait_s=0 if refused else None):
+            self._staging_refused = True
+            logger.error(f"staging disk {self._staging_root} below {staging_min_free_gib():.0f} GiB "
+                         f"free; recording this episode's {len(cam_configs)} video(s) as defects")
+            return self._placeholder_streams(env_staging, cam_configs)
         vids: Dict[str, Any] = {}
-        for fkey, (w, h) in cam_configs.items():
-            path = os.path.join(env_staging, f"{fkey.replace('.', '_')}.mp4")
-            c, st = self._open_key_stream(path, fkey, w, h)
-            vids[fkey] = (c, st, path)
+        try:
+            if os.path.exists(env_staging):
+                shutil.rmtree(env_staging)
+            os.makedirs(env_staging, exist_ok=True)
+            for fkey, (w, h) in cam_configs.items():
+                path = os.path.join(env_staging, f"{fkey.replace('.', '_')}.mp4")
+                c, st = self._open_key_stream(path, fkey, w, h)
+                vids[fkey] = (c, st, path)
+        except Exception as e:
+            logger.error(f"could not open this episode's videos in {env_staging} "
+                         f"({type(e).__name__}: {e}); recording them as defects")
+            for container, _stream, _path in vids.values():
+                with contextlib.suppress(Exception):
+                    container.close()
+            return self._placeholder_streams(env_staging, cam_configs)
         return vids
+
+    @staticmethod
+    def _placeholder_streams(env_staging: str, keys) -> Dict[str, Any]:
+        """Streams that encode nothing: their frames are dropped and the writer records each
+        video as a defect, so the episode can never be published without its videos."""
+        return {fkey: (None, None, os.path.join(env_staging, f"{fkey.replace('.', '_')}.mp4"))
+                for fkey in keys}
 
     def _open_key_stream(self, path: str, fkey: str, w: int, h: int) -> Tuple[Any, Any]:
         """Open the container + stream for camera key ``fkey`` with that key's codec settings."""
@@ -784,10 +846,12 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
         return ok
 
     def _trim_videos(self, vids: Dict[str, Any], valid: set,
-                     dropped: Sequence[Tuple[int, int]], fut: Future) -> None:
+                     dropped: Sequence[Tuple[int, int]], fut: Future,
+                     why: Optional[Dict[str, str]] = None) -> None:
         """Trim every valid video of one episode (``_trim_video``), then resolve ``fut`` with
-        ``(vids, valid)``; a stream that fails to trim leaves ``valid`` so it is not published
-        out of step with the trimmed rows."""
+        ``(vids, valid, why)``; a stream that fails to trim leaves ``valid`` (with its reason in
+        ``why``) so it is not published out of step with the trimmed rows."""
+        why = dict(why or {})
         try:
             for fkey in sorted(valid):
                 try:
@@ -797,8 +861,9 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
                     trimmed = False
                 if not trimmed:
                     valid.discard(fkey)
+                    why[fkey] = "failed attempt's frames could not be cut (out of step with the rows)"
         finally:
-            fut.set_result((vids, valid))
+            fut.set_result((vids, valid, why))
 
     def _encode_stream_frame(self, vids: Dict[str, Any], fkey: str, img: np.ndarray) -> None:
         """Encode one camera frame into its main stream and any --extra sidecar derived from it.
@@ -808,6 +873,8 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
         """
         is_depth = "observation.depth." in fkey
         entry = vids.get(fkey)
+        if entry is not None and entry[0] is None:      # refused episode: frames are dropped
+            return
         if entry is not None:
             container, stream, _ = entry
             if is_depth:
@@ -905,14 +972,13 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
         datasets.disable_progress_bar()
 
         base = Path(self._data_dir).absolute()
-        # Stage on LOCAL disk, never on a network filesystem. container.close() is what writes the
-        # mp4 `moov` trailer; doing that over the network lets a silent short write produce a
-        # moov-less file with NO
+        # Stage on LOCAL disk, never on network storage. container.close() is what writes the mp4 `moov`
+        # trailer; doing that over network storage lets a silent short write produce a moov-less file with NO
         # exception (observed 2026-08-24: `INVALID video after close (no moov trailer)` while
         # close() itself raised nothing, 35 videos lost across one 12,800-episode run). Because the
         # withheld file was ALSO the only copy, the loss was unrecoverable in-process.
         # Local staging makes the trailer write cheap and reliable, and -- crucially -- leaves a
-        # good source file behind so publishing to the output directory can be verified and RETRIED.
+        # good source file behind so publishing to network storage can be verified and RETRIED.
         staging_dir = os.path.join(self._staging_root, f"_video_staging_{os.getpid()}")
         shutil.rmtree(staging_dir, ignore_errors=True)
         os.makedirs(staging_dir, exist_ok=True)
@@ -1062,6 +1128,9 @@ class _VideoEncoderProcess(ENCODER_CTX.Process):
                         except Exception as e:
                             logger.error(f"Error finalizing {label}: {e}")
                             traceback.print_exc()
+                            # its data/meta parquet may be left without a footer: never complete
+                            self._record_defect(-1, -1, "(dataset)", f"{EPISODE_NOT_SAVED} "
+                                                f"(finalize of {label} failed: {type(e).__name__}: {e})")
 
                     shutil.rmtree(staging_dir, ignore_errors=True)
                     break
@@ -1087,7 +1156,8 @@ class _EnvEncodeWorker(threading.Thread):
       ("end", goal_images, future, dropped)  close + validate the streams (and encode goal
                                        images); with ``dropped`` frame spans, re-encode the videos
                                        without them on the pool; resolve ``future`` with
-                                       ``(vids, valid_fkeys)``
+                                       ``(vids, valid_fkeys, why)`` (why: fkey -> reason a
+                                       closed stream must not be published)
       ("discard",)                     close the streams and delete the episode's staged files
       None                             close anything still open and exit
     """
@@ -1107,6 +1177,9 @@ class _EnvEncodeWorker(threading.Thread):
         # directory would be wiped / overwritten by the next "start" before it is published.
         self._episode = 0
         self._ep_staging: str = os.path.join(staging, "ep_000000")
+        # streams of the current episode that lost a frame: published, they would be out of step
+        # with the episode's rows
+        self._bad: Set[str] = set()
 
     def submit(self, cmd) -> None:
         self._q.put(cmd)
@@ -1114,15 +1187,19 @@ class _EnvEncodeWorker(threading.Thread):
     def _encode_frame(self, image_dict: Dict[str, np.ndarray]) -> None:
         if not self._vids or not image_dict:
             return
-        futs = [self._pool.submit(self._proc._encode_stream_frame, self._vids, fkey, img)
-                for fkey, img in image_dict.items()]
+        futs = {fkey: self._pool.submit(self._proc._encode_stream_frame, self._vids, fkey, img)
+                for fkey, img in image_dict.items()}
         # Wait for every camera of THIS frame before the next frame of this env is submitted, which
         # is what keeps each stream's encode order intact without per-stream locks.
-        for f in futs:
+        for fkey, f in futs.items():
             try:
                 f.result()
             except Exception as e:
-                logger.error(f"env {self.env_idx}: encode error: {type(e).__name__}: {e}")
+                sidecars = (fkey + s for s in (self._proc._extra_rgb_suffix, self._proc._extra_suffix)
+                            if s)
+                self._bad.update(k for k in (fkey, *sidecars) if k in self._vids)
+                logger.error(f"env {self.env_idx}: encode error in {fkey}: {type(e).__name__}: "
+                             f"{e}; its video will be recorded as a defect")
 
     def run(self) -> None:
         proc = self._proc
@@ -1134,9 +1211,12 @@ class _EnvEncodeWorker(threading.Thread):
                 self.cam_configs = None
                 return
             op = cmd[0]
+            vids: Dict[str, Any] = {}
             try:
                 if op == "start":
                     proc._close_videos(self._vids)
+                    self._vids = {}
+                    self._bad = set()
                     self.cam_configs = cmd[1]
                     self._episode += 1
                     self._ep_staging = os.path.join(self._staging, f"ep_{self._episode:06d}")
@@ -1163,25 +1243,62 @@ class _EnvEncodeWorker(threading.Thread):
                 elif op == "end":
                     goal_images, fut = cmd[1], cmd[2]
                     dropped = cmd[3] if len(cmd) > 3 else ()
-                    vids = self._vids
+                    vids = dict(self._vids)
                     self._vids = {}
                     self.cam_configs = None
-                    valid = proc._close_videos(vids)
+                    why = {k: "lost a frame while encoding (out of step with the rows)" for k in self._bad}
+                    valid = proc._close_videos(vids) - self._bad
                     if goal_images:
+                        vids.update(proc._placeholder_streams(
+                            self._ep_staging, {k for gi in goal_images for k in gi}))
                         goal_vids = proc._encode_goal_images(self._ep_staging, goal_images)
                         valid |= proc._close_videos(goal_vids)
                         vids.update(goal_vids)
                     if dropped and valid:
                         # Off this worker: the env's next episode keeps encoding meanwhile (each
                         # episode stages into its own directory).
-                        self._pool.submit(proc._trim_videos, vids, valid, dropped, fut)
+                        self._pool.submit(proc._trim_videos, vids, valid, dropped, fut, why)
                     else:
-                        fut.set_result((vids, valid))
+                        fut.set_result((vids, valid, why))
             except Exception as e:
                 logger.error(f"env {self.env_idx}: error in '{op}': {type(e).__name__}: {e}")
                 traceback.print_exc()
-                if op == "end":
-                    cmd[2].set_exception(e)
+                if op == "start":
+                    self._vids = proc._placeholder_streams(self._ep_staging, cmd[1])
+                elif op == "end" and not cmd[2].done():
+                    # name every video, none valid: the writer records each one as a defect
+                    cmd[2].set_result((vids, set(), {k: f"episode end failed ({type(e).__name__}: {e})"
+                                                     for k in vids}))
+
+
+def _scalar_columns_as_1d(ds: Any) -> None:
+    """Write shape-``(1,)`` features of ``ds`` as ``[N]`` columns (once per dataset).
+
+    ``LeRobotDataset.save_episode`` stacks every non-video feature to ``[N, *shape]`` and the
+    ``datasets`` ``Value`` encoder then calls ``float()`` on each row; NumPy >= 2.5 (the Isaac Sim
+    6.1 / Isaac Lab 3 venv) refuses ``float()`` on a size-1 array, so every episode with a
+    shape-``(1,)`` float feature failed to save. ``Value`` features take one scalar per row.
+    """
+    if getattr(ds, "_toyblocks_scalar_columns_1d", False):
+        return
+    import datasets
+
+    save_episode_data = ds._save_episode_data
+
+    def _save_episode_data(episode_buffer: Dict[str, Any]) -> Any:
+        for key, feature in ds.hf_features.items():
+            value = episode_buffer.get(key)
+            if (
+                isinstance(feature, datasets.Value)
+                and isinstance(value, np.ndarray)
+                and value.ndim == 2
+                and value.shape[1] == 1
+            ):
+                episode_buffer[key] = value[:, 0]
+        return save_episode_data(episode_buffer)
+
+    ds._save_episode_data = _save_episode_data
+    ds._toyblocks_scalar_columns_1d = True
 
 
 def keep_frames(frames: List[Dict], dropped: Sequence[Tuple[int, int]]) -> List[Dict]:
@@ -1190,6 +1307,11 @@ def keep_frames(frames: List[Dict], dropped: Sequence[Tuple[int, int]]) -> List[
     for a, b in dropped:
         drop.update(range(a, b))
     return [f for i, f in enumerate(frames) if i not in drop]
+
+
+# Defect reason for an episode whose rows were not saved: unlike a missing video, no patch can
+# restore it, so a rerender must re-render the problem whole.
+EPISODE_NOT_SAVED = "episode not saved"
 
 
 class _DatasetWriter(threading.Thread):
@@ -1205,6 +1327,9 @@ class _DatasetWriter(threading.Thread):
         self._ds_success = ds_success
         self._ds_failure = ds_failure
         self._q: "queue.Queue" = queue.Queue()
+        # splits (keyed by success) whose save_episode failed: the dataset may now hold rows with
+        # no episode metadata, so nothing more is saved into it
+        self._broken: Set[bool] = set()
 
     def submit(self, item) -> None:
         self._q.put(item)
@@ -1226,10 +1351,10 @@ class _DatasetWriter(threading.Thread):
               dropped: Sequence[Tuple[int, int]] = ()) -> None:
         proc = self._proc
         try:
-            vids, valid_fkeys = closed.result()
+            vids, valid_fkeys, why = closed.result()
         except Exception as e:
             logger.error(f"env {env_idx}: videos unavailable for this episode: {e}")
-            vids, valid_fkeys = {}, set()
+            vids, valid_fkeys, why = {}, set(), {}
 
         if dropped:  # the env worker re-encoded this episode's videos without them too
             non_image_frames = keep_frames(non_image_frames, dropped)
@@ -1242,15 +1367,49 @@ class _DatasetWriter(threading.Thread):
             non_image_frames[-1]["is_episode_successful"] = np.array([success], dtype=np.bool_)
 
         ds = self._ds_success if success else self._ds_failure
-        t_add = time.monotonic()
-        for f in non_image_frames:
-            ds.add_frame(f)
-        t_save = time.monotonic()
-        ds.save_episode()
-        t_done = time.monotonic()
+        _scalar_columns_as_1d(ds)
+        try:
+            self._save_rows_and_videos(ds, env_idx, success, non_image_frames, vids, valid_fkeys,
+                                       why)
+        finally:
+            # Every file of this episode has been published or quarantined (or the episode is
+            # lost); drop its staging directory and give its bytes back to the parent's budget.
+            for ep_dir in {os.path.dirname(path) for _, _, path in vids.values() if path}:
+                shutil.rmtree(ep_dir, ignore_errors=True)
+            del non_image_frames
+            proc._retire(retire_bytes)
+            proc._malloc_trim()
+
+    def _save_rows_and_videos(self, ds, env_idx: int, success: bool, non_image_frames: list,
+                              vids: Dict[str, Any], valid_fkeys: set, why: Dict[str, str]) -> None:
+        proc = self._proc
+        ep_idx = ds.num_episodes                     # the index this episode is saved under
+        buf = None
+        try:
+            if success in self._broken:
+                raise RuntimeError("an earlier episode of this split failed to save")
+            if not non_image_frames:
+                raise ValueError("no rows (every frame was dropped)")
+            t_add = time.monotonic()
+            for f in non_image_frames:
+                ds.add_frame(f)
+            t_save = time.monotonic()
+            buf = ds.episode_buffer
+            ds.save_episode()
+            t_done = time.monotonic()
+        except Exception as e:
+            # a half-filled buffer would otherwise be saved into the next episode
+            ds.episode_buffer = None
+            # save_episode pops "size" once the buffer validated, before writing anything
+            if isinstance(buf, dict) and "size" not in buf:
+                self._broken.add(success)
+            logger.error(f"env {env_idx}: {EPISODE_NOT_SAVED} ({type(e).__name__}: {e})")
+            for fkey in vids or ("rows",):
+                proc._record_defect(env_idx, ep_idx, fkey,
+                                    f"{EPISODE_NOT_SAVED} ({type(e).__name__}: {e})")
+            return
         ds.episode_buffer = None
 
-        ep_idx = ds.num_episodes - 1
         chunk = ep_idx // 1000
         file_num = ep_idx % 1000
         for fkey, (_, _, path) in vids.items():
@@ -1258,28 +1417,27 @@ class _DatasetWriter(threading.Thread):
                 # A video that never reached staging must not vanish without a trace.
                 proc._record_defect(env_idx, ep_idx, fkey, "staging file absent")
                 continue
+            if fkey in why:          # may look intact, but must not be published: no quarantine
+                proc._record_defect(env_idx, ep_idx, fkey, f"{why[fkey]}: {path}")
+                continue
             if fkey not in valid_fkeys:
                 proc._record_defect(env_idx, ep_idx, fkey,
                                     f"invalid after close (no moov): {path}", src=path)
                 continue
             dest_dir = os.path.join(str(ds.root), "videos", fkey, f"chunk-{chunk:03d}")
-            os.makedirs(dest_dir, exist_ok=True)
             dest = os.path.join(dest_dir, f"file-{file_num:03d}.mp4")
-            if not proc._publish(path, dest):
+            try:
+                os.makedirs(dest_dir, exist_ok=True)
+                published = proc._publish(path, dest)
+            except Exception as e:
+                logger.error(f"env {env_idx}: publish {fkey}: {type(e).__name__}: {e}")
+                published = False
+            if not published:
                 proc._record_defect(env_idx, ep_idx, fkey,
                                     f"publish failed: {dest}", src=path)
 
-        # Every file of this episode has been published or quarantined; drop its staging directory.
-        for ep_dir in {os.path.dirname(path) for _, _, path in vids.values() if path}:
-            shutil.rmtree(ep_dir, ignore_errors=True)
-
-        n_frames_saved = len(non_image_frames)
-        del non_image_frames
-        proc._retire(retire_bytes)
-        proc._malloc_trim()
-
         label = "SUCCESS" if success else "FAILURE"
         logger.info(
-            f"Episode saved env {env_idx} ({n_frames_saved} frames, {label}; "
+            f"Episode saved env {env_idx} ({len(non_image_frames)} frames, {label}; "
             f"add_frame {t_save - t_add:.2f}s, save_episode {t_done - t_save:.2f}s)"
         )

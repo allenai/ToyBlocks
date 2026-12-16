@@ -22,6 +22,12 @@ import torch
 from omegaconf import OmegaConf
 from PIL import Image
 
+# DEFAULT_TARGET_SIGMA is re-exported: eval and serve_maniflow_policy import it from here.
+from toyblocks.serving.target_heatmap import (  # noqa: F401
+    DEFAULT_TARGET_SIGMA,
+    build_target_heatmap,
+)
+
 if TYPE_CHECKING:
     from hvla.model.modules.maniflow.flow_policy import ManiFlowMultiModalPolicy
 
@@ -64,8 +70,7 @@ def parse_target_front_crop(value: Any) -> int:
         return -1
     if value < 0 or value >= 100:
         raise ValueError(
-            f"use_target_front_crop must be -1 (off) or 0-99 (bottom-share percent), "
-            f"got {value}"
+            f"use_target_front_crop must be -1 (off) or 0-99 (bottom-share percent), got {value}"
         )
     return value
 
@@ -160,9 +165,7 @@ def inject_target_front_crop_rgb(
         )
     batch_size, _, _, height, width = front.shape
     if height != width:
-        raise ValueError(
-            f"target_front_crop expects square front_rgb, got H={height} W={width}"
-        )
+        raise ValueError(f"target_front_crop expects square front_rgb, got H={height} W={width}")
     crop_size = height
     hm = torch_obs.get("target_heatmap")
     if hm is None or not torch.is_tensor(hm):
@@ -173,30 +176,18 @@ def inject_target_front_crop_rgb(
         )
     peaks = _heatmap_peak_xy_batch(hm)
     if len(peaks) != batch_size:
-        raise ValueError(
-            f"target_heatmap batch {len(peaks)} != front_rgb batch {batch_size}"
-        )
+        raise ValueError(f"target_heatmap batch {len(peaks)} != front_rgb batch {batch_size}")
 
     device, dtype = front.device, front.dtype
     crops: list[torch.Tensor] = []
     for i in range(batch_size):
-        hwc = (
-            front[i, 0]
-            .permute(1, 2, 0)
-            .detach()
-            .float()
-            .cpu()
-            .numpy()
-            * 255.0
-        )
+        hwc = front[i, 0].permute(1, 2, 0).detach().float().cpu().numpy() * 255.0
         img = np.clip(hwc, 0.0, 255.0).astype(np.uint8)
         peak = peaks[i]
         if peak is None:
             crop = np.zeros((crop_size, crop_size, 3), dtype=np.uint8)
         else:
-            crop = crop_centered_on_target(
-                img, peak[0], peak[1], crop_size, bottom_pct
-            )
+            crop = crop_centered_on_target(img, peak[0], peak[1], crop_size, bottom_pct)
         crops.append(_pil_to_tensor(crop, size=crop_size).to(device=device, dtype=dtype))
     torch_obs["target_front_crop_rgb"] = torch.stack(crops, dim=0).unsqueeze(1)
 
@@ -267,9 +258,11 @@ def inject_target_front_crop_from_native(
 def _pil_to_tensor(img: np.ndarray, size: int = MANIFLOW_IMAGE_SIZE) -> torch.Tensor:
     """HWC uint8 numpy -> [3, size, size] float32 tensor in [0,1]."""
     from torchvision.transforms.functional import to_tensor
+
     pil = Image.fromarray(img)
     pil = pil.resize((size, size), Image.BILINEAR)
     return to_tensor(pil)  # [3, H, W] float32 [0,1]
+
 
 def _summarize_value(x: Any) -> str:
     """Exact, compact one-line summary of a single model input.
@@ -307,7 +300,11 @@ def _summarize_heatmap_peaks(hm: Any) -> str:
     """
     if hm is None:
         return "None"
-    t = hm.detach().float().cpu() if torch.is_tensor(hm) else torch.as_tensor(np.asarray(hm)).float()
+    t = (
+        hm.detach().float().cpu()
+        if torch.is_tensor(hm)
+        else torch.as_tensor(np.asarray(hm)).float()
+    )
     if t.ndim == 5:  # (B, S, 3, H, W)
         flat = t.reshape(t.shape[0] * t.shape[1], *t.shape[2:])
     elif t.ndim == 4:  # (B, 3, H, W)
@@ -404,7 +401,7 @@ def _parse_hl_action(action_str: str) -> tuple[str, np.ndarray | None]:
         if lowered == action:
             return action, None
         if lowered.startswith(f"{action} ") or lowered.startswith(f"{action}<"):
-            remainder = raw[len(action):]
+            remainder = raw[len(action) :]
             if _strip_coord_tokens(remainder):
                 continue
             return action, _parse_coords(remainder)
@@ -427,7 +424,7 @@ def _strip_coords(action_str: str) -> str:
 def format_task_name(lang: str, target_xy: np.ndarray | None, language_mode: str) -> str:
     """Build the LL policy's ``task_name`` in the format the checkpoint was trained on.
 
-    Mirrors sim2real ``goal_utils.format_language_goal`` / HVLA
+    Mirrors sim2real ``client.goals.format_language_goal`` / HVLA
     ``franka_dataset.py``: ``action_only`` is the bare action phrase,
     ``action_goal`` appends native front-camera pixels as
     ``f"{action} {x:.0f},{y:.0f}"`` (no brackets). Missing or non-finite pixels
@@ -439,30 +436,24 @@ def format_task_name(lang: str, target_xy: np.ndarray | None, language_mode: str
         return lang
     if language_mode != "action_goal":
         raise ValueError(
-            f"unsupported language_mode {language_mode!r}; expected 'action_goal' "
-            "or 'action_only'"
+            f"unsupported language_mode {language_mode!r}; expected 'action_goal' or 'action_only'"
         )
     if target_xy is None or not np.all(np.isfinite(np.asarray(target_xy, dtype=np.float32))):
         return lang
     return f"{lang} {float(target_xy[0]):.0f},{float(target_xy[1]):.0f}"
 
 
-# Default Gaussian sigma for target heatmaps, in 14-patch units on the model's
-# input grid (sigma_px = sigma * S/14). Matches training checkpoints (e.g. sigma0.8).
-DEFAULT_TARGET_SIGMA = 0.8
-
-def _build_heatmap(target_xy: np.ndarray, orig_cam_w: float,
-                   orig_cam_h: float, target_sigma: float) -> np.ndarray:
+def _build_heatmap(
+    target_xy: np.ndarray, orig_cam_w: float, orig_cam_h: float, target_sigma: float
+) -> np.ndarray:
     """Build (3, S, S) Gaussian heatmap from pixel coords in original cam resolution."""
-    S = MANIFLOW_IMAGE_SIZE
-    heatmap = np.zeros((S, S), dtype=np.float32)
-    if not np.isnan(target_xy[0]):
-        x = target_xy[0] * S / orig_cam_w
-        y = target_xy[1] * S / orig_cam_h
-        sigma_px = target_sigma * (S / 14.0)
-        yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
-        heatmap = np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * sigma_px ** 2))
-    return np.stack([heatmap, heatmap, heatmap], axis=0)
+    return build_target_heatmap(
+        target_xy,
+        img_size=MANIFLOW_IMAGE_SIZE,
+        target_sigma=target_sigma,
+        orig_cam_w=orig_cam_w,
+        orig_cam_h=orig_cam_h,
+    )
 
 
 # Stats keys ``ManiFlowNormalizationMixin._normalize_state`` reads, in the order
@@ -558,6 +549,7 @@ def postprocess_actions(
     action_mode: str,
     raw_state: np.ndarray | None,
     action_dim8: str = "pd_mode",
+    gripper_action: str = "binary",
 ) -> np.ndarray:
     """Shared post-inference action pipeline for the ManiFlow LL model.
 
@@ -565,7 +557,9 @@ def postprocess_actions(
       * ``relative`` mode: convert per-step deltas to absolute joint targets via
         cumsum over the current state (arm dims 0:7 only);
       * binarize gripper (idx 7) — BinaryJointAction convention negative=close,
-        positive=open — and round idx 8: pd_mode to {0, 1}, or the play mode of a
+        positive=open — or, for a ``gripper_action="raw"`` checkpoint (trained on
+        ``action.gripper_raw``), keep it as the finger_joint target in rad
+        (clipped at 0, fully open) — and round idx 8: pd_mode to {0, 1}, or the play mode of a
         ``pause_on_attempt`` checkpoint (``action_dim8="play_mode"``) to
         {-1 stop, 0 pause, 1 play};
       * transpose ``(B, T, D) -> (T, B, D)`` for the batched
@@ -573,8 +567,11 @@ def postprocess_actions(
     """
     if action_mode == "relative" and raw_state is not None:
         actions[..., :7] = raw_state[..., :7] + np.cumsum(actions[..., :7], axis=-2)
-    gripper_close = np.round(np.clip(actions[..., 7], 0, 1)) > 0.5
-    actions[..., 7] = np.where(gripper_close, -1.0, 1.0)
+    if gripper_action == "raw":
+        actions[..., 7] = np.maximum(actions[..., 7], 0.0)
+    else:
+        gripper_close = np.round(np.clip(actions[..., 7], 0, 1)) > 0.5
+        actions[..., 7] = np.where(gripper_close, -1.0, 1.0)
     low = -1 if action_dim8 == "play_mode" else 0
     actions[..., 8] = np.round(np.clip(actions[..., 8], low, 1))
     if actions.ndim == 3:
@@ -590,19 +587,25 @@ def action_stats_key(action_mode: str) -> str:
 
 class ManiFlowNormalizationMixin:
     """Shared normalization and denormalization logic for ManiFlow policies."""
-    
+
     def _init_stats(self, stats: dict[str, Any], action_mode: str) -> None:
         self._stats = stats
         self._action_mode = action_mode
-        
+
         # State
-        state_max = np.array(self._stats['observation.state.joint_position']['q99']).astype(np.float32)
-        self.state_min = np.array(self._stats['observation.state.joint_position']['q01']).astype(np.float32)
+        state_max = np.array(self._stats["observation.state.joint_position"]["q99"]).astype(
+            np.float32
+        )
+        self.state_min = np.array(self._stats["observation.state.joint_position"]["q01"]).astype(
+            np.float32
+        )
         self.state_denominator = np.maximum(state_max - self.state_min, 1e-6).astype(np.float32)
 
-        gripper_max = np.float32(self._stats["observation.state.gripper_position"]['q99'])
-        self.gripper_min = np.float32(self._stats["observation.state.gripper_position"]['q01'])
-        self.gripper_denominator = np.maximum(gripper_max - self.gripper_min, 1e-6).astype(np.float32)
+        gripper_max = np.float32(self._stats["observation.state.gripper_position"]["q99"])
+        self.gripper_min = np.float32(self._stats["observation.state.gripper_position"]["q01"])
+        self.gripper_denominator = np.maximum(gripper_max - self.gripper_min, 1e-6).astype(
+            np.float32
+        )
 
         # Action
         action_key = action_stats_key(self._action_mode)
@@ -612,33 +615,47 @@ class ManiFlowNormalizationMixin:
                 f"Stats key {action_key!r} not found (action_mode={self._action_mode!r}). "
                 f"Available action keys: {available}"
             )
-        actions_max = np.array(self._stats[action_key]['q99']).astype(np.float32)
-        self.actions_min = np.array(self._stats[action_key]['q01']).astype(np.float32)
-        self.actions_denominator = np.maximum(actions_max - self.actions_min, 1e-6).astype(np.float32)
+        actions_max = np.array(self._stats[action_key]["q99"]).astype(np.float32)
+        self.actions_min = np.array(self._stats[action_key]["q01"]).astype(np.float32)
+        self.actions_denominator = np.maximum(actions_max - self.actions_min, 1e-6).astype(
+            np.float32
+        )
 
-        action_gripper_max = np.float32(self._stats['action.gripper_position']['q99'])
-        self.actions_gripper_min = np.float32(self._stats['action.gripper_position']['q01'])
-        self.actions_gripper_denominator = np.maximum(action_gripper_max - self.actions_gripper_min, 1e-6).astype(np.float32)
+        action_gripper_max = np.float32(self._stats["action.gripper_position"]["q99"])
+        self.actions_gripper_min = np.float32(self._stats["action.gripper_position"]["q01"])
+        self.actions_gripper_denominator = np.maximum(
+            action_gripper_max - self.actions_gripper_min, 1e-6
+        ).astype(np.float32)
 
-        action_pd_mode_max = np.float32(self._stats['action.pd_mode']['q99'])
-        self.actions_pd_mode_min = np.float32(self._stats['action.pd_mode']['q01'])
-        self.actions_pd_mode_denominator = np.maximum(action_pd_mode_max - self.actions_pd_mode_min, 1e-6).astype(np.float32)
+        action_pd_mode_max = np.float32(self._stats["action.pd_mode"]["q99"])
+        self.actions_pd_mode_min = np.float32(self._stats["action.pd_mode"]["q01"])
+        self.actions_pd_mode_denominator = np.maximum(
+            action_pd_mode_max - self.actions_pd_mode_min, 1e-6
+        ).astype(np.float32)
 
         # Joint-velocity / EE stats only exist for datasets that recorded the
         # extended 19-dim state. 8-dim checkpoints (7 arm + 1 gripper) train on
         # stats.json files without these keys, so they stay unset and
         # _normalize_state takes the 8-dim path.
         self._has_extended_state_stats = (
-            'observation.state.joint_velocity' in self._stats
-            and 'observation.state.ee_position' in self._stats
+            "observation.state.joint_velocity" in self._stats
+            and "observation.state.ee_position" in self._stats
         )
         if self._has_extended_state_stats:
-            jvel_max = np.array(self._stats['observation.state.joint_velocity']['q99']).astype(np.float32)
-            self.jvel_min = np.array(self._stats['observation.state.joint_velocity']['q01']).astype(np.float32)
+            jvel_max = np.array(self._stats["observation.state.joint_velocity"]["q99"]).astype(
+                np.float32
+            )
+            self.jvel_min = np.array(self._stats["observation.state.joint_velocity"]["q01"]).astype(
+                np.float32
+            )
             self.jvel_denominator = np.maximum(jvel_max - self.jvel_min, 1e-6).astype(np.float32)
 
-            ee_max = np.array(self._stats['observation.state.ee_position']['q99']).astype(np.float32)
-            self.ee_min = np.array(self._stats['observation.state.ee_position']['q01']).astype(np.float32)
+            ee_max = np.array(self._stats["observation.state.ee_position"]["q99"]).astype(
+                np.float32
+            )
+            self.ee_min = np.array(self._stats["observation.state.ee_position"]["q01"]).astype(
+                np.float32
+            )
             self.ee_denominator = np.maximum(ee_max - self.ee_min, 1e-6).astype(np.float32)
 
     def _normalize_state(self, state: np.ndarray) -> np.ndarray:
@@ -667,7 +684,9 @@ class ManiFlowNormalizationMixin:
         gripper_state = state[..., 17:18]
         pd_mode_state = state[..., 18:19]
 
-        return np.concatenate([arm_state, jvel_state, ee_state, gripper_state, pd_mode_state], axis=-1)
+        return np.concatenate(
+            [arm_state, jvel_state, ee_state, gripper_state, pd_mode_state], axis=-1
+        )
 
     def _denormalize_action(self, action: np.ndarray) -> np.ndarray:
         # action: (T, 9) -> [7 arm, 1 gripper, 1 pd_mode]
@@ -681,6 +700,7 @@ class ManiFlowNormalizationMixin:
         gripper_act = action[..., 7:8]
         pd_act = action[..., 8:9]
         return np.concatenate([arm_act, gripper_act, pd_act], axis=-1)
+
 
 def select_and_validate_obs(
     torch_obs: dict[str, Any],
@@ -721,7 +741,7 @@ def select_and_validate_obs(
                 f"Obs key {k!r} must be a tensor to validate against expected "
                 f"shape {tuple(expected)}, got {type(v).__name__}"
             )
-        actual_trailing = tuple(v.shape[-len(expected):])
+        actual_trailing = tuple(v.shape[-len(expected) :])
         if actual_trailing != tuple(expected):
             raise ValueError(
                 f"Obs key {k!r} trailing-shape mismatch: expected {tuple(expected)}, "
@@ -736,7 +756,10 @@ def select_and_validate_obs(
 # setting, and ``encoder_output_dim``, which the policy constructor only ever
 # swallowed into ``**kwargs`` and ``DiTX.forward`` discards. The image
 # augmentation settings (``color_jitter``, ``random_crop_ratio``,
-# ``random_rotation_degrees``) are read only by HVLA's training dataloader.
+# ``random_rotation_degrees``, and the later ``per_camera_augment``,
+# ``crop_correct_k``, ``intrinsics_noise``, ``depth_dropout[_front|_gripper]``) are
+# read only by HVLA's training dataloader. A ``crop_correct_k`` checkpoint wants the
+# crop-adjusted eval K (``--center_crop_ratio``), which the maniflow obs transform does.
 # Listing a key here never stops it reaching the model -- an HVLA whose
 # constructor names it still receives it -- it only says "absent is not a bug".
 IGNORED_FRAMEWORK_KEYS = frozenset(
@@ -751,6 +774,15 @@ IGNORED_FRAMEWORK_KEYS = frozenset(
         "color_jitter",
         "random_crop_ratio",
         "random_rotation_degrees",
+        # Dataloader-only train augmentation (hvla franka_dataset), not model args.
+        "per_camera_augment",
+        "crop_correct_k",
+        "intrinsics_noise",
+        "depth_dropout",
+        "depth_dropout_front",
+        "depth_dropout_gripper",
+        "rotation_ray_undo",
+        "clamp_ptmap",
     }
 )
 
@@ -974,6 +1006,19 @@ def derive_model_input_spec(cfg: Any, fw: Any) -> dict[str, Any]:
     # completely differently, so it is advertised rather than guessed.
     pause_on_attempt = OmegaConf.select(cfg, "datasets.vla_data.pause_on_attempt", default=False)
     model_input_spec["action_dim8"] = "play_mode" if pause_on_attempt else "pd_mode"
+    # Action dim 7: the binary close command, or the raw finger_joint target in rad for a
+    # checkpoint trained on action.gripper_raw (hvla datasets.vla_data.gripper_action_key).
+    gripper_key = OmegaConf.select(
+        cfg, "datasets.vla_data.gripper_action_key", default="action.gripper_position"
+    )
+    model_input_spec["gripper_action"] = "raw" if gripper_key == "action.gripper_raw" else "binary"
+    # Verb renames the checkpoint was trained with (hvla datasets.vla_data.lang_action_rename,
+    # "align:push,foo:bar"), so the client renames datagen's verbs the same way.
+    rename_raw = OmegaConf.select(cfg, "datasets.vla_data.lang_action_rename", default=None)
+    model_input_spec["lang_action_rename"] = (
+        {} if rename_raw is None or str(rename_raw).strip().lower() in ("", "null")
+        else dict(p.split(":", 1) for p in str(rename_raw).split(",") if p.strip())
+    )
     pc_bounds = OmegaConf.select(fw, "per_camera_ptmap_bounds", default=None)
     if pc_bounds is not None:
         model_input_spec["per_camera_ptmap_bounds"] = OmegaConf.to_container(
@@ -990,12 +1035,11 @@ def load_maniflow_policy_common(
     action_mode_override: str | None = None,
     use_ema: bool = False,
     build_policy: bool = True,
-    num_inference_steps: int | None = None,
 ) -> tuple[ManiFlowMultiModalPolicy | None, dict | None, str, dict[str, Any]]:
-    """``num_inference_steps``: flow integration steps; ``None`` keeps the checkpoint's."""
     from safetensors.torch import load_file
+
     ckpt_path = pathlib.Path(checkpoint)
-    
+
     # 1. Load config
     config_path = config
     if config_path is None:
@@ -1029,14 +1073,14 @@ def load_maniflow_policy_common(
                 "checkpoint's action convention is unknown. Pass --action-mode "
                 "absolute|relative explicitly."
             )
-        effective_action_mode = (
-            "absolute" if cfg_action_mode_raw.startswith("abs") else "relative"
-        )
+        effective_action_mode = "absolute" if cfg_action_mode_raw.startswith("abs") else "relative"
 
     # 1.1 Load train config
     train_config_path = train_config
     if train_config_path is None:
-        search_paths = list(ckpt_path.parent.glob("train_*.yaml")) + list(ckpt_path.parent.parent.glob("train_*.yaml"))
+        search_paths = list(ckpt_path.parent.glob("train_*.yaml")) + list(
+            ckpt_path.parent.parent.glob("train_*.yaml")
+        )
         for p in search_paths:
             if p.exists():
                 train_config_path = str(p)
@@ -1153,7 +1197,9 @@ def load_maniflow_policy_common(
         # (averaged_model / optimization_step / decay), not a state dict -- HVLA
         # reads ema["averaged_model"], and handing the wrapper to load_state_dict
         # is what made --use_ema a no-op.
-        state_pt = ckpt_path.parent / (ckpt_path.name.replace("_model.safetensors", "") + "_training_state.pt")
+        state_pt = ckpt_path.parent / (
+            ckpt_path.name.replace("_model.safetensors", "") + "_training_state.pt"
+        )
         if not state_pt.exists():
             raise FileNotFoundError(
                 f"use_ema was requested but {state_pt} does not exist, so there are no "
@@ -1179,13 +1225,14 @@ def load_maniflow_policy_common(
         stripped_state_dict = {}
         for key, value in state_dict.items():
             if key.startswith("policy."):
-                stripped_state_dict[key[len("policy."):]] = value
+                stripped_state_dict[key[len("policy.") :]] = value
         state_dict = stripped_state_dict if stripped_state_dict else state_dict
 
     policy.load_state_dict(state_dict)
 
-    if num_inference_steps is not None and num_inference_steps > 0:
-        policy.num_inference_steps = int(num_inference_steps)
+    num_inf_steps = int(os.environ.get("NUM_INFERENCE_STEPS", "0"))
+    if num_inf_steps > 0:
+        policy.num_inference_steps = num_inf_steps
 
     # Both adapters build their policy through here, so one call covers them.
     instrument_ptmap_saturation(policy)

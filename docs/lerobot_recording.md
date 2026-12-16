@@ -1,11 +1,10 @@
 # LeRobot dataset recording
 
 ToyBlocks has one LeRobot recorder,
-[`IsaacDataRecorderLeRobot`](../src/toyblocks/vecgen/recording/lerobot_recorder.py) in
-`toyblocks.vecgen.recording`. It is a port of TAMP's `tmp3.DataRecorder` recorder (the one
-TAMP stage 3 uses) and needs nothing from TAMP. Eval (`scripts/evaluate.py --save_lerobot`)
-records with it, so an eval rollout and a datagen episode have the same schema, the same row
-layout and the same video formats.
+[`IsaacDataRecorderLeRobot`](https://github.com/allenai/toyblocks/blob/main/src/toyblocks/vecgen/recording/lerobot_recorder.py) in
+`toyblocks.vecgen.recording`. Data generation (`scripts/vecgen/run.py --record`) and eval
+(`scripts/evaluate.py --save_lerobot`) both record with it, so an eval rollout and a datagen
+episode have the same schema, the same row layout and the same video formats.
 
 ## Row layout
 
@@ -53,10 +52,10 @@ torques), actions (`action.joint_target`, `action.relative_joint_target`, `actio
 FK of the joint target, `action.relative_ee_target`, `action.gripper_position` binarised,
 `action.gripper_raw`, `action.pd_mode`, `action`), poses of every object
 (`observation.state.object_pose.*`), robot link (`robot.poses.*`) and camera
-(`observation.camera_pose.*`, `observation.camera_intrinsics.*`), scene profile
-(`cube_scale`, `table_height_delta`, `table_friction`, `friction_properties`, `profile_id`),
-symbolic actions/state, `pddl_goal`, `task`, `glyph_map`, `block_variable_map`,
-`source_problem`, `instance_id`, `is_episode_successful`, `error`.
+(`observation.camera_pose.*`, `observation.camera_intrinsics.*`; recorded cameras only), scene
+profile (`observation.state.cube_scale`, `.table_height_delta`, `.table_friction`,
+`.friction_properties`, `.profile_id`), symbolic actions/state, `pddl_goal`, `task`, `glyph_map`,
+`block_variable_map`, `source_problem`, `instance_id`, `is_episode_successful`, `error`.
 
 Optional columns (constructor flags, off for datagen, on for eval):
 
@@ -68,7 +67,7 @@ Optional columns (constructor flags, off for datagen, on for eval):
 
 `set_pending_pd_modes_batched` overrides the stiffness-derived `action.pd_mode` for a step.
 Eval computes `action.ee_target` with
-[`ArticulationEEFK`](../src/toyblocks/vecgen/recording/articulation_fk.py) (the sim robot's own
+[`ArticulationEEFK`](https://github.com/allenai/toyblocks/blob/main/src/toyblocks/vecgen/recording/articulation_fk.py) (the sim robot's own
 kinematics, checked against the observed EE pose); datagen passes its cuRobo FK.
 
 ## Throughput and memory
@@ -100,8 +99,8 @@ copied to the host in one transfer, camera images converted to their recorded dt
   core and <1 MiB per stream vs 52 fps / 85 MiB at x265's default). x264 RGB takes ~14 MiB per
   open stream at 640x480 against SVT-AV1's ~57 MiB.
 
-Measured on one RTX 5090 box (32 cores, 60 GB), stub policy, 2 cameras at 640x360, 10 s
-episodes, 8 writers:
+Measured on one RTX 5090 box (32 cores, 60 GB) on Isaac Lab 2, stub policy, 2 cameras at
+640x360, 10 s episodes, 8 writers:
 
 | 64 envs | wall | lowest available RAM | caller thread per record call |
 |---|---|---|---|

@@ -49,8 +49,9 @@ class FakeCam:
         self.applied = None
 
     def set_intrinsic_matrices(self, mats, env_ids=None):
-        self.applied = (mats.clone(), list(env_ids) if env_ids is not None else None)
-        for j, i in enumerate(self.applied[1]):
+        ids = list(env_ids) if env_ids is not None else list(range(len(self.data.intrinsic_matrices)))
+        self.applied = (mats.clone(), ids)
+        for j, i in enumerate(ids):
             self.data.intrinsic_matrices[int(i)] = mats[j]
 
 
@@ -134,6 +135,41 @@ def test_escape_hatch_restores_per_env_when_tiling_is_fixed():
         C.ALLOW_PER_ENV_INTRINSICS = False
 
 
+def _sparse_wave(n_envs, slots, fovs):
+    """One wave whose episodes sit in the given env slots (episodes keep their source slot)."""
+    wave = [{"episode_index": -1} for _ in range(n_envs)]
+    ep_off = {}
+    for k, (s, f) in enumerate(zip(slots, fovs)):
+        wave[s] = {"episode_index": k}
+        ep_off[k] = {"cam": {"vertical_fov_deg": f}}
+    return wave, ep_off, list(slots)
+
+
+def test_idle_slot_zero_still_renders_the_recorded_fov():
+    """nov02 facerand: 325 waves left slot 0 idle and rendered at slot 0's stale FOV while every
+    active env recorded the wave's own (7% of episodes, up to 12.7% zoom error)."""
+    cam = FakeCam(16)
+    wave, ep_off, active = _sparse_wave(16, [1, 3, 5, 9], [-2.9, +1.4, 0.0, +2.8])
+    C._apply_episode_camera_fov({"cam": cam}, wave, active, ep_off, "cpu", camera_base="scene")
+    read = cam.data.intrinsic_matrices
+    assert torch.allclose(read[0], read[1]), "slot 0 (what renders) must hold the recorded matrix"
+    assert read[1][0, 0].item() == pytest.approx(_fx_for(-2.9), rel=1e-4)
+
+
+def test_previous_wave_does_not_leak_through_slot_zero():
+    cam = FakeCam(16)
+    base = {"cam": cam.data.intrinsic_matrices.clone()}   # sim-wide pristine base, as render main
+    wave, ep_off, active = _sparse_wave(16, [0, 2], [+2.5, +2.5])
+    C._apply_episode_camera_fov({"cam": cam}, wave, active, ep_off, "cpu", base_K=base,
+                                camera_base="scene")
+    wave, ep_off, active = _sparse_wave(16, [4, 7], [-3.0, -3.0])
+    C._apply_episode_camera_fov({"cam": cam}, wave, active, ep_off, "cpu", base_K=base,
+                                camera_base="scene")
+    read = cam.data.intrinsic_matrices
+    assert read[0][0, 0].item() == pytest.approx(_fx_for(-3.0), rel=1e-4), "slot 0 kept wave 1"
+    assert torch.allclose(read[0], read[4])
+
+
 def test_the_old_behaviour_is_what_produced_the_shipped_defect():
     """Reconstruct the bug: per-env matrices recorded, wave leader rendered, ~10 px at r=200."""
     base = 393.07
@@ -146,7 +182,7 @@ def test_the_old_behaviour_is_what_produced_the_shipped_defect():
 
 # --------------------------------------------------------------------------------------
 # render_params.json must describe the camera that rendered, not the one that was sampled.
-# recover_camera_columns rebuilds intrinsics from this file for camera-less sources, so a
+# recover_camera_columns rebuilds intrinsics from this file for --no-video sources, so a
 # sampled-but-never-applied FOV propagates straight back into a "repaired" dataset.
 # --------------------------------------------------------------------------------------
 

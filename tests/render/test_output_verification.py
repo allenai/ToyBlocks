@@ -6,6 +6,7 @@ render_params saying completed=true / 3 episodes / 0 defects and NO data/ and NO
 The filesystem is the only honest witness.
 """
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -20,7 +21,7 @@ def _load_verifier():
     src = RR.read_text()
     start = src.index("def _verify_problem_outputs(")
     end = src.index("def _read_video_defects(")
-    ns = {"Path": Path, "re": re, "List": list, "Dict": dict, "Any": object}
+    ns = {"Path": Path, "re": re, "json": json, "List": list, "Dict": dict, "Any": object}
     exec(compile(src[start:end], "<verify>", "exec"), ns)
     return ns["_verify_problem_outputs"]
 
@@ -34,6 +35,8 @@ def _mk(tmp, split, n_eps, n_videos, with_data=True):
         d = root / "data" / "chunk-000"
         d.mkdir(parents=True, exist_ok=True)
         (d / "file-000.parquet").write_bytes(b"x")
+        (root / "meta").mkdir(parents=True, exist_ok=True)
+        (root / "meta" / "info.json").write_text(json.dumps({"total_episodes": n_eps}))
     for f in FEATS:
         vd = root / "videos" / f / "chunk-000"
         vd.mkdir(parents=True, exist_ok=True)
@@ -58,7 +61,7 @@ def test_no_files_at_all_is_caught(tmp_path):
 
 
 def test_missing_videos_are_holes_not_failures(tmp_path):
-    """A short feature is a patchable hole, NOT a reason to render the whole problem."""
+    """A short feature is a patchable hole, NOT a reason to re-render the whole problem."""
     recs = _mk(tmp_path, "blocks_success", n_eps=4, n_videos=3)      # one short in every feature
     bad, holes = verify(str(tmp_path), {}, recs)
     assert bad == [], bad
@@ -79,8 +82,8 @@ def test_hole_names_the_gap_not_the_tail(tmp_path):
 
 
 def test_camera_with_nothing_is_still_only_holes(tmp_path):
-    """Even a camera with zero files is patched episode-by-episode, never rendered whole:
-    the patch pass renders exactly the listed episodes, so a full render is never the cheaper
+    """Even a camera with zero files is patched episode-by-episode, never re-rendered whole:
+    the patch pass renders exactly the listed episodes, so a full re-render is never the cheaper
     option."""
     recs = _mk(tmp_path, "blocks_success", n_eps=3, n_videos=0)
     bad, holes = verify(str(tmp_path), {}, recs)
@@ -101,6 +104,15 @@ def test_missing_data_parquet_is_caught(tmp_path):
     recs = _mk(tmp_path, "blocks_success", n_eps=2, n_videos=2, with_data=False)
     bad, _holes = verify(str(tmp_path), {}, recs)
     assert any("no data/*.parquet" in b for b in bad), bad
+
+
+def test_data_without_a_readable_info_json_is_caught(tmp_path):
+    """A failed stitch or finalize can leave data and videos but no info.json: nothing then says
+    how many episodes were saved, so a lost one would pass as a patchable hole."""
+    recs = _mk(tmp_path, "blocks_success", n_eps=3, n_videos=2)
+    (tmp_path / "blocks_success" / "meta" / "info.json").unlink()
+    bad, _holes = verify(str(tmp_path), {}, recs)
+    assert bad == ["blocks_success: no readable meta/info.json for 3 recorded episode(s)"], bad
 
 
 def test_zero_recorded_episodes_is_not_an_error(tmp_path):

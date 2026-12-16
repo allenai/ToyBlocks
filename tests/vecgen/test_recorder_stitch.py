@@ -7,13 +7,8 @@ from pathlib import Path
 
 import numpy as np
 import pyarrow.parquet as pq
-import pytest
 
 from toyblocks.vecgen.recording._stitch import stitch_datasets
-
-# Needs the real LeRobot (the CPU CI lane has none); test_recorder_rows stands in a stub then.
-if not hasattr(pytest.importorskip("lerobot.datasets.lerobot_dataset").LeRobotDataset, "create"):
-    pytest.skip("needs LeRobot", allow_module_level=True)
 
 FEATURES = {
     "observation.state": {"dtype": "float32", "shape": (2,), "names": None},

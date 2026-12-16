@@ -1,8 +1,27 @@
 {
+    "venvPath": ".",
+    "venv": ".venv",
+    "pythonVersion": "3.12",
     "extraPaths": [
-        "./.venv/lib/python3.11/site-packages/isaaclab/source/isaaclab/",
-        "./.venv/lib/python3.11/site-packages/isaaclab/source/isaaclab_assets/",
-        "./.venv/lib/python3.11/site-packages/isaaclab/source/isaaclab_rl/",
-        "./.venv/lib/python3.11/site-packages/isaaclab/source/isaaclab_tasks/"
-    ]
+        "./.venv/lib/python3.12/site-packages/",
+        "./IsaacLab/source/isaaclab/",
+        "./IsaacLab/source/isaaclab_assets/",
+        "./IsaacLab/source/isaaclab_contrib/",
+        "./IsaacLab/source/isaaclab_experimental/",
+        "./IsaacLab/source/isaaclab_newton/",
+        "./IsaacLab/source/isaaclab_ov/",
+        "./IsaacLab/source/isaaclab_physx/",
+        "./IsaacLab/source/isaaclab_ppisp/",
+        "./IsaacLab/source/isaaclab_rl/",
+        "./IsaacLab/source/isaaclab_tasks/",
+        "./IsaacLab/source/isaaclab_tasks_experimental/",
+        "./IsaacLab/source/isaaclab_visualizers/",
+        "./.venv/lib/python3.12/site-packages/isaacsim/exts/isaacsim.simulation_app/",
+        "./.venv/lib/python3.12/site-packages/isaacsim/exts/isaacsim.core.simulation_manager/",
+        "./.venv/lib/python3.12/site-packages/isaacsim/kit/kernel/py/",
+        "./.venv/lib/python3.12/site-packages/isaacsim/extscache/omni.physx-110.3.2+110.3.0.lx64.r.cp312.u7f4/",
+        "./.venv/lib/python3.12/site-packages/isaacsim/extscache/omni.usd-1.18.0+00c488ae.lx64.r.cp312/"
+    ],
+    "typeCheckingMode": "off",
+    "reportMissingModuleSource": "none"
 }

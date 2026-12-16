@@ -44,6 +44,12 @@
     (cant_flip ?b - block ?d - flip_dir)
     (cant_rotate ?b - block)
     (push_obstructs ?b1 - block ?b2 - block)
+    ; push + align (vecgen derived facts, see vecgen/symbolic/derived.py): ?bx lies in the
+    ; path of one of the goal's pushes; the goal or staging pose of a push is out of reach.
+    ; Unary on purpose: a (?bx ?b1 ?b2 ?s) fact deleted by every pick-and-place multiplied FF's
+    ; grounding memory 10x (4.2 -> 44 GB on a 19-block problem)
+    (in_push_path ?bx - block)
+    (cant_push_align ?b1 - block ?b2 - block ?s - align)
     (gripper_at_init)
     (at ?g - gripper ?b - block)
   )
@@ -283,6 +289,7 @@
       (forall (?ba - block) (not (on_back ?b1 ?ba)))
     )
     :effect(and 
+      (not (in_push_path ?b1))
       (clear ?b1)
       ;(forall (?b7 - block) (not (pick_obstructs ?b1 ?b7)))
       ;(forall (?b8 - block ?d1 - flip_dir) (not (reorient_obstructs ?b1 ?b8 ?d1)))
@@ -310,6 +317,7 @@
       (ori_pnp_reachable ?o ?o2)
     )
     :effect(and 
+      (not (in_push_path ?b1))
       (on_table ?b1 ?t)
       (handempty ?g)
       (clear ?b1)
@@ -345,6 +353,7 @@
       (forall (?ba - block) (not (on_back ?b ?ba)))
     )
     :effect (and
+      (not (in_push_path ?b))
       ;(not (on_table ?b ?t))
       (on_table_side ?b ?t)
       (forall (?b3 - block) (not (pick_obstructs ?b ?b3)))
@@ -414,6 +423,7 @@
       (forall (?ba - block) (not (on_back ?b1 ?ba)))
     )
     :effect (and 
+      (not (in_push_path ?b1))
       (not (on_table ?b1 ?t))
       (on ?b1 ?b2)
       (not (clear ?b2))
@@ -445,6 +455,7 @@
     )
 
     :effect (and 
+      (not (in_push_path ?b1))
       (not (on ?b1 ?b2))
       (clear ?b2)
       (on ?b1 ?b3)
@@ -486,6 +497,114 @@
     )
     :effect (and 
       (next_to ?b1 ?b2)
+    )
+  )
+
+  ; push ?b1 flush onto the front side of ?b2 (RL push to a staging point, then RL align);
+  ; blocks in any goal push path are moved aside first
+  (:action push_align_front
+    :parameters (?g - gripper ?b1 - block ?b2 - block ?t - table)
+    :precondition (and
+      (initialized)
+      (at ?g ?b1)
+      (handempty ?g)
+      (not (= ?b1 ?b2))
+      (on_table ?b1 ?t)
+      (on_table ?b2 ?t)
+      (clear ?b1)
+      (not (cant_push_align ?b1 ?b2 front))
+      (forall (?bx - block) (not (in_push_path ?bx)))
+      ; no block has been pushed against ?b1: a line grows outward from its anchor
+      (forall (?bx - block) (and (not (on_left ?bx ?b1)) (not (on_right ?bx ?b1))
+                                 (not (on_front ?bx ?b1)) (not (on_back ?bx ?b1))))
+    )
+    :effect (and
+      (on_front ?b1 ?b2)
+      (next_to ?b1 ?b2)
+      ; ?b1 now touches ?b2: flip / rotate ?b2 before the push
+      (forall (?d - flip_dir) (cant_flip ?b2 ?d))
+      (cant_rotate ?b2)
+    )
+  )
+
+  ; push ?b1 flush onto the back side of ?b2 (RL push to a staging point, then RL align);
+  ; blocks in any goal push path are moved aside first
+  (:action push_align_back
+    :parameters (?g - gripper ?b1 - block ?b2 - block ?t - table)
+    :precondition (and
+      (initialized)
+      (at ?g ?b1)
+      (handempty ?g)
+      (not (= ?b1 ?b2))
+      (on_table ?b1 ?t)
+      (on_table ?b2 ?t)
+      (clear ?b1)
+      (not (cant_push_align ?b1 ?b2 back))
+      (forall (?bx - block) (not (in_push_path ?bx)))
+      ; no block has been pushed against ?b1: a line grows outward from its anchor
+      (forall (?bx - block) (and (not (on_left ?bx ?b1)) (not (on_right ?bx ?b1))
+                                 (not (on_front ?bx ?b1)) (not (on_back ?bx ?b1))))
+    )
+    :effect (and
+      (on_back ?b1 ?b2)
+      (next_to ?b1 ?b2)
+      ; ?b1 now touches ?b2: flip / rotate ?b2 before the push
+      (forall (?d - flip_dir) (cant_flip ?b2 ?d))
+      (cant_rotate ?b2)
+    )
+  )
+
+  ; push ?b1 flush onto the left side of ?b2 (RL push to a staging point, then RL align);
+  ; blocks in any goal push path are moved aside first
+  (:action push_align_left
+    :parameters (?g - gripper ?b1 - block ?b2 - block ?t - table)
+    :precondition (and
+      (initialized)
+      (at ?g ?b1)
+      (handempty ?g)
+      (not (= ?b1 ?b2))
+      (on_table ?b1 ?t)
+      (on_table ?b2 ?t)
+      (clear ?b1)
+      (not (cant_push_align ?b1 ?b2 left))
+      (forall (?bx - block) (not (in_push_path ?bx)))
+      ; no block has been pushed against ?b1: a line grows outward from its anchor
+      (forall (?bx - block) (and (not (on_left ?bx ?b1)) (not (on_right ?bx ?b1))
+                                 (not (on_front ?bx ?b1)) (not (on_back ?bx ?b1))))
+    )
+    :effect (and
+      (on_left ?b1 ?b2)
+      (next_to ?b1 ?b2)
+      ; ?b1 now touches ?b2: flip / rotate ?b2 before the push
+      (forall (?d - flip_dir) (cant_flip ?b2 ?d))
+      (cant_rotate ?b2)
+    )
+  )
+
+  ; push ?b1 flush onto the right side of ?b2 (RL push to a staging point, then RL align);
+  ; blocks in any goal push path are moved aside first
+  (:action push_align_right
+    :parameters (?g - gripper ?b1 - block ?b2 - block ?t - table)
+    :precondition (and
+      (initialized)
+      (at ?g ?b1)
+      (handempty ?g)
+      (not (= ?b1 ?b2))
+      (on_table ?b1 ?t)
+      (on_table ?b2 ?t)
+      (clear ?b1)
+      (not (cant_push_align ?b1 ?b2 right))
+      (forall (?bx - block) (not (in_push_path ?bx)))
+      ; no block has been pushed against ?b1: a line grows outward from its anchor
+      (forall (?bx - block) (and (not (on_left ?bx ?b1)) (not (on_right ?bx ?b1))
+                                 (not (on_front ?bx ?b1)) (not (on_back ?bx ?b1))))
+    )
+    :effect (and
+      (on_right ?b1 ?b2)
+      (next_to ?b1 ?b2)
+      ; ?b1 now touches ?b2: flip / rotate ?b2 before the push
+      (forall (?d - flip_dir) (cant_flip ?b2 ?d))
+      (cant_rotate ?b2)
     )
   )
 

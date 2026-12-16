@@ -1,12 +1,12 @@
 name: Unit tests (CPU)
 
-# CPU-only test tier. Everything under tests/serving, tests/tamp and tests/eval
-# is pure Python (codegen, PDDL parsing, obs transforms, model-config ingestion,
-# policy-input goldens and trace panels, dataset provenance, eval profile
-# selection) and must stay importable without Isaac Lab --
-# tests/env_randomization/conftest.py owns the AppLauncher, so the rootdir
-# conftest no longer pulls isaaclab at collection time. No path filter: this job
-# is fast enough to always run.
+# CPU-only test tier. The tests under tests/serving, tests/tamp, tests/eval,
+# tests/render and src/toyblocks/domain_randomization run without Isaac Lab (codegen,
+# PDDL parsing, obs transforms, model-config ingestion, policy-input goldens and
+# trace panels, dataset provenance, eval profile selection) and must stay
+# importable without Isaac Lab -- tests/env_randomization/conftest.py owns the
+# AppLauncher, so the rootdir conftest does not pull isaaclab at collection time.
+# No path filter: this job is fast enough to always run.
 
 on:
   push:
@@ -36,7 +36,7 @@ jobs:
 
       - name: Setup CPU environment
         run: |
-          uv venv --python 3.11
+          uv venv --python 3.12
           source .venv/bin/activate
           uv pip install "setuptools<81" wheel packaging
           uv pip install -e '.[dev]'
@@ -50,27 +50,23 @@ jobs:
           # render with it (tests/serving/test_policy_input_trace.py). A missing
           # matplotlib is a lane misconfiguration and those tests fail loudly
           # rather than skipping.
-          uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+          uv pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
           # pyarrow is CONSTRAINED here as well as in pyproject: `uv pip install` of a bare
           # name ignores both the lock and pyproject, so it would install whatever is
           # newest AT RUN TIME. pyarrow 26.0.0 (2026-10-09) needs NumPy >= 2.0 while we
           # pin numpy==1.26.4, which turned every PR red: "pyarrow requires NumPy 2.0
           # or newer, found 1.26.4" at import. Keep this in step with pyproject, or
           # drop the numpy pin.
-          # av: the render tests import it at module scope, so without it collection
-          # fails and no tests run at all. Same rule as matplotlib above.
-          uv pip install omegaconf pillow websockets msgpack "pyarrow<26" matplotlib av
+          uv pip install omegaconf pillow websockets msgpack "pyarrow<26" matplotlib
 
       - name: Run CPU unit tests
         run: |
           source .venv/bin/activate
-          # The LeRobot recorder and merge tests are named explicitly: tests/vecgen is not
-          # collected here, and they stub the sim (and, when absent, PyAV/LeRobot)
-          # imports themselves; the stitch test skips without LeRobot.
-          # src/toyblocks/domain_randomization holds the camera/DR tests next to the code
-          # they cover, so the directories above do not collect them. Named here so
-          # the wave-intrinsics contract (recorded camera == rendered camera) is enforced.
+          # test_recorder_state_action_alignment.py and src/toyblocks/domain_randomization
+          # are named explicitly: the file sits at the tests/ root (it stubs the two heavy
+          # sim imports itself) and the camera/DR tests live next to the code they cover,
+          # so the tests/ directories below do not collect them. The DR tests enforce the
+          # wave-intrinsics contract (recorded camera == rendered camera).
           pytest tests/serving tests/tamp tests/eval tests/render \
-            tests/vecgen/test_recorder_rows.py tests/vecgen/test_recorder_stitch.py \
-            tests/vecgen/test_merge.py \
+            tests/test_recorder_state_action_alignment.py \
             src/toyblocks/domain_randomization -v

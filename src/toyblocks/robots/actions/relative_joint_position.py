@@ -32,47 +32,62 @@ class RelativeJointPositionAction(JointAction):
         # use zero offset for relative position
         if cfg.use_zero_offset:
             self._offset = 0.0
-        if cfg.use_target:
-            self._target = self._asset.data.joint_pos[:, self._joint_ids].clone()
-            if self.cfg.max_target_diff_norm is not None:
-                self._max_target_diff_norm = torch.tensor(self.cfg.max_target_diff_norm, device=self.device)
-                self._apply_max_target_per_joint = not isinstance(self.cfg.max_target_diff_norm, float)
-                if self._apply_max_target_per_joint:
-                    assert len(self.cfg.max_target_diff_norm) == len(self._joint_ids)
+        # NOTE: the joint target is computed once per env step in process_actions (from the
+        #       observed joint pos or the previous target), clipped to the joint limits, and held
+        #       across sim substeps by apply_actions. So the executed target is always
+        #       clip(anchor + processed_action) and can be translated exactly to an absolute target.
+        self._target = self._asset.data.joint_pos.torch[:, self._joint_ids].clone()
+        if self.cfg.use_target and self.cfg.max_target_diff_norm is not None:
+            self._max_target_diff_norm = torch.tensor(self.cfg.max_target_diff_norm, device=self.device)
+            self._apply_max_target_per_joint = not isinstance(self.cfg.max_target_diff_norm, float)
+            if self._apply_max_target_per_joint:
+                assert len(self.cfg.max_target_diff_norm) == len(self._joint_ids)
+
     def process_actions(self, actions: torch.Tensor):
         # NOTE: default isaac lab action processing might be backwards, they scale + shift then clip.
-        # store the raw actions
-        self._raw_actions[:] = actions
-        # clip actions
-        if self.cfg.clip is not None:
-            self._raw_actions = torch.clamp(self._raw_actions, min=self._clip[:, :, 0], max=self._clip[:, :, 1])
-        # apply the affine transformations
-        self._processed_actions = self._raw_actions * self._scale + self._offset
+        self._raw_actions[:], self._processed_actions = self._clip_and_scale(actions)
+        self._target = self._compute_target(self._processed_actions)
 
-    def apply_actions(self):
-        # add current joint positions to the processed actions
+    def _compute_target(self, processed_actions: torch.Tensor):
+        current_robot_pos = self._asset.data.joint_pos.torch[:, self._joint_ids]
         if self.cfg.use_target:
-            current_actions = self.processed_actions + self._target
+            target = processed_actions + self._target
             if self.cfg.max_target_diff_norm is not None:
-                current_robot_pos = self._asset.data.joint_pos[:, self._joint_ids]
-                target_diff = current_actions - current_robot_pos
+                target_diff = target - current_robot_pos
                 if self._apply_max_target_per_joint:
                     clip_mask = target_diff.abs() > self._max_target_diff_norm
-                    current_actions[clip_mask] = current_robot_pos[clip_mask] + self._max_target_diff_norm.repeat(self.num_envs, 1)[clip_mask] * torch.sign(target_diff[clip_mask])
+                    target[clip_mask] = current_robot_pos[clip_mask] + self._max_target_diff_norm.repeat(self.num_envs, 1)[clip_mask] * torch.sign(target_diff[clip_mask])
                 else:
                     target_diff_norm = target_diff.norm(dim=1)
                     clip_mask = target_diff_norm > self._max_target_diff_norm
-                    current_actions[clip_mask] = current_robot_pos[clip_mask] + (target_diff[clip_mask] / target_diff_norm[clip_mask].unsqueeze(1)) * self.cfg.max_target_diff_norm
-            self._target = current_actions
+                    target[clip_mask] = current_robot_pos[clip_mask] + (target_diff[clip_mask] / target_diff_norm[clip_mask].unsqueeze(1)) * self.cfg.max_target_diff_norm
         else:
-            current_actions = self.processed_actions + self._asset.data.joint_pos[:, self._joint_ids]
-        # set position targets
-        self._asset.set_joint_position_target(current_actions, joint_ids=self._joint_ids)
-    
+            target = processed_actions + current_robot_pos
+        limits = self._asset.data.soft_joint_pos_limits.torch[:, self._joint_ids]
+        return torch.clamp(target, min=limits[..., 0], max=limits[..., 1])
+
+    # NOTE: separated so datagen can process actions without overwriting controller buffers
+    def _clip_and_scale(self, actions: torch.Tensor):
+        # clip actions
+        if self.cfg.clip is not None:
+            actions = torch.clamp(actions, min=self._clip[:, :, 0], max=self._clip[:, :, 1])
+        # apply the affine transformations
+        processed_actions = actions * self._scale + self._offset
+        return actions, processed_actions
+
+    def apply_actions(self):
+        # set the joint target computed in process_actions (held across sim substeps)
+        self._asset.set_joint_position_target_index(target=self._target, joint_ids=self._joint_ids)
+
     def reset(self, env_ids: Sequence[int] | None = None) -> None:
         super().reset(env_ids)
-        if self.cfg.use_target:
-            self._target[env_ids] = self._asset.data.joint_pos[env_ids][:, self._joint_ids].clone()
+        ids = slice(None) if env_ids is None else env_ids
+        self._target[ids] = self._asset.data.joint_pos.torch[ids][:, self._joint_ids].clone()
+        # NOTE: resets write joint_pos but not joint_pos_target, so the `joint_targets` obs would
+        #       show the previous episode's target until the first apply. Keep it in sync with _target.
+        self._asset.set_joint_position_target_index(
+            target=self._target[ids], joint_ids=self._joint_ids, env_ids=env_ids
+        )
 
 @configclass
 class RelativeJointPositionActionCfg(JointActionCfg):

@@ -20,6 +20,12 @@ from typing import Any
 # plan's expected state (static tables, ``initialized``, obstruction / side facts) is
 # kept: those cannot be read reliably off the poses.
 OBSERVED_PREDICATES = frozenset({"on", "on_table", "clear", "ori_of"})
+# Geometric facts vecgen datagen derives from the block poses before planning
+# (:func:`toyblocks.vecgen.symbolic.derived.derived_facts`): replaced on a re-plan when
+# the live ones are given, since the plan's copies describe where the blocks started.
+DERIVED_PREDICATES = frozenset(
+    {"cant_flip", "reorient_obstructs", "cant_rotate", "rotate_obstructs"}
+)
 # Gripper-side facts reset on a re-plan: it happens at a skill boundary, hand empty.
 GRIPPER_PREDICATES = frozenset({"handempty", "holding", "at"})
 PNP_ACTIONS = ("move_to_side", "move_to_center")
@@ -106,14 +112,14 @@ def read_live_state(base_env: Any, env_index: int, blocks: Sequence[str]) -> Liv
     the same), so a tilted block still gets a support FF can pick it from."""
     from toyblocks.tamp.blocks.pddl_goal_tensor_conversions import (
         ORI_QUATERNIONS,
-        batched_goal_conjunct,
-        resolve_root_pose_w,
+        goal_conjunct_holds,
+        root_pose_host,
     )
 
     def holds(pred: str, *args: str) -> bool:
-        return bool(batched_goal_conjunct(base_env, pred, args)[env_index])
+        return goal_conjunct_holds(base_env, env_index, pred, args)
 
-    z = {b: float(resolve_root_pose_w(base_env, b)[env_index, 2]) for b in blocks}
+    z = {b: float(root_pose_host(base_env, b)[env_index, 2]) for b in blocks}
     live = LiveState()
     for a in blocks:
         below = [b for b in blocks if b != a and holds("on", a, b)]
@@ -127,31 +133,66 @@ def read_live_state(base_env: Any, env_index: int, blocks: Sequence[str]) -> Liv
     return live
 
 
-def step_violations(action: str, obj: str, target: str | None, live: LiveState) -> list[str]:
+def step_violations(
+    action: str, obj: str, target: str | None, live: LiveState, faces: tuple[str, str] | None = None
+) -> list[str]:
     """Preconditions of a plan step the live world breaks (the domain requires a clear pick
-    block and a clear place target; rotate / reorient also need the block on the table)."""
+    block and a clear place target; rotate / reorient also need the block on the table).
+
+    ``faces``: a rotate / reorient step's (start, end) orientation. The block must show one
+    of them (end: already turned, waiting for the step to close); any other orientation the
+    sim can classify means the step cannot reach its end face (e.g. a place set the block
+    down yawed a quarter turn), so the plan is stale."""
     why = []
     if obj and obj in live.support:
         if not live.clear(obj):
             why.append(f"{obj} is not clear ({', '.join(live.above(obj))} on it)")
         if action in ("rotate", "reorient") and live.support[obj] is not None:
             why.append(f"{obj} is stacked on {live.support[obj]}")
+        if faces and obj in live.ori and live.ori[obj] not in faces:
+            why.append(f"{obj} is in {live.ori[obj]}, not {faces[0]} (or {faces[1]})")
     if target and target in live.support and not live.clear(target):
         why.append(f"place target {target} is not clear ({', '.join(live.above(target))} on it)")
     return why
 
 
-def corrected_init(expected: Iterable[str], live: LiveState, table: str, gripper: str) -> list[str]:
+def skill_blockers(action: str, block: str, direction: str, derived: Iterable[str]) -> list[str]:
+    """Why datagen's flip / rotate rules forbid ``action`` (``rotate`` / ``reorient``) on
+    ``block`` in ``direction`` where the blocks stand now (``derived``: the live
+    :data:`DERIVED_PREDICATES` facts), e.g. a place set it down against a neighbour."""
+    facts = {parse_fact(f) for f in derived}
+    if action == "rotate":
+        cant, obstructs = ("cant_rotate", (block,)), "rotate_obstructs"
+    elif action == "reorient":
+        cant, obstructs = ("cant_flip", (block, direction)), "reorient_obstructs"
+    else:
+        return []
+    why = [f"{block} cannot {action} {direction} from where it stands"] if cant in facts else []
+    near = sorted(a[0] for p, a in facts if p == obstructs and a[1:] == (block, direction))
+    if near:
+        why.append(f"{', '.join(near)} too close for {block} to {action} {direction}")
+    return why
+
+
+def corrected_init(
+    expected: Iterable[str],
+    live: LiveState,
+    table: str,
+    gripper: str,
+    derived: Iterable[str] | None = None,
+) -> list[str]:
     """The plan's expected state with the observed facts replaced by the live ones.
 
     Observed facts are dropped for every block the sim reports on; an orientation the
-    sim cannot classify (block tilted past tolerance) keeps the expected one.
+    sim cannot classify (block tilted past tolerance) keeps the expected one. With
+    ``derived`` (the live :data:`DERIVED_PREDICATES` facts), the expected ones are replaced
+    by it.
     """
     blocks = set(live.support)
-    out = set()
+    out = set(map(norm_fact, derived or ()))
     for f in map(norm_fact, expected):
         pred, args = parse_fact(f)
-        if pred in GRIPPER_PREDICATES:
+        if pred in GRIPPER_PREDICATES or (derived is not None and pred in DERIVED_PREDICATES):
             continue
         if pred in OBSERVED_PREDICATES and args and args[0] in blocks:
             if pred != "ori_of" or args[0] in live.ori:

@@ -1,9 +1,9 @@
-"""Validate every mp4 in a (local) dataset directory before it is trusted / uploaded.
+"""Validate every mp4 in a (local) dataset directory before it is trusted / shared.
 
 Catches the `moov atom not found` corruption (writer killed before close) AND short videos (killed
 mid-episode -> fewer frames than the episode length). Meant to run:
   * post-write, right after a render/datagen run finishes, and
-  * as the UPLOAD GATE (upload_dataset_s3.sh calls this and refuses to push a dataset with bad videos).
+  * as a gate before a dataset is copied anywhere else (exit 1 on any bad video).
 
 Exit code 0 = all good; 1 = at least one invalid video (list written to --out).
 

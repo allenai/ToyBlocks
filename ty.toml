@@ -2,9 +2,10 @@
 allowed-unresolved-imports = ["omni.**", "isaacsim.**"]
 
 [environment]
+# Isaac Lab installs editable from the IsaacLab submodule (pyproject.toml), not into site-packages
 extra-paths = [
-    "${VIRTUAL_ENV}/lib/python3.11/site-packages/isaaclab/source/isaaclab/",
-    "${VIRTUAL_ENV}/lib/python3.11/site-packages/isaaclab/source/isaaclab_assets/",
-    "${VIRTUAL_ENV}/lib/python3.11/site-packages/isaaclab/source/isaaclab_rl/",
-    "${VIRTUAL_ENV}/lib/python3.11/site-packages/isaaclab/source/isaaclab_tasks/",
+    "IsaacLab/source/isaaclab/",
+    "IsaacLab/source/isaaclab_assets/",
+    "IsaacLab/source/isaaclab_rl/",
+    "IsaacLab/source/isaaclab_tasks/",
 ]

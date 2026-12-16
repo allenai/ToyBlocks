@@ -1,4 +1,4 @@
-# Render recorded trajectories with different settings (vectorized).
+# Re-render recorded trajectories with different settings (vectorized).
 #
 # Loads recorded LeRobot datasets, replays each episode's recorded states by
 # teleporting the robot + objects frame-by-frame (no physics stepping), renders,
@@ -52,10 +52,14 @@ if __name__ == "__main__":  # forkserver/spawn workers re-run this module -> mus
     _warm = _ENC_CTX.Process(target=int)  # trivial -> forces the (clean, pre-Isaac) server to start now
     _warm.start(); _warm.join()
 
-    from isaaclab.app import AppLauncher  # noqa: E402
+    # isaac 6: every camera renders with Isaac RTX (the env default is the Newton Warp rasterizer);
+    # isaac_app also turns the RTX driver check off for it (RTX refuses some 570-series drivers)
+    os.environ.setdefault("TOYBLOCKS_CAMERA_RENDERER", "isaac_rtx")
+    from toyblocks.cli import isaac_app as _isaac_app  # noqa: E402  (sets OMNI_KIT_ACCEPT_EULA)
+    from toyblocks.cli.isaac_app import AppLauncher  # noqa: E402
 
 parser = argparse.ArgumentParser(
-    description="Render recorded LeRobot trajectories with the vectorized recorder.",
+    description="Re-render recorded LeRobot trajectories with the vectorized recorder.",
 )
 parser.add_argument("datasets_dir", type=str, help="Root containing the recorded dataset(s).")
 parser.add_argument("--env_file", type=str, default=None,
@@ -69,7 +73,7 @@ parser.add_argument("--output", type=str, required=True,
 parser.add_argument("--envs_dir", type=str, default=None,
                     help="Optional root dir holding per-problem env packages as "
                          "<envs_dir>/<problem_name>/env.py. Use when envs live separately from "
-                         "the data (e.g. S3 basics/<exp>/envs/ vs unmerged/<exp>/). Takes "
+                         "the data (e.g. <exp>/envs/ vs <exp>/execution/). Takes "
                          "precedence over <datasets_dir>/envs/<problem_name>/ and --env_file.")
 parser.add_argument("--flags", type=str, default=None,
                     help="YAML file with camera/lighting overrides (see docstring).")
@@ -89,13 +93,27 @@ parser.add_argument("--skip_failure_episodes", action="store_true",
                          "will differ, which is exactly the check that catches it).")
 parser.add_argument("--assets_paths", type=str, nargs="*", default=None,
                     help="Ordered EXTRA asset search roots for HDRIs/skyboxes. Each may be an "
-                         "assets-root (has an environments/ subdir) or an environments-root directly "
+                         "assets-root (has an environments/ subdir), an environments-root, one set "
+                         "folder (has dataset.json, e.g. assets/environments/indoor-2018) or the "
+                         "get-toyblocks-assets cache (~/.toyblocks/environments) "
                          "(auto-detected). Searched IN ORDER (first match wins per file), then the "
                          "repo default (assets/environments) LAST. Lets a run pull skyboxes from a "
                          "fast/local or shared store (e.g. /tmp/assets/environments) so the Docker "
                          "image can ship without the 46GB skybox pool.")
 parser.add_argument("--max_episodes", type=int, default=None,
-                    help="Max episodes rendered per source dataset (default: all).")
+                    help="Max episodes re-rendered per source dataset (default: all): its first N "
+                         "per split. Under --split_groups the source is the GROUP, so only the "
+                         "members owning those N episodes render.")
+parser.add_argument("--first_frame_only", action="store_true",
+                    help="Local preview: render each wave only up to its first frame (same "
+                         "scene, DR draws, letters, faces and RTX warm-up as a full render; later "
+                         "waves follow a shorter render history, so RTX noise can differ), then "
+                         "save every camera's frame-0 image to <output>/<problem>/first_frames/ "
+                         "with the episode's DR record in records.jsonl. No videos or parquet: "
+                         "the output is not a dataset. Pair with --skip_depth. Under hash or "
+                         "indexed --dr_seeding, --skip_cameras left_camera keeps the other "
+                         "cameras' DR draws; skipping a camera that sorts earlier, or any camera "
+                         "under stream seeding, shifts them. Refused with --resume.")
 parser.add_argument("--scene_swap_warmup", type=int, default=0,
                     help="Extra RTX passes after a scene swap, for DLSS/denoiser convergence. "
                          "0 relies on the passes the wave-0 t==0 path already does.")
@@ -106,12 +124,12 @@ parser.add_argument("--scene_swap", default=True, action=argparse.BooleanOptiona
                          "one-problem-per-worker run. --no-scene_swap restores the old behaviour, "
                          "where a mismatched problem is skipped instead.")
 parser.add_argument("--fail_on_video_defects", action="store_true",
-                    help="Mark a problem INCOMPLETE (completed=false, full render) if any video "
+                    help="Mark a problem INCOMPLETE (completed=false, full re-render) if any video "
                          "could not be published. Default off: the problem stays complete with "
                          "status=incomplete_videos and the exact missing list in render_params, "
-                         "which the orchestrator patches at the end of the run.")
+                         "which fast_patch.py can re-render afterwards.")
 parser.add_argument("--episodes_file", type=str, default=None,
-                    help="Render ONLY the listed episodes (for targeted render / patching a subset). "
+                    help="Render ONLY the listed episodes (for targeted re-render / patching a subset). "
                          "A TSV/CSV with a header containing columns 'problem','split','episode' (extra "
                          "columns ignored), OR the full video-key/path list (one per line; problem = the "
                          "problem_* path component, split = blocks_success/blocks_failure, episode = the "
@@ -184,6 +202,10 @@ parser.add_argument("--antialiasing", type=str, default=None,
                     help="Anti-aliasing mode (sim.render.antialiasing_mode). Default: keep the "
                          "preset (DLSS). Off/FXAA are single-frame (no temporal warm-up artifact); "
                          "TAA/DLSS/DLAA are temporal. Takes precedence over --disable_dlss.")
+parser.add_argument("--rtx_preset", type=str, default=None,
+                    help="Named launch-time RTX settings (domain_randomization/rtx_presets/<name>"
+                         ".yaml, e.g. isaac6 or isaac51); overrides the flags' rtx_preset. The "
+                         "flags' own carb_settings still win on a shared key.")
 parser.add_argument("--rtx_warmup_frames", type=int, default=1,
                     help="Number of extra render()+update() passes at t==0 of each batch before "
                          "the first captured frame (default 1). Lets temporal renderers (DLSS + the "
@@ -234,14 +256,13 @@ parser.add_argument("--extra_depth", type=str, default=None,
                          "downscaled to 224x224 (nearest-neighbour, aspect NOT preserved), "
                          "lossless qp=0 at GOP 1 -- small and random-access-friendly for training. "
                          "Matches the layout/encode of the reference dataset "
-                         "aug07_color_pnp_rendering_textrand_only_updated_N1. Independent of "
+                         "aug07_color_pnp_rerendering_textrand_only_updated_N1. Independent of "
                          "--depth_format: the main depth is unaffected.")
 parser.add_argument("--render_scale", type=float, default=None,
-                    help="Scale the sim2real preset cameras' render resolution, keeping their "
-                         "field of view (e.g. 2.0: front 640x360 -> 1280x720). Default off. The "
-                         "recorder writes one resolution for all cameras and robot-mounted cameras "
-                         "are not scaled, so this requires --skip_cameras gripper_camera "
-                         "left_camera.")
+                    help="Scale every camera's render resolution, keeping its field of view "
+                         "(e.g. 3.0: 640x360 -> 1920x1080). Default off. The sim2real preset "
+                         "cameras (front, left) and the robot-mounted ones (gripper) are all "
+                         "scaled, so the recorder's single resolution still holds.")
 parser.add_argument("--skip_depth", action="store_true",
                     help="Do not render or record the main depth stream for any camera (no "
                          "observation.depth.* features or videos). Default off. Cannot be combined "
@@ -273,10 +294,10 @@ parser.add_argument("--enable_gi", action="store_true",
 parser.add_argument("--resume", action="store_true",
                     help="Skip problems whose output already has a COMPLETED "
                          "render_params.json (meta.completed=true). Use to continue a run that "
-                         "was interrupted; finished problems are not rendered.")
+                         "was interrupted; finished problems are not re-rendered.")
 parser.add_argument("--patch_actions_from_source", default=True,
                     action=argparse.BooleanOptionalAction,
-                    help="Copy the SOURCE episode's action.* columns into the rendered parquet "
+                    help="Copy the SOURCE episode's action.* columns into the re-rendered parquet "
                          "(default ON). A render-only replay never writes joint targets or a "
                          "gripper command, so the recorder would otherwise emit a constant "
                          "action.joint_target and an all-zero action.gripper_position.")
@@ -305,10 +326,10 @@ parser.add_argument("--dr_seeding", default="hash", choices=["stream", "indexed"
 parser.add_argument("--passthrough_source_columns", default=True,
                     action=argparse.BooleanOptionalAction,
                     help="Copy EVERY column (values + arrow dtype) from the matching SOURCE episode "
-                         "into the rendered parquet, so the two datasets differ only where the "
-                         "render is authoritative: the randomized camera pose/intrinsics. "
+                         "into the re-rendered parquet, so the two datasets differ only where the "
+                         "re-render is authoritative: the randomized camera pose/intrinsics. "
                          "Supersedes --patch_actions_from_source, which only copied action.*. "
-                         "Default ON. Without it the render emits zeros for joint "
+                         "Default ON. Without it the re-render emits zeros for joint "
                          "velocity/acceleration/effort and the contact wrench, constants for the PD "
                          "gains and scene scalars, drifted FK link poses, re-derived label strings, "
                          "and drops 4 source columns entirely.")
@@ -316,16 +337,16 @@ parser.add_argument("--copy_source_data", action="store_true",
                     help="After each problem, replace the recorder's re-derived data/ with a "
                          "COPY of the source dataset's original data/ (full per-episode files + "
                          "provenance columns instance_id/robot_id/scene_id/source_problem). "
-                         "Default OFF: the render keeps the recorder's compact data (all "
+                         "Default OFF: the re-render keeps the recorder's compact data (all "
                          "episodes/frames, packed into fewer files) and you can instead attach "
-                         "data/ from the source (copy or symlink it). The rendered videos match "
+                         "data/ from the source (copy or symlink it). The re-rendered videos match "
                          "the source trajectories "
                          "frame-for-frame, so the source data is the canonical state/action data.")
 parser.add_argument("--camera_base", default="data", choices=["data", "scene"],
                     help="Where the camera's PRISTINE base comes from, before per-episode DR is "
                          "composed on top. 'data' (DEFAULT) uses the episode's own recorded "
                          "observation.camera_intrinsics (and, once the pose rebase lands, "
-                         "observation.camera_pose), so a render reproduces the calibration the "
+                         "observation.camera_pose), so a re-render reproduces the calibration the "
                          "source frames were captured with. 'scene' uses the built SceneConfig "
                          "(cfg.offset / cam.data.intrinsic_matrices), which is what every run "
                          "before this flag did -- pass it to reproduce those byte-for-byte. "
@@ -346,9 +367,9 @@ parser.add_argument("--match_recorded_cameras", action="store_true",
                          "needs work). flags.yaml camera overrides always take precedence.")
 _GLYPH_EPISODES_FILE_MSG = (
     "[render] randomize_task_letters cannot be combined with --episodes_file: a patch run "
-    "renders an arbitrary subset of episodes and renumbers them, so it redraws glyphs that the "
+    "re-renders an arbitrary subset of episodes and renumbers them, so it redraws glyphs that the "
     "dataset's already-written meta/tasks.parquet does not describe -- the frames and the "
-    "instruction text would disagree, silently. Render the whole problem instead, or drop the "
+    "instruction text would disagree, silently. Re-render the whole problem instead, or drop the "
     "flag. (Problem-aligned --episode_offset slicing IS supported.)")
 
 if __name__ == "__main__":  # (import-safety) app launch + isaaclab imports only in the real entry, not in re-imported workers
@@ -365,7 +386,9 @@ if __name__ == "__main__":  # (import-safety) app launch + isaaclab imports only
     try:
         import yaml as _yaml
         _early = (_yaml.safe_load(open(args_cli.flags)) or {}) if getattr(args_cli, "flags", None) else {}
-        _cs = _early.get("carb_settings")
+        from toyblocks.domain_randomization.rtx_presets import merged_carb_settings
+        _cs = merged_carb_settings(_early, args_cli.rtx_preset)
+        print(f"[render] rtx_preset: {args_cli.rtx_preset or _early.get('rtx_preset') or 'none (isaac6 kit)'}")
         if isinstance(_cs, dict) and _cs:
             def _kv(k, v):
                 v = ("true" if v else "false") if isinstance(v, bool) else v  # kit wants lowercase bools
@@ -373,12 +396,14 @@ if __name__ == "__main__":  # (import-safety) app launch + isaaclab imports only
             _kit = " ".join(_kv(k, v) for k, v in _cs.items())
             args_cli.kit_args = ((getattr(args_cli, "kit_args", "") or "") + " " + _kit).strip()
             print(f"[render] kit_args (launch-time carb overrides): {args_cli.kit_args}")
+    except ValueError as e:
+        raise SystemExit(f"[render] {e}") from e
     except Exception as e:
         print(f"[render] could not build kit_args from carb_settings: {e}")
 
     # The glyph feature spans BOTH repos: this file calls into toyblocks's
     # domain_randomization, and TAMP is pinned by toyblocks's submodule pointer, so the two
-    # halves can land at different times. On 2026-10-06 ToyBlocks main pinned a TAMP that calls
+    # halves can land at different times. On 2026-10-06 main pinned a TAMP that calls
     # interpreter.sample_wave_task_letters while main's own interpreter had no such function and
     # no glyphs.py at all: every fragment of every run died with AttributeError and the worker
     # then WEDGED at SM 2% holding its GPUs. Check the pairing up front, where the exit code is
@@ -387,7 +412,7 @@ if __name__ == "__main__":  # (import-safety) app launch + isaaclab imports only
         try:
             from toyblocks.domain_randomization import interpreter as _probe
         except Exception as _e:                       # noqa: BLE001
-            raise SystemExit(f"[render] randomize_task_letters is set but ToyBlocks's "
+            raise SystemExit(f"[render] randomize_task_letters is set but toyblocks's "
                              f"domain_randomization could not be imported: {_e}")
         _need = [f for f in ("sample_wave_task_letters", "apply_wave_task_letters")
                  if not hasattr(_probe, f)]
@@ -398,28 +423,46 @@ if __name__ == "__main__":  # (import-safety) app launch + isaaclab imports only
                 f"glyphs.py). Update ToyBlocks to a commit carrying glyphs.py, or remove "
                 f"randomize_task_letters from the flags file.")
 
+    # Same pairing hazard for the face layer, and worse: an interpreter without it does not fail,
+    # it ignores the key and renders the authored faces while the run looks normal.
+    if (_early.get("randomize_block_faces") if isinstance(_early, dict) else False):
+        try:
+            from toyblocks.domain_randomization import interpreter as _probe
+        except Exception as _e:                       # noqa: BLE001
+            raise SystemExit(f"[render] randomize_block_faces is set but toyblocks's "
+                             f"domain_randomization could not be imported: {_e}")
+        _need = [f for f in ("sample_wave_block_faces", "apply_wave_block_faces")
+                 if not hasattr(_probe, f)]
+        if _need:
+            raise SystemExit(
+                f"[render] randomize_block_faces is set, but this ToyBlocks checkout is "
+                f"missing {_need} (src/toyblocks/domain_randomization/block_faces.py). Update "
+                f"ToyBlocks, or remove randomize_block_faces from the flags file.")
+
     # Refuse an impossible flag/argv combination BEFORE the app launches. Raised from main() the
     # same SystemExit is flattened to rc=0 by Isaac's shutdown path, so the worker saw a clean exit
     # with no output instead of an error -- and paid ~245s of Kit startup per attempt to get it.
     if (_early.get("randomize_task_letters") if isinstance(_early, dict) else False) \
             and getattr(args_cli, "episodes_file", None):
         raise SystemExit(_GLYPH_EPISODES_FILE_MSG)
+    if getattr(args_cli, "first_frame_only", False) and getattr(args_cli, "resume", False):
+        raise SystemExit("[render] --first_frame_only cannot be combined with --resume: resume "
+                         "deletes an unfinished render's problem dir to redo it, and a preview "
+                         "would not redo it.")
     if getattr(args_cli, "skip_depth", False) and args_cli.extra_depth:
         raise SystemExit("[render] --skip_depth cannot be combined with --extra_depth: the "
                          "extra depth stream is derived from the main depth.")
     if getattr(args_cli, "render_scale", None) is not None:
-        _skipped = {str(c).split(":")[-1] for c in (args_cli.skip_cameras or [])}
-        _missing = {"gripper_camera", "left_camera"} - _skipped
-        if _missing:
-            raise SystemExit(f"[render] --render_scale needs --skip_cameras {' '.join(sorted(_missing))}: "
-                             f"robot-mounted cameras are not scaled and the recorder writes one "
-                             f"resolution for every camera, so mixed sizes would be resampled.")
         if args_cli.match_recorded_cameras:
             raise SystemExit("[render] --render_scale cannot be combined with "
                              "--match_recorded_cameras: recorded intrinsics are at the old size.")
 
+    # the venv's warp must load before Kit's omni.warp.core (same as isaac_app.launch_app)
+    import warp  # noqa: E402,F401
+    args_cli.kit_args = _isaac_app._with_rtx_kit_args(getattr(args_cli, "kit_args", "") or "")
     app_launcher = AppLauncher(args_cli)
     simulation_app = app_launcher.app
+    _isaac_app._enable_legacy_isaac_extensions()
 
     import torch  # noqa: E402
     import yaml  # noqa: E402
@@ -435,6 +478,7 @@ if __name__ == "__main__":  # (import-safety) app launch + isaaclab imports only
     from toyblocks.vecgen.recording.lerobot_recorder import (  # noqa: E402
         IsaacDataRecorderLeRobot, EncoderProcessError,
     )
+    from toyblocks.vecgen.recording._video_encoder import EPISODE_NOT_SAVED  # noqa: E402
 
 # Distinct exit code for "the video-encoder subprocess died": lets the launcher
 # tell a resumable encoder crash apart from a clean finish or other failure, and
@@ -479,10 +523,17 @@ def _patch_env_source(src: str) -> str:
     )
 
 
+_I6_ENV_CACHE: str | None = None       # regenerated (5.1 -> Isaac 6 codegen) env packages
+
+
 def load_env_and_task(env_file: str) -> str:
     """Import the generated env package (registers gym id), inject a compat-patched
     ``<pkg>.env`` module, and return the registered task id."""
-    env_file = os.path.abspath(env_file)
+    global _I6_ENV_CACHE
+    if _I6_ENV_CACHE is None:
+        import tempfile
+        _I6_ENV_CACHE = tempfile.mkdtemp(prefix="render_isaac6_envs_")
+    env_file = _env_compat.isaac6_env_file(os.path.abspath(env_file), _I6_ENV_CACHE)
     pkg_dir = os.path.dirname(env_file)
     parent = os.path.dirname(pkg_dir)
     pkg_name = os.path.basename(pkg_dir)
@@ -566,8 +617,8 @@ class _robot_camera_options:
     """Apply --skip_cameras / --render_scale / --skip_depth to ROBOT-mounted cameras too.
 
     build.py edits the sim2real preset, but BaseEnv adds the robot's cameras (gripper_camera)
-    afterwards, so those were never dropped, scaled or stripped of depth. BaseEnv calls
-    common_utils.apply_camera_overrides_json right after adding them; this wraps that call for the
+    afterwards, so those were never dropped, scaled or stripped of depth. This wraps
+    BaseEnv._setup_scene_config (which spawns cfg.camera_cfgs, robot cameras included) for the
     duration of gym.make. A no-op unless one of the options names or affects a robot camera."""
 
     _DEPTH = ("distance_to_image_plane", "depth", "distance_to_camera")
@@ -578,16 +629,13 @@ class _robot_camera_options:
         self.skip_depth = skip_depth
 
     def __enter__(self):
-        from toyblocks.scenes import SCENE_PRESETS
-        from toyblocks.utils import common_utils as _cu
-        self._cu, self._orig = _cu, _cu.apply_camera_overrides_json
-        preset = set(SCENE_PRESETS["sim2real"].camera_cfgs)
+        from toyblocks.tasks.base_env import BaseEnv
+        self._cls, self._orig = BaseEnv, BaseEnv._setup_scene_config
         opts = self
 
-        def _wrapped(cfg):
-            opts._orig(cfg)
-            cams = getattr(cfg, "camera_cfgs", None) or {}
-            for name in [n for n in cams if n not in preset]:
+        def _wrapped(env_self):
+            cams = env_self.cfg.camera_cfgs
+            for name in [n for n in cams if n in env_self._robot_cfg.cameras]:
                 if name in opts.skip:
                     del cams[name]
                     print(f"[render] --skip_cameras: robot camera '{name}' NOT spawned")
@@ -603,13 +651,14 @@ class _robot_camera_options:
                 if opts.skip_depth and getattr(cam, "data_types", None):
                     cam.data_types = [t for t in cam.data_types if t not in opts._DEPTH]
                     print(f"[render] --skip_depth: robot camera '{name}' renders {cam.data_types}")
+            return opts._orig(env_self)
 
         if self.skip or self.scale or self.skip_depth:
-            _cu.apply_camera_overrides_json = _wrapped
+            BaseEnv._setup_scene_config = _wrapped
         return self
 
     def __exit__(self, *exc):
-        self._cu.apply_camera_overrides_json = self._orig
+        self._cls._setup_scene_config = self._orig
         return False
 
 
@@ -662,9 +711,19 @@ def build_simulator(task_id: str, num_envs: int, device: str, flags: dict):
             _gtc._rr_stub_installed = True
     except Exception as _e:
         print(f"[render] compat goal-stub skipped: {_e}")
+    # isaac 6: RTX cameras; BaseEnv then stacks the envs at cfg.rtx_env_spacing (0 m) under per-env
+    # RTX scene partitions and sets /rtx/textures/lodBias (cfg.rtx_texture_lod_bias), overriding
+    # the yaml / --env_spacing value applied above
+    env_cfg.camera_renderer = "isaac_rtx"
     with _robot_camera_options(args_cli.skip_cameras, getattr(args_cli, "render_scale", None),
                                bool(getattr(args_cli, "skip_depth", False))):
         env = gym.make(id=task_id, cfg=env_cfg)
+    built = float(env.unwrapped.scene.cfg.env_spacing)
+    _RENDER_LAYOUT.update(camera_renderer="isaac_rtx", env_spacing_built=built,
+                          rtx_texture_lod_bias=getattr(env_cfg, "rtx_texture_lod_bias", None))
+    print(f"[render] isaac 6 layout: RTX cameras, env_spacing {built} m (requested "
+          f"{flags.get('env_spacing', args_cli.env_spacing)}), /rtx/textures/lodBias "
+          f"{_RENDER_LAYOUT['rtx_texture_lod_bias']}")
     sim = RenderSim(env, num_envs=num_envs, skip_initial_step=args_cli.skip_initial_step)
     _dr_build.apply_lighting_flags(flags, sim)
     if not args_cli.show_gizmos:
@@ -731,8 +790,8 @@ def discover_jobs(datasets_root: str, output_root: str,
     - Flat/merged: <root>/{data,meta,videos}  -> one job.
 
     Per-problem env is resolved in precedence order: <envs_dir>/<problem_name>/env.py
-    (when --envs_dir is given; matches the S3 layout where envs live under a separate
-    root such as basics/<exp>/envs/), then <root>/envs/<problem_name>/env.py, then the
+    (when --envs_dir is given; for envs that live under a separate root such as
+    <exp>/envs/), then <root>/envs/<problem_name>/env.py, then the
     explicit --env_file. (Flat falls back to <root>/env/env.py.)
     """
     root = Path(datasets_root)
@@ -964,9 +1023,12 @@ def _resolve_material_specs(flags):
 from toyblocks.domain_randomization import render_params as _dr_rp, config as _dr_config
 from toyblocks.domain_randomization import build as _dr_build
 import scene_swap as _scene_swap
+import first_frames as _first_frames
+import env_compat as _env_compat
 from toyblocks.domain_randomization import interpreter as _dr_interp
 from toyblocks.domain_randomization.assets import AssetPaths as _AssetPaths
 _ASSETS = None                              # ordered HDRI/skybox roots; built in main() from --assets_paths
+_RENDER_LAYOUT: dict[str, Any] = {}         # filled by build_simulator
 
 
 def _rp_args() -> dict:
@@ -978,7 +1040,9 @@ def _rp_args() -> dict:
         "renders_per_episode": int(a.renders_per_episode), "num_envs": a.num_envs,
         "skip_initial_step": bool(a.skip_initial_step), "physics_step": bool(a.physics_step),
         "match_recorded_cameras": bool(a.match_recorded_cameras),
-        "camera_base": a.camera_base,
+        # the REQUESTED base: a --no-video source falls back to 'scene' per problem (recorded in
+        # initial.camera_base), and fast_patch forwards this value to every problem it patches
+        "camera_base": getattr(a, "_camera_base_requested", a.camera_base),
         "copy_source_data": bool(a.copy_source_data), "disable_dlss": bool(a.disable_dlss),
         "antialiasing": a.antialiasing, "rtx_warmup_frames": int(a.rtx_warmup_frames),
         "depth_codec": a.depth_codec, "depth_format": a.depth_format,
@@ -988,17 +1052,17 @@ def _rp_args() -> dict:
         "show_gizmos": bool(a.show_gizmos),
         "enable_gi": bool(a.enable_gi),
         # Recorded only when set, so runs without them keep their exact render_params.
-        # env_spacing is geometry: too small and neighbor envs appear in frame, so a dataset must
-        # carry it. Conditional because fast_patch reads it as rargs.get("env_spacing", 60) -- a
-        # recorded None would drop --env_spacing from its rebuilt argv instead of defaulting to 60.
-        # The effective value is yaml flags['env_spacing'] > this > preset (see dr.build).
+        # the requested spacing: fast_patch rebuilds --env_spacing from it (absent -> 60), so a
+        # recorded None would drop the flag; isaac 6 builds at env_spacing_built regardless
         **({"env_spacing": float(a.env_spacing)} if a.env_spacing is not None else {}),
         **({"render_scale": float(a.render_scale)} if getattr(a, "render_scale", None) else {}),
         **({"skip_depth": True} if getattr(a, "skip_depth", False) else {}),
-        # fast_patch rebuilds the render argv from these args; the new options need the cameras.
-        **({"skip_cameras": list(a.skip_cameras)}
-           if a.skip_cameras and (getattr(a, "render_scale", None) or getattr(a, "skip_depth", False))
-           else {}),
+        # fast_patch rebuilds the render argv from these args: a patch that drops --skip_cameras
+        # renders (and writes videos for) cameras the dataset does not declare.
+        **({"skip_cameras": list(a.skip_cameras)} if a.skip_cameras else {}),
+        **({"rtx_preset": a.rtx_preset} if getattr(a, "rtx_preset", None) else {}),
+        # isaac 6 render layout (renderer, the env spacing actually built, texture lod bias)
+        **_RENDER_LAYOUT,
     }
 
 
@@ -1023,7 +1087,7 @@ def _patch_actions_from_source(out_dir, job, episode_records, verbose=True):
     result: action.joint_target is one constant vector for the whole episode (an unset buffer, not
     a trajectory), action.gripper_position is uniformly 0, and action.relative_joint_target derives
     from both. observation.state.* are unaffected because they come from the states we DO write,
-    which is why a rendered dataset looks correct until the actions are used for training.
+    which is why a re-rendered dataset looks correct until the actions are used for training.
 
     Each output episode maps to exactly one source episode via src_episode_index, so this copy is
     exact and -N>1 safe (each of the N copies takes the same source episode's actions).
@@ -1112,8 +1176,9 @@ def _cam_pose_deltas(randomize_cams, ep_offsets):
                                                   math.radians(o["yaw_deg"]),
                                                   math.radians(o.get("roll_deg", 0.0)))),
             }
+        rot = list(off_cfg.rot)                       # isaac 6 cfg is xyzw; the patcher is wxyz
         out[cam_key] = {"conv": getattr(off_cfg, "convention", "ros") or "ros",
-                        "q_base": list(off_cfg.rot), "per_ep": per_ep}
+                        "q_base": [rot[3], rot[0], rot[1], rot[2]], "per_ep": per_ep}
     return out
 
 
@@ -1127,6 +1192,14 @@ def _quat_rotate_wxyz(q, v):
     return v + 2.0 * (w * t + torch.cross(qv, t, dim=-1))
 
 
+def _cam_conv_wxyz(q, origin, target):
+    """isaaclab's camera-convention converter for wxyz quaternions (Isaac Lab 3 takes xyzw)."""
+    from isaaclab.utils.math import convert_camera_frame_orientation_convention
+    out = convert_camera_frame_orientation_convention(q[..., [1, 2, 3, 0]].float(), origin=origin,
+                                                      target=target)
+    return out[..., [3, 0, 1, 2]]
+
+
 def _compose_link_cam_pose(pose7, dpos, dq, q_base, conv):
     """Apply a local mount delta to stored BASE-RELATIVE camera poses. pose7: (T,7) xyz+wxyz.
 
@@ -1134,23 +1207,20 @@ def _compose_link_cam_pose(pose7, dpos, dq, q_base, conv):
     stored quaternion is in the `world` camera convention while cfg.offset.rot and the sampled
     delta are in the cfg convention (usually ros), so the delta has to be applied in cfg space.
     """
-    from isaaclab.utils.math import convert_camera_frame_orientation_convention
     p = torch.as_tensor(pose7[:, :3], dtype=torch.float64)
     qw = torch.as_tensor(pose7[:, 3:], dtype=torch.float64)
     qb = torch.as_tensor([q_base], dtype=torch.float64)
     dqt = torch.as_tensor([dq], dtype=torch.float64)
     dp = torch.as_tensor(dpos, dtype=torch.float64)
 
-    q_cfg = convert_camera_frame_orientation_convention(qw.float(), origin="world",
-                                                        target=conv).double()
+    q_cfg = _cam_conv_wxyz(qw, origin="world", target=conv).double()
     # parent link rotation = cam_cfg (x) base^-1 ; a link is not a camera, so it is convention-free
     qb_inv = torch.cat([qb[:, :1], -qb[:, 1:]], dim=1)
     q_par = _quat_mul(q_cfg, qb_inv.expand_as(q_cfg))
     # rotate dpos (parent frame) into the stored frame
     p_new = p + _quat_rotate_wxyz(q_par, dp.unsqueeze(0).expand(q_par.shape[0], 3))
     q_new_cfg = _quat_mul(q_cfg, dqt.expand_as(q_cfg))
-    q_new = convert_camera_frame_orientation_convention(q_new_cfg.float(), origin=conv,
-                                                        target="world").double()
+    q_new = _cam_conv_wxyz(q_new_cfg, origin=conv, target="world").double()
     return torch.cat([p_new, q_new], dim=1).numpy().astype(np.float32)
 
 
@@ -1214,7 +1284,7 @@ PASSTHROUGH_OWNED_BASE = frozenset({"episode_index", "index"})
 #: EMPTY. Nothing extra is owned when randomize_task_letters is on -- every text column is
 #: REBUILT from the source instead:
 #:   * pddl_goal  -- owning it discarded the source's real goal (the recorder has no PDDL problem
-#:                   file in a render, so its own is empty: observed as an all-null column).
+#:                   file in a re-render, so its own is empty: observed as an all-null column).
 #:                   Rewritten from the source value in the rebuild loop below.
 #:   * task_index -- owning it took the RECORDER's index, which points into the recorder's own
 #:                   one-row table holding the generic string "manipulation". That silently threw
@@ -1246,7 +1316,7 @@ def _patch_episode_task_meta(out_dir, split, strings, ep_idx, verbose=True):
 
     Two columns there describe the task and both go stale once task_index is re-pointed:
       * `tasks` -- the per-episode language instruction LeRobot consumers actually read. The
-        recorder writes the placeholder ["manipulation"] in every render (the unswapped control
+        recorder writes the placeholder ["manipulation"] in every re-render (the unswapped control
         shows it too), so leaving it would publish the placeholder next to a correctly rewritten
         tasks.parquet.
       * `stats/task_index/*` -- min/max/mean/std/count/quantiles over a column whose values have
@@ -1375,20 +1445,20 @@ def _write_task_table(out_dir, split, strings, schema=None, verbose=True, src_st
               f"({len(strings)} task(s), {how})")
 
 
-def _uid_at_rank(rank_to_uid, rank):
-    """Post-reorder per-split rank -> the render UID cam_delta's per_ep is keyed by.
+def _uid_at_rank(rank_to_uid: List[int], rank: int) -> int:
+    """Post-reorder per-split rank -> the render uid cam_delta's per_ep is keyed by.
 
-    finalize() sorts each split back into uid order and renumbers 0..k-1, so the output
-    episode_index is a RANK. An empty map means the caller did not supply one: fall back to
-    identity, which is what the code did before this inversion existed.
+    finalize() sorts each split back into uid order and renumbers it 0..k-1, so the output
+    episode_index is a rank. An empty map falls back to identity.
     """
     return rank_to_uid[rank] if 0 <= rank < len(rank_to_uid) else rank
 
 
 def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbose=True,
                             scene_bases=None, task_letters=False, block_colors=False,
-                            _bc_palette=None, uid_of_out=None, link_mounts=None):
-    """Make the output parquet identical to the SOURCE except the camera columns we render.
+                            _bc_palette=None, block_faces=False, uid_of_out=None,
+                            link_mounts=None):
+    """Make the output parquet identical to the SOURCE except the camera columns we re-render.
 
     A render-only replay cannot reproduce most recorded columns: nothing writes joint
     velocity/acceleration/effort, the contact wrench, the PD gains or the scene scalars, so the
@@ -1401,9 +1471,9 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
 
     So copy every column straight from the matching source episode -- VALUES and arrow dtype, which
     also restores fixed_size_list/string in place of list/large_string. A later fix to the source
-    then flows into a render for free instead of the two silently disagreeing.
+    then flows into a re-render for free instead of the two silently disagreeing.
 
-    Kept from the render, because they are the point of rendering:
+    Kept from the re-render, because they are the point of re-rendering:
       * camera intrinsics -- FOV DR goes through set_intrinsic_matrices, which the recorder captures.
       * camera POSE -- RECOMPUTED as source_pose . delta for every randomized camera. The recorder's
         pose is wrong for both mounts: DR is applied by writing the USD LOCAL transform (the only
@@ -1446,6 +1516,7 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
 
     out2src = {}
     ep_glyphs = {}
+    ep_block_faces = {}         # (split, episode_index) -> {block: face record}
     for r in episode_records:
         _sp = r.get("split", "blocks_success")
         out2src.setdefault(_sp, {})[int(r["episode_index"])] = int(r["src_episode_index"])
@@ -1458,6 +1529,8 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
             # every episode index the two splits share -- at least min(n_success, n_failure)
             # episodes carrying instruction text that contradicts their own pixels.
             ep_glyphs[(_sp, int(r["episode_index"]))] = dict(r["glyphs"])
+        if r.get("block_faces"):
+            ep_block_faces[(_sp, int(r["episode_index"]))] = dict(r["block_faces"])
         if r.get("block_randomization"):
             # {block: {color, hsv, rgb, token}} -> {block: color}, the shape rewrite_tokens wants.
             # The record is keyed by GOAL TOKEN; rewrite_tokens wants {original: colour}, so
@@ -1486,15 +1559,8 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
             for e, (s, n, n_rendered) in spans.items():
                 ep_loc.setdefault(e, (pi, s, n, n_rendered))
 
-        # cam_delta's per_ep is keyed by RENDER UID (the unit's global index), but the output
-        # episode_index read below is the POST-REORDER RANK within this split: finalize() sorts
-        # each split back into uid order and renumbers 0..k-1. Those agree only when the split's
-        # uids are contiguous from zero -- i.e. a single split. With blocks_success AND
-        # blocks_failure present the success uids are a sparse subset ({0,2,3,5} -> ranks
-        # {0,1,2,3}), so looking up by rank returns ANOTHER episode's camera delta rather than
-        # None, and observation.camera_pose silently describes a camera that never rendered that
-        # frame. sorted(values)[rank] inverts the renumbering. Empty => identity, so any caller
-        # that does not pass uid_of_out keeps today's behaviour.
+        # cam_delta is keyed by render uid, the output episode_index by post-reorder rank; they
+        # differ whenever both splits render (a split's uids are then a sparse subset)
         _rank_to_uid = sorted((uid_of_out or {}).get(split, {}).values())
 
         for pfile in sorted((Path(out_dir) / split / "data").glob("chunk-*/file-*.parquet")):
@@ -1524,13 +1590,13 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
             keep = [c for c in src_schema.names
                     if c in out_names
                     and (c in OWNED or c.startswith("observation.camera_intrinsics."))]
-            # Camera columns the SOURCE does not carry but THIS render can supply. An execution
-            # that recorded no cameras has none at all in its parquet -- and since the output
-            # is rebuilt from src_schema.names below, the render's own were dropped too. The
+            # Camera columns the SOURCE does not carry but THIS render can supply. A --no-video
+            # execution spawns no cameras, so its parquet has none at all -- and since the output
+            # is rebuilt from src_schema.names below, the re-render's own were dropped too. The
             # merged dataset then holds no record of the camera that made its pixels, and
             # annotate_target_xy silently projects goal.position through a nominal camera
             # (fx 527.36 against a real ~394, plus one fixed pose) instead of the real one.
-            #   intrinsics <- the render's own recorder: DR sets FOV through the camera API, so
+            #   intrinsics <- the re-render's own recorder: DR sets FOV through the camera API, so
             #                 cam.data.intrinsic_matrices does track it.
             #   pose       <- the SceneConfig base composed with this episode's DR delta. NOT the
             #                 recorder's pose: that reads cam.data.pos_w, a Fabric view that never
@@ -1541,8 +1607,8 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
                                 if c.startswith("observation.camera_intrinsics.")
                                 and c not in src_schema.names)
             _pose_cams = set(scene_bases or {})
-            # Link-mounted cams have no scene base; their pose comes from the recorded mount
-            # link instead, so only take one when the source carries that link's poses.
+            # link-mounted cams have no scene base: their per-frame pose is rebuilt from the
+            # recorded mount link, so take one only when the source carries that link's poses
             _link_rows_for = {}
             for _cam, (_link, _op, _oq) in (link_mounts or {}).items():
                 if f"observation.camera_pose.camera:{_cam}" in src_schema.names:
@@ -1614,7 +1680,7 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
                             ep_task_idx.setdefault(split, {})[int(oidx)] = out_idx
                             col = pa.array(out_idx, type=src_schema.field(c).type)
                         if task_letters and c == "pddl_goal" and ep_glyphs.get((split, int(oidx))):
-                            # Rewrite the SOURCE goal -- the recorder's is empty in a render,
+                            # Rewrite the SOURCE goal -- the recorder's is empty in a re-render,
                             # which is why owning this column produced an all-null one -- so the
                             # symbolic task names the glyphs actually rendered.
                             from toyblocks.domain_randomization.glyphs import rewrite_tokens
@@ -1638,7 +1704,7 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
                     if task_letters:
                         # glyph_map cannot survive by being OWNED: this loop iterates
                         # src_schema.names, so when the source lacks the column it must be added
-                        # the way camera columns a camera-less source lacks are added.
+                        # the way camera columns a --no-video source lacks are added.
                         from toyblocks.domain_randomization.glyphs import glyph_map_json
                         _gm = ep_glyphs.get((split, int(oidx))) or {}
                         _gcol = pa.chunked_array(
@@ -1649,7 +1715,7 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
                             # copied it. Appending a second produced a parquet with a duplicate
                             # field name that pyarrow refuses to open at all:
                             #   ArrowInvalid: Multiple matches for FieldRef.Name(glyph_map)
-                            # Reproduced 2026-10-13 rendering oct06_stack3 (source HAS the
+                            # Reproduced 2026-10-13 re-rendering oct06_stack3 (source HAS the
                             # column) where sep13_play_rr (source lacks it) was unaffected -- so
                             # this only bites on sources newer than that recorder change.
                             # This episode's map is the live one; the source's is stale.
@@ -1658,7 +1724,7 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
                             cols.append(_gcol)
                             names.append("glyph_map")
                         added.add("glyph_map")
-                    if task_letters or block_colors:
+                    if task_letters or block_colors or block_faces:
                         # ONE map for both families, keyed by the rewritten pddl name. Add-or-
                         # REPLACE from the outset: a source recorded by a current recorder already
                         # declares this column, and appending a second field makes the parquet
@@ -1669,7 +1735,8 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
                         _vm = block_variable_map_json(
                             ep_glyphs.get((split, int(oidx))) or None,
                             ep_block_colors.get((split, int(oidx))) or None,
-                            _bc_palette)
+                            _bc_palette,
+                            ep_block_faces.get((split, int(oidx))) or None)
                         _vcol = pa.chunked_array([pa.array([_vm if _vm != "{}" else ""] * n,
                                                            type=pa.string())])
                         if "block_variable_map" in names:
@@ -1740,6 +1807,50 @@ def _patch_data_from_source(out_dir, job, episode_records, cam_delta=None, verbo
             _passthrough_task_table(job, src_by_split, verbose)
 
 
+def check_source_task_tables(sources: List[str]) -> None:
+    """Fail before rendering when the task table of a source being rendered cannot be read:
+    passthrough copies it into the output, so an unreadable one would ship as a "complete" problem
+    whose tasks.parquet does not open (the merge is the first thing that notices)."""
+    import pyarrow.parquet as pq
+    for src_ds in sources:
+        path = os.path.join(src_ds, "meta", "tasks.parquet")
+        if not os.path.exists(path):
+            continue
+        try:
+            pq.read_table(path)
+        except Exception as e:
+            raise ValueError(f"source task table {path} is unreadable: "
+                             f"{type(e).__name__}: {e}") from e
+
+
+def _carry_source_provenance(src_ds: str, dst_meta: str) -> None:
+    """Fold the source's provenance.json into the render's: its file checksums and recording
+    sources describe the meta/extra copied alongside, but 'git' stays the render's commit (merge
+    stamps it on the merged dataset); the source's git moves under 'source'."""
+    import json
+
+    src_prov = os.path.join(src_ds, "meta", "provenance.json")
+    dst_prov = os.path.join(dst_meta, "provenance.json")
+    if not os.path.exists(src_prov):
+        return
+    try:
+        with open(src_prov) as fh:
+            src: Dict[str, Any] = json.load(fh)
+        own: Dict[str, Any] = {}
+        if os.path.exists(dst_prov):
+            with open(dst_prov) as fh:
+                own = json.load(fh)
+    except ValueError as e:
+        print(f"[render] WARNING source provenance not carried from {src_prov}: {e}")
+        return
+    source = {k: v for k, v in src.items() if k not in ("files", "recording_provenance_sources")}
+    merged = {**src, "git": own.get("git", {}), "source": {"dataset": str(src_ds), **source}}
+    tmp = dst_prov + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(merged, fh, indent=2)
+    os.replace(tmp, dst_prov)
+
+
 def _passthrough_task_table(job, src_by_split, verbose=True):
     """Carry the SOURCE's task table across with the task_index column.
 
@@ -1767,14 +1878,12 @@ def _passthrough_task_table(job, src_by_split, verbose=True):
             continue
         try:
             shutil.copyfile(src_tasks, dst_tasks)
-            # The render writes a new dataset, so carry the source's task definition
-            # (meta/extra) and its checksums forward rather than leaving them behind.
+            # the render writes a new dataset: carry the source's task definition (meta/extra)
+            # and its checksums (provenance.json) forward
             src_extra = os.path.join(src_ds, "meta", "extra")
             if os.path.isdir(src_extra):
                 shutil.copytree(src_extra, os.path.join(dst_meta, "extra"), dirs_exist_ok=True)
-            src_prov = os.path.join(src_ds, "meta", "provenance.json")
-            if os.path.exists(src_prov):
-                shutil.copyfile(src_prov, os.path.join(dst_meta, "provenance.json"))
+            _carry_source_provenance(src_ds, dst_meta)
             n_tasks = None
             src_info = os.path.join(src_ds, "meta", "info.json")
             if os.path.exists(src_info):
@@ -1822,17 +1931,18 @@ def _scene_static_bases(static_cams, cam_base_pose, sim):
     try:
         import torch
         from toyblocks.utils.tf import world_pose_to_local
-        from isaaclab.utils.math import convert_camera_frame_orientation_convention
+        from toyblocks.vecgen.math import pose_from_sim
     except Exception:                                    # noqa: BLE001
         return {}
     scene = getattr(sim, "scene", None)
     arts = getattr(scene, "articulations", None) or {}
     rob = arts.get("robot") or next(iter(arts.values()), None)
-    root = getattr(getattr(rob, "data", None), "root_state_w", None)
+    root = getattr(getattr(rob, "data", None), "root_pose_w", None)
     origins = getattr(scene, "env_origins", None)
     if root is None or origins is None:
         return {}
-    base = root[:1, :7].detach().cpu().numpy().astype(np.float32).copy()
+    # isaac 6 sim poses are xyzw; the column (and world_pose_to_local) is wxyz
+    base = pose_from_sim(root.torch[:1]).detach().cpu().numpy().astype(np.float32).copy()
     base_w = base.copy()
     base[:, :3] -= origins[:1].detach().cpu().numpy().astype(np.float32)   # robot base in env frame
     out = {}
@@ -1840,9 +1950,10 @@ def _scene_static_bases(static_cams, cam_base_pose, sim):
         off = getattr(getattr(c, "cfg", None), "offset", None)
         if off is None:
             continue
-        q = torch.tensor([list(off.rot)], dtype=torch.float32)
-        q_world = convert_camera_frame_orientation_convention(
-            q, origin=getattr(off, "convention", "ros") or "ros", target="world")
+        r = list(off.rot)
+        q = torch.tensor([[r[3], r[0], r[1], r[2]]], dtype=torch.float32)
+        q_world = _cam_conv_wxyz(q, origin=getattr(off, "convention", "ros") or "ros",
+                                 target="world")
         pe = np.concatenate([np.asarray([off.pos], dtype=np.float32),
                              q_world.detach().cpu().numpy().astype(np.float32)], axis=-1)
         name = k.split(":")[-1]
@@ -1850,7 +1961,8 @@ def _scene_static_bases(static_cams, cam_base_pose, sim):
         bp = (cam_base_pose or {}).get(k)
         if bp is not None:
             pw = np.concatenate([bp[0][:1].detach().cpu().numpy().astype(np.float32),
-                                 bp[1][:1].detach().cpu().numpy().astype(np.float32)], axis=-1)
+                                 bp[1][:1, [3, 0, 1, 2]].detach().cpu().numpy().astype(np.float32)],
+                                axis=-1)
             live = world_pose_to_local(pw, base_w[:, :3], base_w[:, 3:7]).reshape(7)
             if float(np.abs(live[:3] - out[name][:3]).max()) > 0.01:
                 print(f"[render] WARNING: {k} live pos_w gives base-frame position "
@@ -1860,49 +1972,47 @@ def _scene_static_bases(static_cams, cam_base_pose, sim):
     return out
 
 
-def _link_cam_mounts(link_cams):
-    """{camera name: (mount link, offset pos, offset rot in the world camera convention)}.
+def _link_cam_mounts(link_cams: Dict[str, Any]) -> Dict[str, Tuple[str, np.ndarray, np.ndarray]]:
+    """{camera name: (mount link, offset pos, offset rot wxyz in the world camera convention)}.
 
-    A link-mounted camera hangs off a robot link named by ``cfg.prim_path``, at the fixed
-    transform in ``cfg.offset``. The offset is constant; only the link moves, so its pose can
-    be rebuilt per frame from the recorded link pose (see ``_link_cam_base_rows``).
+    A link-mounted camera hangs off the robot link that is the parent of ``cfg.prim_path``, at the
+    fixed ``cfg.offset``; only the link moves, so its pose can be rebuilt per frame from the
+    recorded link pose (see ``_link_cam_base_rows``).
     """
     try:
         import torch
-        from isaaclab.utils.math import convert_camera_frame_orientation_convention
     except Exception:                                    # noqa: BLE001
         return {}
-    out = {}
+    out: Dict[str, Tuple[str, np.ndarray, np.ndarray]] = {}
     for k, c in (link_cams or {}).items():
         cfg = getattr(c, "cfg", None)
         off = getattr(cfg, "offset", None)
         prim = getattr(cfg, "prim_path", "") or ""
-        if off is None or "/" not in prim:
+        if off is None or prim.count("/") < 2:
             continue
         # ".../Robot/panda/robotiq_arg2f_base_link/GripperCamera" -> the link is the parent
-        link = prim.rstrip("/").rsplit("/", 2)[-2] if prim.count("/") >= 2 else None
+        link = prim.rstrip("/").rsplit("/", 2)[-2]
         if not link:
             continue
-        conv = getattr(off, "convention", "ros") or "ros"
-        q = torch.tensor([list(off.rot)], dtype=torch.float32)
-        q_world = convert_camera_frame_orientation_convention(q, origin=conv, target="world")
+        r = list(off.rot)                                # isaac 6 cfg is xyzw
+        q = torch.tensor([[r[3], r[0], r[1], r[2]]], dtype=torch.float32)
+        q_world = _cam_conv_wxyz(q, origin=getattr(off, "convention", "ros") or "ros",
+                                 target="world")
         out[k.split(":")[-1]] = (link,
                                  np.asarray(off.pos, dtype=np.float64),
                                  q_world.detach().cpu().numpy().astype(np.float64).reshape(4))
     return out
 
 
-def _link_cam_base_rows(link_rows, off_pos, off_rot_world):
-    """(T,7) base-relative camera pose from the mount link's (T,7) base-relative pose.
-
-    ``robot.poses.<link>`` and the camera-pose column are both in the robot-base frame, so
-    this composes the fixed mount offset onto the link pose directly.
-    """
+def _link_cam_base_rows(link_rows: np.ndarray, off_pos: np.ndarray,
+                        off_rot_world: np.ndarray) -> np.ndarray:
+    """(T,7) base-frame camera pose from the mount link's (T,7) base-frame pose (xyz + wxyz)."""
     lp = np.asarray(link_rows[:, :3], dtype=np.float64)
     lq = torch.as_tensor(np.asarray(link_rows[:, 3:7], dtype=np.float64))
-    dp = torch.as_tensor(off_pos).unsqueeze(0).expand(lq.shape[0], 3)
+    dp = torch.as_tensor(np.asarray(off_pos, dtype=np.float64)).unsqueeze(0).expand(lq.shape[0], 3)
     pos = lp + _quat_rotate_wxyz(lq, dp).numpy()
-    quat = _quat_mul(lq, torch.as_tensor([off_rot_world]).expand_as(lq)).numpy()
+    qo = torch.as_tensor(np.asarray(off_rot_world, dtype=np.float64)).reshape(1, 4)
+    quat = _quat_mul(lq, qo.expand_as(lq)).numpy()
     return np.concatenate([pos, quat], axis=1).astype(np.float32)
 
 
@@ -1926,19 +2036,18 @@ def _patched_cam_pose(src_rows, col, oidx, cam_delta, arrow_type, scene_base=Non
     spec = cam_delta.get(cam_key) or next(
         (v for k, v in cam_delta.items() if k.split(":")[-1] == cam_key), None)
     d = spec["per_ep"].get(oidx) if spec else None
-    # n_rows is passed explicitly when the SOURCE has no such column to measure -- the
-    # camera-less-source case, where this function synthesizes the column outright rather than
-    # patching one.
+    # n_rows is passed explicitly when the SOURCE has no such column to measure -- the --no-video
+    # case, where this function synthesizes the column outright rather than patching one.
     if n_rows is None:
         n_rows = len(src_rows.column(col))
     if base_rows is not None:
-        # Link-mounted camera: one base pose per frame. The delta applied below is still the
-        # per-episode mount jitter.
+        # link-mounted camera: one base pose per frame; the delta below is still per episode
         pose = np.asarray(base_rows, dtype=np.float32).reshape(-1, 7)
         if d is None:
             return pa.array(list(pose), type=arrow_type)
     elif scene_base is not None:
-        # Static camera: one pose for the whole episode.
+        # Constant for the episode: a STATIC camera does not move, and DR is a fixed per-episode
+        # mount delta -- exactly the invariant the source-based path already relies on.
         pose = np.repeat(np.asarray(scene_base, dtype=np.float32).reshape(1, 7), n_rows, axis=0)
         if d is None:
             return pa.array(list(pose), type=arrow_type)
@@ -1962,15 +2071,15 @@ def _verify_problem_outputs(out_dir, job, episode_records):
     Returns (fatal, holes). The split matters, because the two call for opposite remedies:
 
       fatal -> completed=false: the problem produced NOTHING (no data/*.parquet, or no videos/
-               dir at all). There is nothing to patch onto, so it must be rendered.
+               dir at all). There is nothing to patch onto, so it must be re-rendered.
       holes -> completed=true + status=incomplete_videos: output landed but some (episode, feature)
                videos are absent. ANY shortfall is a hole, however large: the completion phase
-               renders exactly the listed episodes, so there is never a reason to spend 45
-               minutes rendering 256 good episodes for the sake of the bad ones.
+               re-renders exactly the listed episodes, so there is never a reason to spend 45
+               minutes re-rendering 256 good episodes for the sake of the bad ones.
 
     Video file index == the split's episode index (episodes_for_split renumbers records 0..k-1 in
     render order, and the recorder writes file-NNN at that index), so a missing index names the
-    episode to render directly.
+    episode to re-render directly.
     """
     fatal: List[str] = []
     holes: List[Dict[str, Any]] = []
@@ -1985,6 +2094,15 @@ def _verify_problem_outputs(out_dir, job, episode_records):
         data = root / "data"
         if not data.exists() or not any(data.rglob("*.parquet")):
             fatal.append(f"{split}: no data/*.parquet for {n_eps} recorded episode(s)")
+        try:
+            saved = json.loads((root / "meta" / "info.json").read_text()).get("total_episodes")
+        except (OSError, ValueError):
+            saved = None
+        if not isinstance(saved, int):
+            fatal.append(f"{split}: no readable meta/info.json for {n_eps} recorded episode(s)")
+        elif saved < n_eps:
+            # a lost episode renumbers the rest: its "hole" would be patched onto the wrong one
+            fatal.append(f"{split}: {saved} of {n_eps} recorded episode(s) saved")
         vdir = root / "videos"
         if not vdir.exists():
             fatal.append(f"{split}: no videos/ dir for {n_eps} recorded episode(s)")
@@ -2007,20 +2125,31 @@ def _read_video_defects(out_dir):
     """Defect rows the encoder appended for this problem, if any.
 
     Written by the encoder process (which is the only thing that knows a publish failed) rather
-    than inferred later: reconstructing the list afterwards means listing ~115k files.
+    than inferred later: reconstructing the list from network storage afterwards means listing ~115k objects.
     """
     path = os.path.join(out_dir, "_video_defects.jsonl")
     rows = []
     try:
-        with open(path) as fh:
-            for ln in fh:
-                ln = ln.strip()
-                if ln:
-                    rows.append(json.loads(ln))
+        with open(path, errors="replace") as fh:
+            lines = fh.readlines()
     except FileNotFoundError:
         return []
     except Exception as e:
         print(f"[render] WARNING could not read {path}: {type(e).__name__}: {e}")
+        return rows
+    for ln in lines:
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            rows.append(json.loads(ln))
+        except ValueError:
+            # a torn append (the I/O fault that lost an episode can tear the row before it): keep
+            # reading, and never lose the one marker that says rows are missing
+            print(f"[render] WARNING unreadable line in {path}: {ln[:120]!r}")
+            if EPISODE_NOT_SAVED in ln:
+                rows.append({"episode": -1, "feature": "(dataset)",
+                             "why": f"{EPISODE_NOT_SAVED} (torn defect line)"})
     return rows
 
 
@@ -2038,7 +2167,7 @@ def _has_partial_output(out_dir: str) -> bool:
 
     Distinguishes an interrupted problem (started, videos/parquet on disk, but
     render_params.completed != true) from one that was never started. Used by
-    --resume to know it must clear stale partial data before rendering.
+    --resume to know it must clear stale partial data before re-rendering.
     """
     if not os.path.isdir(out_dir):
         return False
@@ -2072,7 +2201,7 @@ def _count_output_episodes(out_dir: str) -> int:
 
 
 def _clean_incomplete_output(out_dir: str) -> None:
-    """Remove a partial (never-finalized) problem output so it renders cleanly.
+    """Remove a partial (never-finalized) problem output so it re-renders cleanly.
 
     Safe because the caller only invokes this when the problem is NOT completed;
     every byte here is going to be regenerated. Also clears the recorder's
@@ -2081,6 +2210,58 @@ def _clean_incomplete_output(out_dir: str) -> None:
         shutil.rmtree(out_dir, ignore_errors=True)
     except Exception as e:
         print(f"[render] WARNING could not clean {out_dir}: {e}")
+
+
+def _cap_group_members(jobs: List[Dict[str, Any]], max_episodes: Optional[int]) -> List[Dict[str, Any]]:
+    """--max_episodes for --split_groups member jobs: the GROUP split's first N episodes.
+
+    An ungrouped source is capped inside load_episodes at its first N episodes per split. A member
+    job carries a filter of its own episodes, which replay_job applies instead of the cap, so every
+    member rendered all of its episodes. Narrow each member to the group split's first N indices
+    and drop members left with none, so both layouts render the same N episodes.
+    """
+    if not max_episodes:
+        return jobs
+    pooled: Dict[Any, List[int]] = {}
+    for j in jobs:
+        if j.get("member"):
+            for sp, eps in j["member_episodes"].items():
+                pooled.setdefault((j["group"], sp), []).extend(eps)
+    first = {k: set(sorted(v)[:max_episodes]) for k, v in pooled.items()}
+    out = []
+    for j in jobs:
+        if j.get("member"):
+            j = dict(j, member_episodes={sp: [e for e in eps if e in first[(j["group"], sp)]]
+                                         for sp, eps in j["member_episodes"].items()})
+            if not any(j["member_episodes"].values()):
+                continue
+        out.append(j)
+    return out
+
+
+def _rescale_recorded_K(episodes: List[Dict[str, Any]], widths: Dict[str, int],
+                        min_change: float = 0.0) -> List[str]:
+    """Rescale each episode's recorded intrinsics to the width its camera renders at now.
+
+    The source's camera_intrinsics are at the source's image size. When that differs from the
+    live camera (--render_scale, or a source that was itself rendered scaled), _override_cameras
+    and --camera_base data would apply them as-is and change the view (gripper 88 -> 142 deg at
+    3x). Isaac records cx = width/2 exactly, so width/(2*cx) is the factor. Factors within
+    ``min_change`` of 1 are left alone, so a calibrated cx a little off-centre is not touched.
+    Returns the camera keys rescaled.
+    """
+    done = set()
+    for e in episodes:
+        for k, K in list((e.get("cam_K") or {}).items()):
+            K = np.asarray(K, dtype=np.float32)
+            w = widths.get(k)
+            if not w or K.ndim != 2 or K.shape[1] != 9 or not len(K) or float(K[0, 2]) <= 0:
+                continue
+            f = w / (2.0 * float(K[0, 2]))
+            if abs(f - 1.0) > max(min_change, 1e-6):
+                e["cam_K"][k] = K * np.array([f, 1, f, 1, f, f, 1, 1, 1], dtype=np.float32)
+                done.add(k)
+    return sorted(done)
 
 
 def _count_source_episodes(dataset_path, max_episodes: Optional[int]) -> int:
@@ -2143,7 +2324,7 @@ def _enum_counts_from_cache(src: str):
 
 
 # Set from --episodes_file in main(): dict[(problem_name, split_str)] -> set(episode_index). When
-# not None, replay_job renders ONLY the listed episodes (targeted render for patching a subset).
+# not None, replay_job renders ONLY the listed episodes (targeted re-render for patching a subset).
 _EPISODE_FILTER = None
 
 # True only on the --episode_offset path, where jobs are PRUNED to the problems the slice touches.
@@ -2189,9 +2370,9 @@ def _load_episode_filter(path: Optional[str]):
             ms = re.search(r"(blocks_success|blocks_failure)", ln)
             split = ms.group(1) if ms else "blocks_success"
             # An episode lives at chunk-{ep//1000}/file-{ep%1000}.mp4, so the chunk is part of the
-            # index (base = chunk*1000). Reading only file-NNN made chunk-001/file-003 mean
-            # episode 3 instead of 1003, so on any split with 1000+ episodes a video-key list
-            # patched the WRONG episodes. Silently, too: the
+            # index -- completion.scan_missing_videos decodes it the same way (base = chunk*1000). Reading only
+            # file-NNN made chunk-001/file-003 mean episode 3 instead of 1003, so on any split with
+            # 1000+ episodes a video-key list patched the WRONG episodes. Silently, too: the
             # empty-fragment guard is deliberately off for --episodes_file, where a problem
             # legitimately renders nothing.
             mc = re.search(r"chunk-(\d+)[/\\]", ln)
@@ -2203,15 +2384,15 @@ def _load_episode_filter(path: Optional[str]):
 # How often replay_job speaks from INSIDE a wave, and how finely. The wave rollout is the whole
 # silent window of a render: a 32-env wave of 2500-frame episodes sits in it 60+ min, and the next
 # print is the wave-boundary [progress] line. Every render watchdog keys on OUTPUT, so that one
-# silence looks like a hang to any output-keyed watchdog (run_local_render.py --stall_timeout,
-# fast_patch.py --stall_timeout): a HEALTHY 18-episode batch once took 60.5 min, past an
-# hour-long stall timeout, and was killed for rendering slowly rather than for being stuck.
+# silence trips them (fast_patch.py's --stall_timeout among them). Measured 2026-10-09 on
+# oct09_stack2_rg855: a HEALTHY 18-episode batch took 60.5 min -- 30s past a 3600s stall
+# timeout -- and 12 jobs were killed for rendering slowly rather than for being stuck.
 #
 # BOTH gates are required; they guard opposite mistakes. The seconds gate keeps the line rare
-# (log volume). The frames gate keeps the stall timeout able to do its job: a render parked on
+# (log volume). The frames gate keeps an idle watchdog able to do its job: a render parked on
 # encoder backpressure blocks per FRAME, so it advances none, stays silent, and is still
-# correctly reaped as a corpse. A wall-clock-only heartbeat would instead make any render that
-# merely creeps forward immortal.
+# correctly reaped as a corpse. A
+# wall-clock-only heartbeat would instead make any render that merely creeps forward immortal.
 def sort_units_into_waves(units: List[Dict[str, Any]], num_envs: int,
                           block_waves: int) -> List[List[Dict[str, Any]]]:
     """Waves of `num_envs` units, longest episodes first within each block of `block_waves` waves.
@@ -2377,8 +2558,10 @@ def reorder_split_episodes(split_dir: Path, new_of_old: Dict[int, int]) -> None:
         tmp.rename(root)
         shutil.rmtree(old, ignore_errors=True)
 
-    # videos: two-phase rename so no target overwrites a file not yet moved
-    for vdir in sorted(p for p in (split_dir / "videos").iterdir() if p.is_dir()):
+    # videos: two-phase rename so no target overwrites a file not yet moved. no videos/ at all
+    # when every video failed to publish (e.g. disk full); the defect bookkeeping reports that
+    vroot = split_dir / "videos"
+    for vdir in sorted(p for p in vroot.iterdir() if p.is_dir()) if vroot.is_dir() else []:
         moves = []
         for o, nw in new_of_old.items():
             src = vdir / f"chunk-{o // 1000:03d}" / f"file-{o % 1000:03d}.mp4"
@@ -2401,8 +2584,7 @@ class WavePoses:
     """
 
     def __init__(self, sim, wave: List[Dict[str, Any]], max_t: int, device) -> None:
-        from isaaclab.assets import RigidObject
-        from isaaclab.utils.math import quat_apply, quat_mul
+        from toyblocks.vecgen.math import pose_to_sim, quat_apply, quat_mul
 
         self.n = len(wave)
         self.device = device
@@ -2431,7 +2613,8 @@ class WavePoses:
             if name not in sim.scene.keys():
                 continue
             obj = sim.scene[name]
-            if not isinstance(obj, RigidObject):
+            # Isaac Lab 3 RigidObject is a factory: backend objects are not its instances
+            if not hasattr(obj, "write_root_pose_to_sim"):
                 self.fallback.append(name)
                 continue
             has = [i for i in range(self.n) if name in wave[i]["objects"]]
@@ -2441,6 +2624,7 @@ class WavePoses:
             quat = quat_mul(b[..., 3:].reshape(-1, 4), local[..., 3:].reshape(-1, 4))
             world = torch.cat([pos.reshape(max_t, len(has), 3) + b[..., :3],
                                quat.reshape(max_t, len(has), 4)], dim=-1)
+            world = pose_to_sim(world)       # dataset and base poses are wxyz, the sim takes xyzw
             self.objects.append((obj, world, {i: k for k, i in enumerate(has)}))
 
     def zero_velocities(self) -> None:
@@ -2576,6 +2760,7 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
     # Source parquet skipped as unreadable across every split of this problem. Decides, below,
     # whether "no episodes" means a dead source (skip) or a broken enumeration (fail loudly).
     _skipped_parquet: List[Path] = []
+    _rendered_sources: List[str] = []
     _sort_block = max(0, int(getattr(args_cli, "wave_sort_block", 0) or 0))
     for _si, (ds_path, succ) in enumerate(job["sources"]):
         _cap = _caps[_si]
@@ -2620,7 +2805,19 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
                 eps = [e for e in eps if int(e["episode_index"]) in want]
                 print(f"[render]   episode-filter {Path(out_dir).name}/{split}: {n0} -> {len(eps)} kept")
         print(f"[render]   {ds_path} -> {len(eps)} episode(s)")
+        if any(e["_render"] for e in eps):
+            _rendered_sources.append(ds_path)
         episodes.extend(eps)
+    if args_cli.passthrough_source_columns:
+        check_source_task_tables(_rendered_sources)
+    # Under --render_scale every size change is real. Otherwise only a clear one (a source that
+    # was itself rendered scaled), past the 20% recorded_K treats as a different image.
+    _rk = _rescale_recorded_K(episodes, {
+        k: int(s.cfg.width) for k, s in sim.scene.sensors.items()
+        if k.startswith("camera:") and getattr(getattr(s, "cfg", None), "width", None)},
+        min_change=0.0 if getattr(args_cli, "render_scale", None) else 0.2)
+    if _rk:
+        print(f"[render] recorded intrinsics of {_rk} rescaled to the render size")
     if not episodes or not any(e.get("_render") for e in episodes):
         if _skipped_parquet:
             # A problem whose every parquet is corrupt legitimately has nothing to render. Raising
@@ -2632,14 +2829,14 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
                        f"({len(_skipped_parquet)} file(s), e.g. {_skipped_parquet[0].name})")
             print(f"[render] {Path(out_dir).name}: nothing renderable -- {_reason}. "
                   f"Skipping this problem; NOT a fragment error.", flush=True)
-            # Mark it FINISHED. A render counts as done only when every problem carries
-            # render_params.completed=true (completion.problem_complete). Returning without one
-            # left the problem looking unfinished forever: every retry skipped it just as fast,
-            # completion never ran, and the merge never happened.
+            # Mark it FINISHED. Completion (completion.problem_complete and the merge gate) needs
+            # every problem to carry render_params.completed=true; returning without one left the
+            # problem looking never-run, so the merge never happened.
             # There is nothing to render here ever, so "completed" is the truthful terminal state;
             # empty_reason records why it is empty.
-            _write_render_params(out_dir, job, flags, 0, False, {}, [], completed=True,
-                                 total_episodes=0, empty_reason=_reason)
+            if not args_cli.first_frame_only:      # a preview marks nothing complete
+                _write_render_params(out_dir, job, flags, 0, False, {}, [], completed=True,
+                                     total_episodes=0, empty_reason=_reason)
             return
         if _FRAGMENT_PRUNED:
             raise SystemExit(
@@ -2674,9 +2871,10 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
     if _size_status == "bad_size":
         # Permanent: finalize it empty, as an all-unreadable source is, so the item is acked
         # instead of being redelivered into the dead-letter queue.
-        _write_render_params(out_dir, job, flags, 0, False, {}, [], completed=True,
-                             total_episodes=0,
-                             empty_reason="recorded block size not in the problem's size table")
+        if not args_cli.first_frame_only:          # a preview marks nothing complete
+            _write_render_params(out_dir, job, flags, 0, False, {}, [], completed=True,
+                                 total_episodes=0,
+                                 empty_reason="recorded block size not in the problem's size table")
         return
     if _size_status == "error":
         return
@@ -2705,19 +2903,19 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
     # --- DR yaml interpreter (seed hub + prim setup + per-episode sampling) -> shared package.
     #     replay_job re-binds the returned locals so the render loop below is byte-identical.
     # --camera_base data re-bases the cameras onto the SOURCE's recorded extrinsics. An execution
-    # that recorded no cameras has no observation.camera_pose.* in its parquet
+    # that ran --no-video spawned no cameras at all, so its parquet has no observation.camera_pose.*
     # and there is nothing to re-base onto -- the DR delta would be composed onto nothing and the
     # written column would describe a camera that never rendered. Fall back to the SceneConfig base,
     # which is what the renderer is actually placed from, and say so instead of failing silently.
-    # Re-derived per job from the originally requested value, so one camera-less source cannot
-    # pin every later problem in a multi-problem run onto 'scene'.
+    # Re-derived per job from the originally requested value, so one --no-video source cannot pin
+    # every later problem in a multi-problem run onto 'scene'.
     _cb_requested = getattr(args_cli, "_camera_base_requested", args_cli.camera_base)
     args_cli._camera_base_requested = _cb_requested
     _src_has_cam_pose = any(e.get("cam_pose") for e in episodes)
     if _cb_requested == "data" and not _src_has_cam_pose:
         print("[render] WARNING: --camera_base data IGNORED for this problem -- the source "
-              "dataset carries no observation.camera_pose.* columns (its execution recorded no "
-              "cameras). Falling back to --camera_base scene: camera columns "
+              "dataset carries no observation.camera_pose.* columns (its execution ran --no-video, "
+              "so no cameras were spawned). Falling back to --camera_base scene: camera columns "
               "are written from the SceneConfig base the renderer uses, composed with this run's "
               "per-episode DR.", flush=True)
         args_cli.camera_base = "scene"
@@ -2812,14 +3010,18 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
     # Stale PARTIAL output is garbage by definition (never finalized, every byte about to be
     # regenerated), and leaving it would let the recorder append to a half-written dataset. --resume
     # already clears it during job selection; do it here too so a run WITHOUT --resume behaves
-    # identically. A FINALIZED dir is left alone -- rendering over it is the caller's business,
+    # identically. A FINALIZED dir is left alone -- re-rendering over it is the caller's business,
     # and deleting a complete dataset is not this function's decision to make.
-    if _has_partial_output(out_dir):
+    if _has_partial_output(out_dir) and not args_cli.first_frame_only:   # a preview writes none
         print(f"[render] clearing partial (never finalized) output in "
-              f"{Path(out_dir).name} before rendering", flush=True)
+              f"{Path(out_dir).name} before re-rendering", flush=True)
         _clean_incomplete_output(out_dir)
     os.makedirs(out_dir, exist_ok=True)
-    recorder = IsaacDataRecorderLeRobot(
+    if args_cli.first_frame_only:
+        _first_frames.reset(out_dir)
+    _recorder_cls = (_first_frames.NullRecorder if args_cli.first_frame_only
+                     else IsaacDataRecorderLeRobot)
+    recorder = _recorder_cls(
         sim.scene, data_dir=out_dir, dataset_name="blocks",
         num_envs=NE, record_every_n_steps=1, fps=src_fps, robotiq=True,
         # --depth_format rg8 selects the RG8 packing; 12bit keeps the native gray12le codec.
@@ -2934,6 +3136,10 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
         # changes which repo has to be new enough.
         _wave_glyphs = (_dr_interp.sample_wave_task_letters(_ir, wave)
                         if getattr(_ir, "task_letters", False) else {})
+        # Faces show each block's letter as just drawn, so they sample after it, and before the
+        # record loop for the same reason: the record and the pixels must be one draw.
+        _wave_faces = (_dr_interp.sample_wave_block_faces(_ir, wave)
+                       if getattr(_ir, "block_faces", False) else {})
 
         # Envs this wave will actually render, in the order apply_wave_cameras sees them at
         # t == 0 -- the first of them is the one whose FOV the tiled renderer uses for all.
@@ -2993,6 +3199,11 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
                 # recorder rewrites pddl_goal + task through the same map at frame-build time.
                 rec["glyphs"] = dict(_gm)
                 recorder.set_glyph_map(_gm, env_idx=i)
+            if getattr(_ir, "block_faces", False):
+                _fm = _wave_faces.get(i) or {}
+                if _fm:
+                    rec["block_faces"] = _fm
+                recorder.set_face_map(_fm, env_idx=i)      # every episode, so none carries over
             # Cuboid colours. Recorded from APPLIED, not sampled: apply_wave ran before the frame
             # loop and dropped any block whose shader it could not find, so this says what the
             # camera saw rather than what we intended.
@@ -3021,18 +3232,9 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
                 # exactly instead of approximately.
                 rec["camera_offsets"] = {ck: dict(off) for ck, off in offs.items()}
             elif flags.get("cameras"):
-                # What was APPLIED, not what was asked for -- and in the same schema the
-                # randomize branch above writes, which is what every consumer expects
-                # (render_from_params.py: "the ABSOLUTE pose/FOV the camera was actually"
-                # rendered with; also repair_scene_vfov.py, render_replay.py).
-                #
-                # This used to copy flags["cameras"] verbatim. That is the REQUEST: it claimed a
-                # gripper_camera pose the renderer had silently dropped (fixed 2026-11-03, see
-                # dr/build.apply_camera_flag_overrides), and it listed left_camera, which
-                # --skip_cameras meant was never rendered at all. initial["cameras"] is read back
-                # from the built scene, so it carries only cameras that exist and only values
-                # that took effect. The request is still recoverable: render_params["flags"]
-                # records the whole resolved yaml, cameras section included.
+                # what was applied, in the randomize branch's schema: flags["cameras"] is the
+                # request, which can name a skipped camera or an override the build dropped
+                # (render_params["flags"] still records it)
                 rec["cameras"] = {ck: dict(v) for ck, v in (initial.get("cameras") or {}).items()}
             if wave_light is not None:
                 rec["lighting_intensity"] = wave_light
@@ -3076,9 +3278,9 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
                 break
             # Speak from inside the wave (see WAVE_HEARTBEAT_EVERY_S). Deliberately NOT the
             # "[progress] ... episodes N/M" shape of the boundary line below: that exact string is
-            # what progress monitors count as episodes saved. Frames pushed into an encoder queue
-            # are not episodes on disk -- under backpressure a render sits in this loop for hours
-            # having saved none -- so counting them as episodes would hide a stuck render.
+            # what log watchers count as episodes on disk. Frames pushed into an encoder queue are
+            # not episodes on disk -- under backpressure a render sits in this loop for hours having
+            # saved none -- so crediting them there would hide a stalled render.
             if t - _hb_t >= _hb_stride and time.time() >= _hb_next:
                 _hb_t, _hb_next = t, time.time() + WAVE_HEARTBEAT_EVERY_S
                 print(f"[render] {Path(out_dir).name}: wave {wi+1}/{len(waves)} "
@@ -3127,12 +3329,11 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
             if t == 0 and not randomize_cams and args_cli.camera_base == "data" and static_cams:
                 _arts0 = getattr(sim.scene, "articulations", None) or {}
                 _rob0 = next(iter(_arts0.values()), None)
-                _root0 = getattr(getattr(_rob0, "data", None), "root_state_w", None)
+                _root0 = getattr(getattr(_rob0, "data", None), "root_pose_w", None)
                 if _root0 is not None:
-                    sim.sim.render()
-                    sim.scene.update(dt)
+                    sim.render_frame(dt)
                     _db = _dr_camera.recorded_static_bases(static_cams, wave, active,
-                                                           cam_base_pose, _root0[:, :7], device)
+                                                           cam_base_pose, _root0.torch, device)
                     _moved = {}
                     for _ck, (_P, _Q) in (_db or {}).items():
                         _cfgp = torch.tensor(list(static_cams[_ck].cfg.offset.pos), device=device)
@@ -3156,6 +3357,8 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
             # branch's RTX warm-up. Idempotent, so the camera arm's own call is a no-op rewrite.
             if t == 0 and getattr(_ir, "task_letters", False):
                 _dr_interp.apply_wave_task_letters(_ir, wave, active)
+            if t == 0 and getattr(_ir, "block_faces", False):
+                _dr_interp.apply_wave_block_faces(_ir, wave, active)
             if use_physics:
                 # One physics step via the sim's own step() path: renders all cameras
                 # and records. Advancing the sim timestamp makes the time-gated tiled
@@ -3170,7 +3373,7 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
                 #  * FOV via set_intrinsic_matrices from pristine base_K once at t==0.
                 # Warm up AFTER offsets so temporal history matches the offset framing.
                 if t == 0:
-                    # camera DR + its two ordering constraints (prender so cam.data is
+                    # camera DR + its two ordering constraints (pre-render so cam.data is
                     # populated; RTX warm-up after so temporal history matches the final
                     # framing) now live together in the interpreter, so a gym wrapper gets
                     # them as one call instead of having to rediscover the ordering.
@@ -3180,8 +3383,7 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
                         cam_base_pose=cam_base_pose, cam_base_K=cam_base_K,
                         rtx_warmup_frames=args_cli.rtx_warmup_frames)
                 _tr = time.time()
-                sim.sim.render()
-                sim.scene.update(dt)
+                sim.render_frame(dt)
                 _t_render += time.time() - _tr
                 _tr = time.time()
                 recorder.record_step_batched(active)
@@ -3198,15 +3400,17 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
                 # frame-0 temporal warm-up artifacts, e.g. the front-cam edge lines).
                 if t == 0:
                     for _ in range(max(1, args_cli.rtx_warmup_frames)):
-                        sim.sim.render()
-                        sim.scene.update(dt)
+                        sim.render_frame(dt, force=True)
                 _tr = time.time()
-                sim.sim.render()
-                sim.scene.update(dt)
+                sim.render_frame(dt)
                 _t_render += time.time() - _tr
                 _tr = time.time()
                 recorder.record_step_batched(active)
                 _t_record += time.time() - _tr
+            if args_cli.first_frame_only:
+                _first_frames.save_wave(sim, out_dir, wave, active,
+                                        [r for r in episode_records if r.get("wave") == wi])
+                break
 
         _dt_wave = time.time() - _t_wave0
         print(f"[render] timing {Path(out_dir).name}: wave {wi+1}/{len(waves)} {max_t} steps x "
@@ -3224,9 +3428,10 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
 
         # Per-batch incremental checkpoint of render_params.json (locked+atomic) so the
         # sampled params survive a crash mid-problem, plus a global progress line.
-        _write_render_params(out_dir, job, flags, src_fps, use_physics, initial,
-                             episode_records, completed=False, total_episodes=len(episodes),
-                             verbose=False)
+        if not args_cli.first_frame_only:
+            _write_render_params(out_dir, job, flags, src_fps, use_physics, initial,
+                                 episode_records, completed=False, total_episodes=len(episodes),
+                                 verbose=False)
         if progress is not None:
             progress["done"] = progress.get("done", 0) + sum(
                 1 for u in wave if not u.get("_placeholder"))
@@ -3235,8 +3440,32 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
                   f"'{Path(out_dir).name}' | wave {wi+1}/{len(waves)} | "
                   f"episodes {progress['done']}/{progress.get('total','?')} ({pct:.1f}%)", flush=True)
 
+    if args_cli.first_frame_only:
+        print(f"[render] first frames written to {Path(out_dir) / 'first_frames'}", flush=True)
+        return
     print(f"[render] finalizing recorder for {out_dir} ...")
     recorder.finalize()
+    # An episode whose rows were not saved renumbers the rest of its split and may leave its data
+    # file unreadable; no video patch restores that. Re-render the problem whole, and do not read
+    # this output again (a crash on it would be misread as corrupt input).
+    _rows = _read_video_defects(out_dir)
+    _lost = [d for d in _rows if str(d.get("why", "")).startswith(EPISODE_NOT_SAVED)]
+    if getattr(recorder, "_writer_force_terminated", False):     # its parquet was never closed
+        _lost.append({"episode": -1, "feature": "(dataset)",
+                      "why": f"{EPISODE_NOT_SAVED} (encoder terminated before finalizing)"})
+    _n_defects = recorder.video_defects()
+    if _n_defects > len(_rows):     # rows that never reached the sidecar may be lost episodes
+        _lost.append({"episode": -1, "feature": "(dataset)",
+                      "why": f"{EPISODE_NOT_SAVED} (only {len(_rows)} of {_n_defects} defect "
+                             f"rows readable)"})
+    if _lost:
+        print(f"[render] WARNING {len(_lost)} video(s) of {Path(out_dir).name} belong to episodes "
+              f"that could not be saved ({_lost[0].get('why')}); marking INCOMPLETE "
+              f"(completed=false) for a full re-render", flush=True)
+        sim.data_recorder = None
+        _write_render_params(out_dir, job, flags, src_fps, use_physics, initial, episode_records,
+                             completed=False, total_episodes=len(episodes), video_defects=_lost)
+        return
     # Sorted waves saved episodes in render order; put each split back into source (uid) order so
     # output episode i is source episode i again, as patching, hole scans and resume all assume.
     for _split, _m in _uid_of_out.items():
@@ -3265,22 +3494,22 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
         print(f"[render] {_split}: restored source episode order after length-sorted waves "
               f"({sum(o != r for o, r in _new_of_old.items())}/{len(_new_of_old)} episodes moved)", flush=True)
     # If the encoder died / had to be force-terminated (hang), its tail videos are truncated -> do NOT
-    # mark this problem completed, so a --resume relaunch renders it instead of shipping bad videos.
+    # mark this problem completed, so a --resume relaunch re-renders it instead of shipping bad videos.
     encoder_clean = not getattr(recorder, "_writer_force_terminated", False)
     if not encoder_clean:
         print(f"[render] WARNING encoder did not finish cleanly for {out_dir}; "
-              f"marking problem INCOMPLETE (completed=false) for --resume render.")
+              f"marking problem INCOMPLETE (completed=false) for --resume re-render.")
     # A video the encoder could not publish leaves a HOLE: the parquet row and the other cameras
     # exist, so nothing downstream notices. That is how 35 videos shipped silently on 2026-08-24.
     # Failing the whole problem over one missing file is too blunt -- at the observed rate that
-    # would have rendered 22 of 50 problems (~16 GPU-hours) to recover 35 videos. So by default
+    # would have re-rendered 22 of 50 problems (~16 GPU-hours) to recover 35 videos. So by default
     # the problem stays completed but records exactly which videos are missing, and the orchestrator
     # patches just those episodes at the end. --fail_on_video_defects restores the strict behaviour.
     _output_gaps, _output_holes = _verify_problem_outputs(out_dir, job, episode_records)
     if _output_gaps:
         encoder_clean = False
         print(f"[render] WARNING output verification FAILED for {out_dir}; marking INCOMPLETE "
-              f"(completed=false) so it is rendered:")
+              f"(completed=false) so it is re-rendered:")
         for g in _output_gaps[:8]:
             print(f"[render]     {g}")
     # Union of what the encoder knew it dropped and what is actually absent on disk. The second is
@@ -3301,7 +3530,7 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
         if args_cli.fail_on_video_defects:
             encoder_clean = False
             print("[render] --fail_on_video_defects: marking problem INCOMPLETE "
-                  "(completed=false) for a full render.")
+                  "(completed=false) for a full re-render.")
         else:
             print("[render] recording them in render_params (status=incomplete_videos) for a "
                   "targeted patch pass; the problem itself stays complete.")
@@ -3322,7 +3551,8 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
             print(f"[render] camera_base=scene: writing {sorted(_scene_b)} pose column(s) from "
                   f"the SceneConfig base the renderer used, not the source's", flush=True)
         _link_m = _link_cam_mounts(
-            {k: c for k, c in (sim.scene.sensors or {}).items() if _is_link_mounted(c)})
+            {k: c for k, c in (sim.scene.sensors or {}).items()
+             if k.startswith("camera:") and _is_link_mounted(c)})
         if _link_m:
             print(f"[render] link-mounted camera pose(s) composed from recorded link poses: "
                   f"{sorted(_link_m)}", flush=True)
@@ -3331,7 +3561,8 @@ def replay_job(sim, job: Dict[str, Any], max_episodes: Optional[int],
                                 scene_bases=_scene_b, link_mounts=_link_m,
                                 task_letters=bool(flags.get("randomize_task_letters")),
                                 block_colors=bool(flags.get("randomize_block_colors")),
-                                _bc_palette=_bc_palette_for_run(flags))
+                                _bc_palette=_bc_palette_for_run(flags),
+                                block_faces=bool(flags.get("randomize_block_faces")))
     elif args_cli.patch_actions_from_source:
         _patch_actions_from_source(out_dir, job, episode_records)
 
@@ -3370,17 +3601,16 @@ def main():
     # (Copying the source table, the non-glyph path, is safe under sharding because every worker
     # writes byte-identical content.)
     #
-    # --episode_offset is NOT refused. It was, and that made sharded renders impossible: a shard
-    # ALWAYS passes a slice, so every shard exited here having rendered nothing. Slices that land
-    # on problem boundaries (episode_offset = the first problem's start, max_episodes = the
-    # group's total) mean a fragment owns every episode of every problem
-    # it touches and its interning is self-consistent. That is CHECKED below once the slice has
-    # been compiled against THIS process's own enumeration -- search _GLYPH_SHARD -- rather than
-    # assumed here, because the argv alone cannot tell an aligned slice from a mid-problem one
-    # (--render_extra can append a narrower --max_episodes after the planner's).
+    # --episode_offset is NOT refused. It was, and that made the flag unusable for sharded runs,
+    # which always pass a slice. Slices that land on problem boundaries (episode_offset = the
+    # first episode of a problem, max_episodes = the sum of whole problems' sizes) give a fragment
+    # every episode of every problem it touches, so its interning is self-consistent. That is
+    # CHECKED below once the slice has been compiled against THIS process's own enumeration --
+    # search _GLYPH_SHARD -- rather than assumed here, because the argv alone cannot tell an
+    # aligned slice from a mid-problem one (--render_extra can append a narrower --max_episodes).
     #
     # --episodes_file stays refused, and is refused BEFORE the app launches (see __main__): a
-    # patch run renders an arbitrary subset, renumbers episode_index to the unit's position in
+    # patch run re-renders an arbitrary subset, renumbers episode_index to the unit's position in
     # the pruned list (see fragment_invariant), and so redraws glyphs that the already-written
     # tasks.parquet does not describe.
     if flags.get("randomize_task_letters") and args_cli.episodes_file:
@@ -3405,6 +3635,9 @@ def main():
                          envs_dir=args_cli.envs_dir,
                          skip_failures=args_cli.skip_failure_episodes,
                          split_groups=args_cli.split_groups)
+    # With --episode_offset, --max_episodes is the fragment size M; --episodes_file ignores it.
+    if args_cli.max_episodes and args_cli.episode_offset is None and _EPISODE_FILTER is None:
+        jobs = _cap_group_members(jobs, args_cli.max_episodes)
     layout = "unmerged" if any(len(j["sources"]) > 1 or j["sources"][0][1] is not None
                                for j in jobs) else "merged/flat"
     print(f"[render] discovered {len(jobs)} job(s) under {args_cli.datasets_dir} (layout: {layout})")
@@ -3439,11 +3672,12 @@ def main():
                 _pairs.append((_pname, _split, _src))
 
         # The offset is ABSOLUTE into the global list, so every problem's count is needed even
-        # though this fragment renders ~10 of them. Counting them one at a time is ~1 shared-
-        # filesystem read each with NO output in between: on a 2382-problem source that measured
-        # ~1541 s in a single process, and with 134 render processes starting at once it
-        # congested the filesystem past an hour-long stall timeout, so every fragment was killed
-        # (rc=-9) before build_simulator ever ran. Prefer the planner's cache; fall
+        # though this fragment renders ~10 of them. Counting them one at a time is ~1 network-storage read
+        # each with NO output in between: on this 2382-problem source that measured ~1541 s in a
+        # single process, and with 134 render processes starting at once on 2026-09-10 it
+        # congested network storage past the worker's --stall_timeout 3600, so every fragment was SIGKILLed
+        # (rc=-9) before build_simulator ever ran. The fleet produced zero episodes for hours
+        # while the orchestrator's own counters stayed clean. Prefer the planner's cache; fall
         # back to a PARALLEL scan, and print on both paths so the watchdog sees a live process.
         _cache = _enum_counts_from_cache(args_cli.datasets_dir)
         if _split_glob is not None:
@@ -3530,6 +3764,15 @@ def main():
     sim = build_simulator(task_id, args_cli.num_envs, args_cli.device, flags)
     print(f"[render] sim ready: num_envs={sim.num_envs} cameras={list(sim.cameras.keys())} "
           f"scene_sensors={list(sim.scene.sensors.keys())}")
+    if getattr(args_cli, "render_scale", None):
+        # The recorder writes every camera at the first one's size. --render_scale scales the
+        # sim2real preset and the robot cameras, so an env on another preset would mix sizes.
+        _sizes = {k: (int(s.cfg.width), int(s.cfg.height)) for k, s in sim.scene.sensors.items()
+                  if k.startswith("camera:") and getattr(getattr(s, "cfg", None), "width", None)}
+        if len(set(_sizes.values())) > 1:
+            raise RuntimeError(f"[render] --render_scale left the cameras at different sizes "
+                               f"{_sizes}; the recorder would resample them. Skip the unscaled "
+                               f"ones with --skip_cameras.")
     # The sizes the scene was just spawned at: this env's table, at the env's own slot map (the
     # template's round-robin). plan_block_sizes reuses them when they cover a problem, so the common
     # one-problem-per-process run never respawns (a mid-run stop/play hung ~1/3 of production
@@ -3575,7 +3818,7 @@ def main():
 
     # --resume: skip problems already finished (render_params.completed=true), and
     # for any problem with only PARTIAL output (started but never finalized — e.g. a
-    # prior encoder crash), wipe that partial output so it is rendered cleanly from
+    # prior encoder crash), wipe that partial output so it is re-rendered cleanly from
     # scratch. Resume granularity is per-PROBLEM: completed problems are skipped whole,
     # an interrupted problem is redone whole. (Episode-level append is intentionally not
     # done — LeRobot v3 packs episodes into shared/aggregated parquet files, so appending
@@ -3649,13 +3892,13 @@ def main():
         except EncoderProcessError as e:
             # The video-encoder subprocess died. The current problem is left
             # non-finalized (completed=false) so a --resume relaunch skips the
-            # problems already done and renders this one cleanly. Exit HARD
+            # problems already done and re-renders this one cleanly. Exit HARD
             # with a distinct code: os._exit skips Isaac's teardown (which itself
             # tends to hang), so the launcher detects death promptly and retries.
             print(f"[render] FATAL: video encoder died during problem {pi}/"
                   f"{len(jobs_to_run)} '{Path(job['out_dir']).name}': {e}", flush=True)
             print(f"[render] aborting (exit {EXIT_ENCODER_DIED}); relaunch with --resume "
-                  f"to skip completed problems and render this one.", flush=True)
+                  f"to skip completed problems and re-render this one.", flush=True)
             sys.stdout.flush(); sys.stderr.flush()
             os._exit(EXIT_ENCODER_DIED)
 
@@ -3664,5 +3907,25 @@ def main():
     simulation_app.close()
 
 
+def _exit_fast_on_crash(code: int = 1) -> None:
+    """An uncaught error otherwise ends in Isaac's teardown, which tends to hang until the worker's
+    stall watchdog kills it (up to an hour). Print it, stop the encoder processes, exit now."""
+    import multiprocessing
+    import traceback
+    traceback.print_exc()
+    for child in multiprocessing.active_children():
+        child.terminate()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit as e:
+        if e.code not in (None, 0):          # a refusal ("[render] FATAL: ...") is a crash too
+            _exit_fast_on_crash(e.code if isinstance(e.code, int) else 1)
+        raise
+    except Exception:
+        _exit_fast_on_crash()

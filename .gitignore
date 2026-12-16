@@ -3,8 +3,6 @@ __pycache__/
 .vscode/
 
 # datasets/outputs
-ckpts/
-checkpoints/
 /data/
 /videos/
 *Videos/
@@ -28,7 +26,6 @@ src/toyblocks/tasks/autogen/*/
 /src/toyblocks/assets
 /tmp
 uv.lock
-.claude
 
 
 
@@ -43,7 +40,3 @@ src/toyblocks/tasks/autogen/red_on_green
 scratchpad/
 
 checkpoints/
-
-*.parquet
-checkpoint/*
-outputs/*

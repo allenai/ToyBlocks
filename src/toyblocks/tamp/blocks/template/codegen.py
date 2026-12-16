@@ -30,14 +30,14 @@ import re
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 
-AUTOGEN_PACKAGE_VERSION = 4
+AUTOGEN_PACKAGE_VERSION = 5
 """Format version of the generated env package, stamped into ``profiles.json``.
 
 Bump this whenever generated env *semantics* change in a way an old on-disk
 package would silently keep. Autogen dirs are gitignored, so a stale package is
 indistinguishable from a fresh one by inspection, and every difference between
-the two shows up as a changed success rate rather than an error. Readers
-(:func:`toyblocks.utils.eval_helpers._load_task_profiles`) compare against this
+the two shows up as a changed success rate rather than an error. Eval and vecgen
+(:func:`toyblocks.utils.eval_helpers.check_codegen_version`) compare against this
 and refuse to run.
 
 History:
@@ -52,16 +52,18 @@ History:
    values the caller asked for rather than always the template's defaults:
    ``generate_task_from_dataset.py`` bakes the dataset's recorded provenance and
    ``generate_task_from_pddl.py`` exposes ``--scene_preset_id`` / ``--robot_id``.
-   A version-2 package silently keeps the template defaults of its time
-   (``sim2real`` / ``fr3_robotiq_gripper_softer``; the template now defaults to
-   ``fr3_robotiq_gripper_sysid``), which changes the table baseline every
-   ``table_height_delta`` is relative to.
+   A version-2 package silently keeps ``sim2real`` / ``fr3_robotiq_gripper_softer``,
+   which changes the table baseline every ``table_height_delta`` is relative to.
 4. Env ``i`` spawns at slot ``cfg.env_slots[i]`` when the cfg gives a per-env slot
    map (eval allocates envs to cube-scale slots by queue workload), else at
    ``i % MAX_NON_SIM_STATE_RANDOMIZATIONS`` as before; ``num_envs`` need not be a
    multiple of the slot count when the map is given. A version-3 package ignores
    the map and spawns ``i % MAX``, putting blocks at the wrong size for the
    episodes the queue routes to that env.
+5. The package is ``toyblocks``: env.py imports ``toyblocks.*``. A version-4
+   package is either an Isaac Sim 5.1 one, which imports cleanly but cannot build
+   on Isaac Lab 3, or an Isaac 6 one from before the package rename, whose imports
+   no longer resolve.
 """
 
 _USD_ORIG_SIDE_LENGTH = 0.0296
@@ -248,6 +250,8 @@ _USD_BASE_SCALE: Tuple[float, float, float] = (1.65, 1.65, 1.65)
 _GLYPH_LIBRARY_USD_SCALE: Dict[str, Tuple[float, float, float]] = {
     "train_blocks": _USD_BASE_SCALE,
     "train_blocks_large": (0.9, 0.9, 0.9),
+    # 4.2 cm base extent (no decal shell) -> ~4 cm
+    "train_blocks_large_no_transparency": (0.95, 0.95, 0.95),
 }
 # Names that are not plain glyph names but still spawn a glyph asset: the legacy
 # block_o1 / block_o2 aliases for the O block. block_r / block_t / block_b used to be
@@ -1384,8 +1388,13 @@ def generate_environment_code(
         )
 
     def _setup_scene_objects(self):
-        from toyblocks.utils import rigid_objects
+        import torch
+
         from toyblocks import OBJECT_ASSET_DIR
+        from toyblocks.utils import rigid_objects
+        from isaaclab.sim.spawners.materials.physics_materials_cfg import (
+            UsdPhysicsRigidBodyMaterialCfg,
+        )
         #$block_names
         #$block_specs
         #$randomizations
@@ -1393,89 +1402,95 @@ def generate_environment_code(
         #$derive_block_scale_from_size
         self.randomizations = randomizations
         self.MAX_NON_SIM_STATE_RANDOMIZATIONS = MAX_NON_SIM_STATE_RANDOMIZATIONS
+        num_envs = self.cfg.scene.num_envs
+        device = self.cfg.sim.device
         # Spawn slot of every env: the cfg's per-env map when given (eval sizes each
         # cube-scale slot's env count to its queue workload), else round-robin.
         env_slots = [int(s) for s in getattr(self.cfg, "env_slots", ()) or ()]
         if env_slots:
-            assert len(env_slots) == self.num_envs, f"cfg.env_slots has {len(env_slots)} entries for {self.num_envs} envs"
+            assert len(env_slots) == num_envs, f"cfg.env_slots has {len(env_slots)} entries for {num_envs} envs"
             assert all(0 <= s < MAX_NON_SIM_STATE_RANDOMIZATIONS for s in env_slots), f"cfg.env_slots {sorted(set(env_slots))} out of range for {MAX_NON_SIM_STATE_RANDOMIZATIONS} slots"
         else:
-            env_slots = [i % MAX_NON_SIM_STATE_RANDOMIZATIONS for i in range(self.num_envs)]
+            env_slots = [i % MAX_NON_SIM_STATE_RANDOMIZATIONS for i in range(num_envs)]
         self.env_slots = env_slots
-        self.env_slots_t = torch.tensor(env_slots, device=self.device, dtype=torch.long)
-        # NOTE: I think we might want to just get rid most of the codegen code here and stick most of the code into the template_env.py file
+        self.env_slots_t = torch.tensor(env_slots, device=device, dtype=torch.long)
         # Round-robin slots need num_envs to cover them evenly; an explicit map
         # spawns exactly the slots the queue needs.
         if getattr(self.cfg, "env_slots", ()):
             pass
         elif derive_block_scale_from_size:
-            # Exact per-episode cube-scale matching: every distinct recorded
-            # scale is a spawn slot, so num_envs must cover all of them (a
-            # positive multiple of MAX) or some episodes have no size-matched env.
-            assert self.num_envs % MAX_NON_SIM_STATE_RANDOMIZATIONS == 0, f"num_envs ({self.num_envs}) must be a positive multiple of MAX_NON_SIM_STATE_RANDOMIZATIONS ({MAX_NON_SIM_STATE_RANDOMIZATIONS} = number of distinct recorded cube scales) so every cube-scale slot is spawned for exact matching."
+            # Exact per-episode cube-scale matching: every distinct recorded scale is a spawn
+            # prototype, so num_envs must cover all of them (a positive multiple of MAX).
+            assert num_envs % MAX_NON_SIM_STATE_RANDOMIZATIONS == 0, f"num_envs ({num_envs}) must be a positive multiple of MAX_NON_SIM_STATE_RANDOMIZATIONS ({MAX_NON_SIM_STATE_RANDOMIZATIONS} = number of distinct recorded cube scales) so every cube-scale slot is spawned for exact matching."
         else:
-            assert self.num_envs % MAX_NON_SIM_STATE_RANDOMIZATIONS == 0 or self.num_envs < MAX_NON_SIM_STATE_RANDOMIZATIONS, f"Number of parallel envs has to be a multiple of {MAX_NON_SIM_STATE_RANDOMIZATIONS} due to isaac asset randomization limitations"
-        block_sizes_list = dict()
+            assert num_envs % MAX_NON_SIM_STATE_RANDOMIZATIONS == 0 or num_envs < MAX_NON_SIM_STATE_RANDOMIZATIONS, f"Number of parallel envs has to be a multiple of {MAX_NON_SIM_STATE_RANDOMIZATIONS} due to isaac asset randomization limitations"
 
+        # Per-block list of size prototypes (one spawn prototype per recorded slot). 
+        block_size_protos = dict()
         replay_side = getattr(self.cfg, "replay_block_side_length", None)
-        if replay_side is not None and self.num_envs == 1:
-            side_vec = [float(replay_side), float(replay_side), float(replay_side)]
-            for name in block_names:
-                if len(randomizations["block_sizes"][name]) > 0:
-                    block_sizes_list[name] = [side_vec]
-        else:
-            # randomize block sizes if needed and format the list
-            for name in block_names:
-                if len(randomizations["block_sizes"][name]) > 0:
-                    assert isinstance(randomizations["block_sizes"][name], list), "block_size randomization should be given as a list"
-                    block_sizes_list[name] = [randomizations["block_sizes"][name][s] for s in env_slots]
-        # randomize block frictions
+        explicit_slots = bool(getattr(self.cfg, "env_slots", ()))
+        for name in block_names:
+            recorded = randomizations["block_sizes"][name]
+            if len(recorded) == 0:
+                block_size_protos[name] = None
+                continue
+            assert isinstance(recorded, list), "block_size randomization should be given as a list"
+            if replay_side is not None and num_envs == 1:
+                block_size_protos[name] = [[float(replay_side), float(replay_side), float(replay_side)]]
+            elif num_envs < len(recorded) and not explicit_slots:
+                # fewer envs than recorded slots: only the first num_envs slots are reachable
+                block_size_protos[name] = recorded[:num_envs]
+            else:
+                # one prototype per slot; env e spawns prototype env_slots[e]
+                block_size_protos[name] = recorded
+
+        # Recorded per-slot friction. create_* no longer take friction args, so it is baked onto
+        # each spawn prototype's physics material (dynamic clamped to <= static, as physx expects).
         fric = randomizations["friction"]
-        sf_list = [fric["static_friction"][s] for s in env_slots]
-        df_list = [fric["dynamic_friction"][s] for s in env_slots]
-        rest_list = [fric["restitution"][s] for s in env_slots]
+        sf_list = fric["static_friction"]
+        df_list = fric["dynamic_friction"]
+        rest_list = fric["restitution"]
 
         for i, name in enumerate(block_names):
             spec = block_specs[name]
+            protos = block_size_protos[name]
+            sizes_arg = protos if protos is not None else tuple(self.dr_cfg.block_size)
+            prim_path = f"/World/envs/env_[^/]+/{name}"
             if spec["type"] == "cuboid":
                 block = rigid_objects.create_cuboid(
-                    prim_path=f"/World/envs/env_.*/{name}",
-                    size=block_sizes_list[name],
+                    prim_path=prim_path,
+                    sizes=sizes_arg,
                     init_pos=(i + 1, 0.0, 0.05 / 2),
-                    init_quat=(1, 0, 0, 0),
                     diffuse_color=spec["color"],
                     metallic=0.2,
-                    static_friction=sf_list,
-                    dynamic_friction=df_list,
-                    restitution=rest_list,
                 )
             else:
-                usd_kwargs: dict = {
-                    "usd_path": str(OBJECT_ASSET_DIR / spec["usd_path"]),
-                }
-                if derive_block_scale_from_size:
-                    # When matching recorded per-episode sizes, let create_toy_block
-                    # derive each env's scale from its size, and disable size
-                    # bucketing so every distinct recorded scale is its own USD
-                    # prototype (exact match; more prototypes to load).
-                    usd_kwargs["max_unique_assets"] = None
-                else:
-                    # Legacy default: fixed scale from the USD override registry.
-                    usd_kwargs["scale"] = spec["usd_scale"]
                 block = rigid_objects.create_toy_block(
-                    prim_path=f"/World/envs/env_.*/{name}",
-                    size=block_sizes_list[name],
+                    prim_path=prim_path,
+                    sizes=sizes_arg,
                     init_pos=(i + 1, 0.0, 0.05 / 2),
-                    init_quat=(1, 0, 0, 0),
-                    static_friction=sf_list,
-                    dynamic_friction=df_list,
-                    restitution=rest_list,
-                    **usd_kwargs,
+                    usd_path=str(OBJECT_ASSET_DIR / spec["usd_path"]),
                 )
-            self.scene.rigid_objects[name] = block
+            spawns = list(getattr(block.spawn, "assets_cfg", [block.spawn]))
+            for j, spawn in enumerate(spawns):
+                s = float(sf_list[j % len(sf_list)])
+                d = min(s, float(df_list[j % len(df_list)]))
+                spawn.physics_material = UsdPhysicsRigidBodyMaterialCfg(
+                    static_friction=s, dynamic_friction=d
+                )
+            if len(spawns) > 1:
+                # env e spawns its slot's prototype (prototype j carries slot j's size + friction)
+                block.spawn.asset_indices = [int(slot) % len(spawns) for slot in env_slots]
+                from toyblocks.tasks.blocks_task_interactive_scene import (
+                    BlocksTaskInteractiveScene,
+                )
+
+                self.cfg.scene.class_type = BlocksTaskInteractiveScene
+            setattr(self.cfg.scene, name, block)
+
         for k in self.randomizations["friction"].keys():
-            self.randomizations["friction"][k] = torch.tensor(self.randomizations["friction"][k], device=self.device)
-        self.randomizations["table_height"] = torch.tensor(self.randomizations["table_height"], device=self.device)
+            self.randomizations["friction"][k] = torch.tensor(self.randomizations["friction"][k], device=device)
+        self.randomizations["table_height"] = torch.tensor(self.randomizations["table_height"], device=device)
         return
 
     _setup_scene_objects_code = inspect.getsource(_setup_scene_objects)

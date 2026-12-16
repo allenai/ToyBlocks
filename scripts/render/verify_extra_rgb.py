@@ -6,18 +6,18 @@
 
 WHY THIS EXISTS. HVLA's dataloader resolves the sidecar BY PATH and a missing variant directory
 makes the collate fill with ZEROS instead of raising -- training silently regresses toward black
-frames for those episodes and nothing anywhere reports an error. So "did the backfill work" cannot
-be answered by "the sweep exited 0".
+frames for those episodes and nothing anywhere reports an error. So "did the sidecar encode work"
+cannot be answered by "the render exited 0".
 
-It also cannot be answered by the backfill's own coverage test, which is exactly:
+It also cannot be answered by a size-only coverage test such as:
 
-    if not (dst.exists() and dst.stat().st_size > 0):        # problem_jobs
+    if not (dst.exists() and dst.stat().st_size > 0):
 
 A one-byte file passes that. So does a sidecar that is genuinely shorter than its source, which is
-the realistic corruption here: _encode_one pipes a decoder into an encoder, and if the DECODER dies
+the realistic corruption here: a sidecar encode that pipes a decoder into an encoder, and if the DECODER dies
 part-way (a truncated or moov-less source -- this project has hit both) the loop simply ends, the
 encoder finalizes a valid SHORT clip, returncode is 0, and the result is published as good. Every
-later sweep then skips it forever. Frame count is what catches that, and nothing else does.
+later size check then counts it as present. Frame count is what catches that, and nothing else does.
 
 Atomicity is already handled upstream -- the encode writes a pid-unique temp and os.replace()s it,
 so a killed encoder leaves a .tmp and never a torn .mp4 -- so this checks the failure modes that
@@ -58,7 +58,7 @@ def _run(cmd, timeout=120):
 def _probe_stream(p: Path):
     """(width, height, frames). Header first, full packet count only as a fallback.
 
-    -count_packets reads the ENTIRE file; over network storage that pinned a run at 10 clips/s
+    -count_packets reads the ENTIRE file; over network storage that pinned the first live run at 10 clips/s
     (~50 min for 29k clips). A properly finalized mp4 carries nb_frames in its moov, which costs
     one small read -- and the corruption this hunts (a SHORT clip whose encoder finalized cleanly)
     is reported faithfully there, because the moov is written from what was actually encoded. Only

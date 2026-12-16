@@ -39,6 +39,7 @@ def _resume(
     return still_enabled, kept
 
 
+# A run without --render-pass has no render stage either.
 VECGEN_OFF = {"env", "render", "annotate"}
 
 
@@ -60,7 +61,16 @@ def test_all_stages_enabled_unchanged(rdp, tmp_path):
     assert {"task_gen", "env"} <= kept and "exec" not in kept
 
 
+def test_finished_execution_resumes_into_the_render(rdp, tmp_path):
+    """A run whose executions finished but whose renders did not picks up at 'render'."""
+    enabled, kept = _resume(rdp, tmp_path, ["task_gen", "env", "exec"], set())
+    assert enabled == {"render", "merge", "annotate"}
+    assert "exec" in kept
+
+
 def test_finished_run_is_untouched(rdp, tmp_path):
-    enabled, kept = _resume(rdp, tmp_path, ["task_gen", "env", "exec", "merge", "annotate"], {"render"})
+    enabled, kept = _resume(
+        rdp, tmp_path, ["task_gen", "env", "exec", "render", "merge", "annotate"], set()
+    )
     assert enabled == set()
-    assert {"task_gen", "env", "exec", "merge"} <= kept
+    assert {"task_gen", "env", "exec", "render", "merge"} <= kept

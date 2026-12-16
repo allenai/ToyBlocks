@@ -55,9 +55,10 @@ import argparse
 import random
 from dataclasses import dataclass
 
+from toyblocks.task_gen.height_capped_spec import HeightCappedSpec
+
 from toyblocks.tamp.blocks.glyph_blocks import LETTERS, block_name, block_type
 from toyblocks.task_gen import And, Block, Clear, NextTo, On, OnTable, Or, OriOf, Pred, ProblemSpec
-from toyblocks.task_gen.height_capped_spec import HeightCappedSpec
 from toyblocks.task_gen.orientations import ORIENTATIONS, flip, yaw
 from toyblocks.task_gen.predicates import Expr
 from toyblocks.task_gen.resolved_init import ResolvedInit
@@ -335,9 +336,12 @@ def main(stack_size: int = STACK_SIZE) -> None:
     parser.add_argument("--isolate-prob", type=float, default=0.0,
                         help="Share of problems whose goal block starts obstructed by a neighbour, so the plan "
                              "must isolate it; needs the isolate action enabled in domain.pddl (default: 0)")
-    parser.add_argument("--block-size-range", type=float, nargs=2, default=None, metavar=("MIN", "MAX"))
-    parser.add_argument("--table-height-range", type=float, nargs=2, default=None, metavar=("MIN", "MAX"))
-    parser.add_argument("--friction-range", type=float, nargs=2, default=None, metavar=("MIN", "MAX"))
+    parser.add_argument("--block-size-range", type=float, nargs=2, default=[0.03, 0.05], metavar=("MIN", "MAX"),
+                        help="block edge length range (m); MIN = MAX for a fixed size (default 0.03 0.05)")
+    parser.add_argument("--table-height-range", type=float, nargs=2, default=[-0.05, 0.05], metavar=("MIN", "MAX"),
+                        help="table height offset range (m) (default -0.05 0.05)")
+    parser.add_argument("--friction-range", type=float, nargs=2, default=[0.5, 0.5], metavar=("MIN", "MAX"),
+                        help="block friction range (default 0.5 0.5)")
     parser.add_argument("--num_distractors", type=int, default=0, help="Ignored; accepted for the datagen pipeline")
     parser.add_argument("--preview", action="store_true", help="Print one PDDL without writing")
     args = parser.parse_args()

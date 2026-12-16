@@ -1,8 +1,7 @@
 """Per-camera depth Z validity for ManiFlow eval (vendored from HVLA ptmap_depth_bounds).
 
-The pinned ``maniflow-tb`` does not ship this module; eval depth masking uses the same
-constants as training at the pointmap-Z-bounds commit so depth-conditioned checkpoints stay
-aligned without importing hvla for it.
+Eval depth masking uses the same constants as training at the pointmap-Z-bounds commit,
+vendored here so depth-conditioned checkpoints stay aligned without importing hvla for it.
 """
 
 from __future__ import annotations

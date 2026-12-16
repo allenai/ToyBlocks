@@ -2,13 +2,14 @@
 
 --render-extra must carry a BARE flag, not just flag+value.
 
-This passthrough is the only way the render sidecars (--extra_rgb / --extra_depth) and any
-other render.py flag reach the render from datagen. It has been wrong twice:
+This passthrough is how any other render.py flag, including a sidecar other than the default
+--extra_rgb 224 / --extra_depth rg8_55_224, reaches the render from datagen. It has been wrong
+twice:
 
   1. The help once advertised an UNQUOTED form (--render-extra --extra_depth rg8_224) that
      argparse rejects outright.
-  2. The quoted form was then appended to the render argv as ONE argv element, which
-     render.py rejected. Fixed by shlex-splitting.
+  2. The quoted form was then appended to the render argv as ONE argv element, which the
+     render rejected. Fixed by shlex-splitting (render_extra_tokens splits it).
 
 Neither fix covered the remaining case: argparse classifies a token starting with '-' as an
 OPTION rather than a value unless it contains a space (argparse._parse_optional returns None

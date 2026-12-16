@@ -37,9 +37,6 @@ def _load_task_profiles(task: str) -> Optional[dict]:
     """
     import gymnasium as gym
 
-    # Cheap: codegen's own toyblocks/Isaac imports are all function-local.
-    from toyblocks.tamp.blocks.template.codegen import AUTOGEN_PACKAGE_VERSION
-
     entry_point = gym.spec(task).entry_point
     if not isinstance(entry_point, str):
         return None
@@ -52,6 +49,14 @@ def _load_task_profiles(task: str) -> Optional[dict]:
     if not profiles_path.exists():
         return None
 
+    return check_codegen_version(profiles_path, task)
+
+
+def check_codegen_version(profiles_path: Path, package: str) -> dict:
+    """Read a generated env package's ``profiles.json``; raise if another codegen version wrote it."""
+    # Cheap: codegen's own toyblocks/Isaac imports are all function-local.
+    from toyblocks.tamp.blocks.template.codegen import AUTOGEN_PACKAGE_VERSION
+
     profiles = json.loads(profiles_path.read_text())
     version = profiles.get("codegen_version")
     if version != AUTOGEN_PACKAGE_VERSION:
@@ -60,8 +65,8 @@ def _load_task_profiles(task: str) -> Optional[dict]:
             f"this checkout generates version {AUTOGEN_PACKAGE_VERSION}. The "
             "package on disk keeps its own goal selection, success gate and "
             "cube-scale slots, so it would report different numbers for the same "
-            f"policy without failing. Regenerate {task} with "
-            "generate_task_from_dataset.py (or generate_task_from_pddl.py)."
+            f"policy without failing. Regenerate {package} with "
+            "generate_task_from_dataset.py (or generate_task_from_pddl.py / make_superset_env.py)."
         )
     return profiles
 
@@ -224,7 +229,7 @@ def setup_queue(args: Any, env: Any, base_env: Any, prompt_resolver: Any) -> Opt
         logging.getLogger("toyblocks.utils.episode_queue").setLevel(logging.DEBUG)
 
     from toyblocks.utils.episode_queue import EpisodeQueueClient
-    from toyblocks.wrappers.record_episode import RecordEpisode
+    from toyblocks.wrappers.record_episode_eval import RecordEpisode
     from toyblocks.wrappers.record_metrics import RecordMetrics
 
     # Number of cube-scale spawn slots baked by codegen (env i spawns at slot
@@ -254,9 +259,9 @@ def setup_queue(args: Any, env: Any, base_env: Any, prompt_resolver: Any) -> Opt
         # first stepped action sees the recorded motion; policy evals keep the
         # at-rest start.
         apply_recorded_joint_velocity=bool(getattr(args, "replay", False)),
-        # Policy evals start with the gripper open; replay plays the recording back
-        # from its own frame-0 gripper.
-        start_gripper_open=not bool(getattr(args, "replay", False)),
+        # Replay plays the recording back from its own frame-0 gripper.
+        start_gripper_open=bool(getattr(args, "start_gripper_open", False))
+        and not bool(getattr(args, "replay", False)),
     )
     base_env.queue_client = queue_client
 

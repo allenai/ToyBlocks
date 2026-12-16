@@ -21,6 +21,7 @@ from toyblocks.tamp.blocks.camera_view import blocks_in_front_view
 from toyblocks.vecgen.math import quat_mul
 from toyblocks.vecgen.sampling.scene import SceneSim
 from toyblocks.vecgen.symbolic.predicates import ORI_NAMES, ORI_QUATERNIONS, check_quat
+from toyblocks.vecgen.symbolic.sides import SIDE_GAP, side_goal_pose, side_satisfied
 
 # on_table: spawn window as table-frame offsets (on_table.DEFAULT_SPAWN_*_INTERVALS);
 # set_spawn_ranges overrides it.
@@ -112,10 +113,6 @@ CARDINAL_OFFSETS: dict[str, tuple[int, int]] = {
     "left": (0, -1),
 }
 ADJACENCY_GAP = 0.005
-# on_left / on_front / on_back (fixed 4.5 cm cubes + 2 cm gap, as in the predicates)
-FIXED_CUBE_WIDTH = 0.045
-FIXED_SIDE_OFFSET = 0.02
-FIXED_FRONT_OFFSET = 0.005  # on_front.py uses a 5 mm offset, on_left / on_back 2 cm
 
 
 def sample_intervals(intervals: list[tuple[float, float]], n: int, device: torch.device) -> Tensor:
@@ -310,18 +307,17 @@ class On(PredicateSampler):
         tw, bw = sim.get_rigid_object(top), sim.get_rigid_object(bottom)
         top_half = torch.tensor([tw.get_size(ei)[2] / 2 for ei in env_indices], device=device)
         bottom_half = torch.tensor([bw.get_size(ei)[2] / 2 for ei in env_indices], device=device)
-        top_asset, bottom_asset = sim.scene[top], sim.scene[bottom]
-        all_top = top_asset.data.root_state_w[:, :7].clone()
-        all_bottom = bottom_asset.data.root_state_w[:, :7].clone()
+        all_top = sim.root_poses(top)
+        all_bottom = sim.root_poses(bottom)
         all_top[idx, :3] = all_bottom[idx, :3]
         all_top[idx, 2] += bottom_half + top_half
-        top_asset.write_root_pose_to_sim(all_top)
-        bottom_asset.write_root_pose_to_sim(all_bottom)
+        sim.write_root_poses(top, all_top)
+        sim.write_root_poses(bottom, all_bottom)
 
     def evaluate(self, sim: SceneSim, env_indices: list[int]) -> list[bool]:
         idx = torch.tensor(env_indices, device=sim.device, dtype=torch.long)
-        p1 = sim.scene[self.args[0]].data.root_state_w[idx, :3]
-        p2 = sim.scene[self.args[1]].data.root_state_w[idx, :3]
+        p1 = sim.root_poses(self.args[0])[idx, :3]
+        p2 = sim.root_poses(self.args[1])[idx, :3]
         ok = (
             ((p1[:, 0] - p2[:, 0]).abs() <= 0.02)
             & ((p1[:, 1] - p2[:, 1]).abs() <= 0.02)
@@ -338,17 +334,16 @@ class OriOf(PredicateSampler):
         name, face = self.args[0], self.args[1]
         device = sim.device
         idx = torch.tensor(env_indices, device=device, dtype=torch.long)
-        asset = sim.scene[name]
-        all_poses = asset.data.root_state_w[:, :7].clone()
+        all_poses = sim.root_poses(name)
         base = ORI_QUATERNIONS[ORI_NAMES.index(face.lower())].to(device)
         quats = sample_world_yaw_perturb(base, ORI_YAW_PERTURB_DEG, len(env_indices), device)
         all_poses[idx, 2] += 0.02
         all_poses[idx, 3:] = quats
-        asset.write_root_pose_to_sim(all_poses)
+        sim.write_root_poses(name, all_poses)
 
     def evaluate(self, sim: SceneSim, env_indices: list[int]) -> list[bool]:
         idx = torch.tensor(env_indices, device=sim.device, dtype=torch.long)
-        q = sim.scene[self.args[0]].data.root_state_w[idx, 3:7]
+        q = sim.root_poses(self.args[0])[idx, 3:7]
         tgt = ORI_QUATERNIONS[ORI_NAMES.index(self.args[1].lower())].to(sim.device)
         q = q / (q.norm(dim=-1, keepdim=True) + 1e-8)
         ok = check_quat(q, tgt.expand_as(q), ORI_YAW_TOL_DEG, ORI_AXIS_TOL_DEG)
@@ -392,86 +387,47 @@ class NextTo(PredicateSampler):
         return (z_ok & (x_adj | y_adj)).tolist()
 
 
-class OnRight(PredicateSampler):
-    """``on_right(a, b)``: a at +y of b, touching (bounding-box halves + 5 mm gap)."""
+class _Side(PredicateSampler):
+    """``on_front`` / ``on_back`` / ``on_left`` / ``on_right(a, b)``: a flush on that side of b
+    with the predicate's nominal gap, a turned to b's edge yaw, bottoms level
+    (:func:`toyblocks.vecgen.symbolic.sides.side_goal_pose`)."""
 
-    @staticmethod
-    def offset(sim: SceneSim, a: str, b: str, env_idx: int) -> float:
-        half_a = float(bbox_sizes(sim, a)[env_idx, 1]) / 2.0
-        half_b = float(bbox_sizes(sim, b)[env_idx, 1]) / 2.0
-        return half_a + half_b + ADJACENCY_GAP
+    side = "front"
+
+    def _poses(self, sim: SceneSim, env_indices: list[int]) -> tuple[Tensor, ...]:
+        a, b = self.args[0], self.args[1]
+        ei = torch.tensor(env_indices)
+        pa = torch.stack([sim.get_pose(a, env_idx=i, local=True) for i in env_indices])
+        pb = torch.stack([sim.get_pose(b, env_idx=i, local=True) for i in env_indices])
+        size_a = bbox_sizes(sim, a)[ei].to(pa)
+        size_b = bbox_sizes(sim, b)[ei].to(pa)
+        return pa, pb, size_a, size_b
 
     def sample(self, sim: SceneSim, env_indices: list[int]) -> None:
-        a, b = self.args[0], self.args[1]
-        for env_idx in env_indices:
-            pose_b = sim.get_pose(b, env_idx=env_idx, local=True)
-            pose_a = sim.get_pose(a, env_idx=env_idx, local=True)
-            new = pose_b.clone()
-            new[1] += self.offset(sim, a, b, env_idx)
-            new[3:] = pose_a[3:]
-            sim.set_rigid_object_pose(a, new, env_idx=env_idx, local=True)
+        pa, pb, size_a, size_b = self._poses(sim, env_indices)
+        new = side_goal_pose(pa, pb, size_a, size_b, self.side, gap=SIDE_GAP)
+        for i, env_idx in enumerate(env_indices):
+            sim.set_rigid_object_pose(self.args[0], new[i], env_idx=env_idx, local=True)
 
     def evaluate(self, sim: SceneSim, env_indices: list[int]) -> list[bool]:
-        a, b = self.args[0], self.args[1]
-        out: list[bool] = []
-        for env_idx in env_indices:
-            pa = sim.get_pose(a, env_idx=env_idx)[:3]
-            pb = sim.get_pose(b, env_idx=env_idx)[:3]
-            target = torch.tensor(self.offset(sim, a, b, env_idx), device=pa.device)
-            y_ok = torch.isclose((pa[1] - pb[1]).abs(), target, atol=0.03)
-            z_ok = torch.isclose(pa[2], pb[2], atol=0.02)
-            x_ok = torch.isclose(pa[0], pb[0], atol=0.04)
-            out.append(bool(y_ok and z_ok and x_ok))
-        return out
+        pa, pb, size_a, size_b = self._poses(sim, env_indices)
+        return side_satisfied(pa, pb, size_a, size_b, self.side).tolist()
 
 
-class _FixedSide(PredicateSampler):
-    """``on_left`` / ``on_front`` / ``on_back``: a beside b along ``axis`` (sign ``sign``)
-    at a fixed centre distance (6.5 cm; 5 cm for ``on_front``), 1 cm higher, with b's
-    orientation."""
-
-    axis = 0
-    sign = 1.0
-    offset = FIXED_SIDE_OFFSET
-
-    def sample(self, sim: SceneSim, env_indices: list[int]) -> None:
-        a, b = self.args[0], self.args[1]
-        distance = FIXED_CUBE_WIDTH + self.offset
-        for env_idx in env_indices:
-            new = sim.get_pose(b, env_idx=env_idx, local=True).clone()
-            new[self.axis] += self.sign * distance
-            new[2] += 0.01
-            sim.set_rigid_object_pose(a, new, env_idx=env_idx, local=True)
-
-    def evaluate(self, sim: SceneSim, env_indices: list[int]) -> list[bool]:
-        a, b = self.args[0], self.args[1]
-        other = 1 - self.axis
-        out: list[bool] = []
-        for env_idx in env_indices:
-            pa = sim.get_pose(a, env_idx=env_idx)[:3]
-            pb = sim.get_pose(b, env_idx=env_idx)[:3]
-            distance = torch.tensor(FIXED_CUBE_WIDTH + self.offset, device=pa.device)
-            d_ok = torch.isclose((pa[self.axis] - pb[self.axis]).abs(), distance, atol=0.01)
-            z_ok = torch.isclose(pa[2], pb[2], atol=0.01)
-            o_ok = torch.isclose(pa[other], pb[other], atol=0.04)
-            out.append(bool(d_ok and z_ok and o_ok))
-        return out
+class OnRight(_Side):
+    side = "right"
 
 
-class OnLeft(_FixedSide):
-    axis = 1
-    sign = -1.0
+class OnLeft(_Side):
+    side = "left"
 
 
-class OnFront(_FixedSide):
-    axis = 0
-    sign = 1.0
-    offset = FIXED_FRONT_OFFSET
+class OnFront(_Side):
+    side = "front"
 
 
-class OnBack(_FixedSide):
-    axis = 0
-    sign = -1.0
+class OnBack(_Side):
+    side = "back"
 
 
 SAMPLERS: dict[str, type[PredicateSampler]] = {

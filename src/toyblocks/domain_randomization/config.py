@@ -26,9 +26,16 @@ TOP_LEVEL = {
     # rewriting says "the red block" over a cyan one. Either a bool or {colors: [{name, hsv}]}.
     # Disjoint from randomize_task_letters by spec type, not by name. See block_colors.py.
     "randomize_block_colors",
+    # Per-face glyph blocks, after the letter swap: a duotone tint on the front and back characters
+    # and/or the four other faces redrawn from the 144 atlas symbols. Visual only; no text changes.
+    # Either a bool or {character_color: ..., symbols: ...}. See block_faces.py.
+    "randomize_block_faces",
     # RAM-backed HDRI path cache: {enabled, dir, preload, max_gb, verbose}. Rewrites the asset
-    # path handed to USD to a tmpfs copy so the per-wave re-read hits memory, not the disk.
+    # path handed to USD to a tmpfs copy so the per-wave re-read hits memory, not network storage.
     "texture_cache",
+    # Named launch-time RTX settings (rtx_presets/<name>.yaml); carb_settings override it.
+    "rtx_preset",
+    "dr_schema",
 }
 _SKYBOX_KEYS = {"set", "sets", "names", "textures", "textures_dir", "texture_format", "rotation_deg",
                 "intensity", "visible_background", "seed", "shuffle", "dedup", "exhaust_before_repeat"}
@@ -165,6 +172,15 @@ def validate_flags(flags: Any) -> Tuple[List[str], List[str]]:
                                  f"every cuboid becomes it")
             except ValueError as e:
                 errs.append(str(e))
+
+    rbf = flags.get("randomize_block_faces")
+    if rbf is not None:
+        # The interpreter's own parser, so the validator can never disagree with the run.
+        try:
+            from .block_faces import parse_spec
+            parse_spec(rbf)
+        except ValueError as e:
+            errs.append(f"randomize_block_faces: {e}")
 
     rtl = flags.get("randomize_task_letters")
     # A LIST is valid too -- parse_glyph_set and interpreter.setup both accept one and the

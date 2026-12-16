@@ -52,6 +52,7 @@ from toyblocks.vecgen.skills.base import Skill
 from toyblocks.vecgen.symbolic.ff import FFResult, run_ff
 from toyblocks.vecgen.symbolic.pddl import Fact, Problem, parse_facts, render_problem
 from toyblocks.vecgen.symbolic.predicates import (
+    ORI_NAMES,
     classify_orientation,
     goal_facts_satisfied,
     on,
@@ -100,6 +101,17 @@ class PlayConfig:
     max_stack_height: int = 3
     ff_timeout_s: float = 60.0
     ff_workers: int = 16
+
+
+def evaluable_fact(name: str, args: list[str], blocks: dict[str, int], table: str) -> bool:
+    """Whether play can check `name(args)` from poses; ori_of's second argument is an orientation."""
+    if name not in EVALUATED_PREDICATES:
+        return False
+    if name == "ori_of":
+        if len(args) != 2 or args[1].lower() not in ORI_NAMES:
+            return False
+        args = args[:1]
+    return all(a in blocks or a == table for a in args)
 
 
 def program_skills(program: Program) -> list[str]:
@@ -516,9 +528,7 @@ class PlayEngine(Engine):
             log.info("env %d: no pick-and-place goal without %s after the abandon", e, held)
 
         def holds(name: str, args: list[str]) -> bool:
-            if name not in EVALUATED_PREDICATES or any(
-                a not in self.ctx.block_index and a != state.table for a in args
-            ):
+            if not evaluable_fact(name, args, self.ctx.block_index, state.table):
                 return False
             ok = goal_facts_satisfied(
                 [Fact(name, tuple(args))],
@@ -614,7 +624,9 @@ class PlayEngine(Engine):
         self._begun.discard(e)
         self._wait_since.pop(e, None)
         self.ctx.params[e] = {}
-        self.rec.start_episode(e, st.episode_id, rid, prog.skills[0].hl_state if prog.skills else ())
+        self.rec.start_episode(
+            e, st.episode_id, rid, prog.skills[0].hl_state if prog.skills else ()
+        )
         self.rec.set_goal(e, pend.goal.text)
         skills = program_skills(prog)
         self.executed_skills.update(skills)
@@ -743,9 +755,7 @@ class PlayEngine(Engine):
             log.info("env %d: FF re-plan failed: %s", e, res.error[:200])
             return None
         try:
-            return program_from_plan(
-                res.actions, prob.name, st.program.reset_state_id, res.states
-            )
+            return program_from_plan(res.actions, prob.name, st.program.reset_state_id, res.states)
         except UnsupportedAction as exc:
             log.info("env %d: FF re-plan uses unsupported action %s", e, exc)
             return None

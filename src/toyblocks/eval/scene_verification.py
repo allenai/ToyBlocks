@@ -27,6 +27,7 @@ import torch
 from toyblocks.utils.dataset_provenance import camera_short_name
 from toyblocks.utils.episode_dataset import SCENE_FURNITURE_PREFIXES, load_setups
 from toyblocks.utils.episode_queue import EXPECTED_TABLE_Z_ATTR
+from toyblocks.vecgen.math import xyzw_to_wxyz
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ _IMAGE_KEY_PREFIX = "observation.images."
 _FIRST_FRAME_CALIB_CAVEAT = (
     "recorded camera intrinsics are ingested (set_intrinsic_matrices at reset) "
     "and both intrinsics and world-fixed-camera pose are checked by scene "
-    "verification (see docs/source/user_guide/workflows/evals/launch_eval.md 'Dataset scene provenance'). "
+    "verification (see docs/eval_pipeline.md 'Dataset scene provenance'). "
     "Residual first-frame differences therefore reflect scene state plus any "
     "remaining extrinsics gap (arm-mounted camera world pose is verify-only, not "
     "overridden), not an un-ingested FOV. ssim_edge and ssim_photonorm still "
@@ -75,7 +76,7 @@ class DatasetSceneSpec:
     dataset_cube_scale: Optional[float] = None
     expert_videos: dict[str, dict[str, Any]] = field(default_factory=dict)
     info: dict[str, Any] = field(default_factory=dict)
-    # None until datagen writes it (see docs/source/user_guide/workflows/evals/launch_eval.md).
+    # None until datagen writes it (see docs/eval_pipeline.md).
     dataset_robot_id: Optional[str] = None
     dataset_scene_preset_id: Optional[str] = None
     # Keyed by short camera name: {"K": 3x3, "pos": [x,y,z], "quat_wxyz": [..],
@@ -443,12 +444,12 @@ def read_sim_scene_state(base_env: Any, env_idx: int) -> SimSceneState:
     table_name = "workspace_table"
     if table_name in rigid_objects:
         table = rigid_objects[table_name]
-        table_local = (table.data.root_pos_w[env_idx] - origin).detach().cpu().tolist()
+        table_local = (table.data.root_pos_w.torch[env_idx] - origin).detach().cpu().tolist()
         state.table_local_pos = [float(x) for x in table_local]
-        state.table_local_quat = [
-            float(x) for x in table.data.root_quat_w[env_idx].detach().cpu().tolist()
+        state.table_local_quat = [  # wxyz, as the dataset records it
+            float(x) for x in xyzw_to_wxyz(table.data.root_quat_w.torch[env_idx]).detach().cpu().tolist()
         ]
-        state.table_world_z = float(table.data.root_pos_w[env_idx][2].item())
+        state.table_world_z = float(table.data.root_pos_w.torch[env_idx][2].item())
         expected = getattr(base_env, EXPECTED_TABLE_Z_ATTR, None)
         if expected is not None and env_idx < len(expected):
             state.expected_table_z_w = expected[env_idx]
@@ -458,8 +459,8 @@ def read_sim_scene_state(base_env: Any, env_idx: int) -> SimSceneState:
         # SCENE_FURNITURE_PREFIXES is the single furniture source of truth.
         if name.startswith(SCENE_FURNITURE_PREFIXES):
             continue
-        local_pos = (obj.data.root_pos_w[env_idx] - origin).detach().cpu().tolist()
-        quat = obj.data.root_quat_w[env_idx].detach().cpu().tolist()
+        local_pos = (obj.data.root_pos_w.torch[env_idx] - origin).detach().cpu().tolist()
+        quat = xyzw_to_wxyz(obj.data.root_quat_w.torch[env_idx]).detach().cpu().tolist()  # wxyz
         state.blocks[name] = {
             "position": [float(x) for x in local_pos],
             "quaternion": [float(x) for x in quat],
@@ -531,8 +532,9 @@ def _read_camera_specs(
         for conv in ("world", "ros", "opengl"):
             quat = getattr(data, f"quat_w_{conv}", None)
             if quat is not None:
-                entry[f"quat_w_{conv}"] = [
-                    float(x) for x in quat[env_idx].detach().cpu().tolist()
+                quat = getattr(quat, "torch", quat)
+                entry[f"quat_w_{conv}"] = [  # sim xyzw -> wxyz, as the dataset records it
+                    float(x) for x in xyzw_to_wxyz(quat[env_idx]).detach().cpu().tolist()
                 ]
         shape = getattr(data, "image_shape", None)
         if shape is not None:
@@ -762,9 +764,9 @@ def _compare_camera_pose(
             )
         )
 
-    # The recorder writes IsaacLab's scalar-first quat_w_world through its
-    # world->local transform (see utils/dataset_provenance.py), so a missing key
-    # is a broken readback, not a cue to try another convention.
+    # The recorder writes quat_w_world (reordered to wxyz) through its world->local
+    # transform (see utils/dataset_provenance.py); the readback above is wxyz too, so a
+    # missing key is a broken readback, not a cue to try another convention.
     rec_wxyz = np.asarray(rec["quat_wxyz"], dtype=float)
     sim_q = sim["quat_w_world"]
     angle = _quat_geodesic_angle(rec_wxyz, sim_q)
@@ -811,7 +813,7 @@ def _compare_provenance(
                     note=(
                         "dataset has no recorded "
                         f"{name}; cannot verify the eval matches datagen "
-                        "(see docs/source/user_guide/workflows/evals/launch_eval.md 'Dataset scene provenance')"
+                        "(see docs/eval_pipeline.md 'Dataset scene provenance')"
                     ),
                 )
             )
@@ -898,7 +900,7 @@ def _compare_table(
                             "recorded expected table z, so apply_setup's table write "
                             "never ran for it. The recorded block Z is relative to the "
                             "datagen table, so the scene cannot be trusted. See "
-                            "docs/source/user_guide/workflows/evals/launch_eval.md 'Dataset scene provenance'."
+                            "docs/eval_pipeline.md 'Dataset scene provenance'."
                         ),
                     )
                 )
@@ -922,7 +924,7 @@ def _compare_table(
                         "itself anchored by the recorded scene_id). This checks the "
                         "reconstruction took; that the baseline is the right one is "
                         "confirmed by the first-frame image overlay. See "
-                        "docs/source/user_guide/workflows/evals/launch_eval.md 'Dataset scene provenance'."
+                        "docs/eval_pipeline.md 'Dataset scene provenance'."
                     ),
                 )
             )
@@ -938,7 +940,7 @@ def _compare_table(
                     "dataset records NO absolute table pose AND NO table_height_delta, "
                     "so the eval table height cannot be anchored to datagen. Record "
                     "table_height_delta (or object_pose.table) at datagen, or pin "
-                    "scene_preset_id. See docs/source/user_guide/workflows/evals/launch_eval.md 'Dataset scene provenance'."
+                    "scene_preset_id. See docs/eval_pipeline.md 'Dataset scene provenance'."
                 ),
             )
         )

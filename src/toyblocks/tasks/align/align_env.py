@@ -1,557 +1,1018 @@
-import torch
-import numpy as np
-import isaaclab.sim as sim_utils
-
+import warnings
 from collections.abc import Sequence
-from typing import List
-from toyblocks.tasks.base_env import BaseEnv
-from toyblocks.utils import obs_utils, rigid_objects
-from isaaclab.assets.rigid_object.rigid_object import RigidObject
-from isaaclab.sensors.frame_transformer.frame_transformer import FrameTransformer
-from isaaclab.sensors.contact_sensor import ContactSensor, ContactSensorCfg
-from isaaclab.markers.visualization_markers import VisualizationMarkers, VisualizationMarkersCfg
-from isaaclab.markers.config import GREEN_ARROW_X_MARKER_CFG, BLUE_ARROW_X_MARKER_CFG
-from .align_env_cfg import AlignEnvCfg
-from isaaclab.utils import math
-from toyblocks.utils import randomization_utils   
 
-class AlignEnv(BaseEnv):
+import isaaclab.sim as sim_utils
+import torch
+from isaaclab.assets.rigid_object.rigid_object import RigidObject
+from isaaclab.markers.config import BLUE_ARROW_X_MARKER_CFG, GREEN_ARROW_X_MARKER_CFG
+from isaaclab.markers.visualization_markers import VisualizationMarkers, VisualizationMarkersCfg
+from isaaclab.utils import math
+
+from toyblocks.tasks.distractor_env import DistractorEnv
+from toyblocks.tasks.reward_kernels import (
+    progress_kernel,
+    progress_rate_kernel,
+    tilted_softstep_kernel,
+)
+from toyblocks.utils import randomization_utils, rigid_objects
+
+from .align_env_cfg import AlignEnvCfg
+
+
+def _rot6d(quat: torch.Tensor) -> torch.Tensor:
+    """(..., 4) xyzw -> (..., 6), the first two columns of the rotation matrix: unlike the
+    quaternion (q and -q are the same rotation) unique and continuous in the rotation."""
+    return math.matrix_from_quat(quat)[..., :2].transpose(-1, -2).flatten(-2)
+
+
+class AlignEnv(DistractorEnv):
+    """Align task: the gripper starts above a block, holds itself closed for the whole episode,
+    and has to drag the block onto a goal pose a short distance away (a yawed copy of the block),
+    optionally through a field of distractor blocks that must not be disturbed.
+
+    Position and orientation are treated alike for the whole episode: each has a rate term paid
+    beyond the episode's best so far, a refinement term inside a core around the goal, and an
+    inner term inside the success threshold. With distractors the position terms use the
+    geodesic distance to the goal, so routing around a distractor counts as progress.
+    """
+
     cfg: AlignEnvCfg
 
     block: RigidObject
-    distractors: List[RigidObject]
     goal: RigidObject
 
     # intermediate values
     object_pos: torch.Tensor
     object_quat: torch.Tensor
-    tcp_pos: torch.Tensor
-    tcp_quat: torch.Tensor
     object_to_tcp: torch.Tensor
     pos_error: torch.Tensor
-    block_corner_pts_to_goal_corner_pts_dist: torch.Tensor
-    orientation_corner_dist: torch.Tensor
+    axis_angle_error: torch.Tensor
 
-    # distractor intermediate values
-    distractors_init_pos: torch.Tensor   # (num_envs, num_distractors, 3)
-    distractors_init_quat: torch.Tensor  # (num_envs, num_distractors, 4)
-    distractors_moved: torch.Tensor
-    distractors_corner_pts_rel_ee: torch.Tensor
-    distractors_pos_error: torch.Tensor  # (num_envs, num_distractors)
-    distractors_rot_error: torch.Tensor  # (num_envs, num_distractors)
-    active_distractor_mask: torch.Tensor # (num_envs, num_distractors)
+    reach_target: torch.Tensor  # (num_envs, 3), env-local
     _reach_dist: torch.Tensor
+    _pos_dist: torch.Tensor  # (num_envs,), m, goal distance; geodesic with distractors
+    reach_rate: torch.Tensor  # (num_envs,), error shrink rate in m/s, positive = progress
+    pos_rate: torch.Tensor  # (num_envs,), m/s
+    ori_rate: torch.Tensor  # (num_envs,), rad/s
+    reach_gain: torch.Tensor  # (num_envs,), rate counted only beyond the episode's best
+    pos_gain: torch.Tensor
+    ori_gain: torch.Tensor
+    reach_retreat: torch.Tensor  # (num_envs,), rate away from the goal, >= 0
+    pos_retreat: torch.Tensor
+    ori_retreat: torch.Tensor
+    reach_at_mark: torch.Tensor  # (num_envs,) bool, at the episode's best distance so far
+    pos_at_mark: torch.Tensor
+    ori_at_mark: torch.Tensor
+    ori_fine_progress: torch.Tensor  # (num_envs,), shrink of the smoothly clamped near-goal error
+    pos_fine_progress: torch.Tensor
+    ori_inner_progress: torch.Tensor  # (num_envs,), shrink of the error clamped to the threshold
+    pos_inner_progress: torch.Tensor
+    geodesic_dist_to_goal: torch.Tensor  # (num_envs,), m, only with distractors
 
     # evaluation / visualization
     reached_pose: torch.Tensor
-    acheived_goal: torch.Tensor
-    block_corner_pts: torch.Tensor
-    goal_corner_pts: torch.Tensor
-    block_corner_pts_to_goal_corner_pts: torch.Tensor
-    block_corners_in_goal_frame: torch.Tensor
-    block_corner_visuals: VisualizationMarkers
-    goal_corner_visuals: VisualizationMarkers
+    reached_orientation: torch.Tensor
     block_arrow: VisualizationMarkers
     goal_arrow: VisualizationMarkers
+    ee_footprint_visuals: VisualizationMarkers
+    reach_target_visuals: VisualizationMarkers
+
+    def _init_cfg(self, cfg: AlignEnvCfg):
+        super()._init_cfg(cfg)
+        self.thresh_cfg = self.cfg.thresholds
+        self.term_cfg = self.cfg.termination
+        self.rew_cfg = self.cfg.reward
 
     def _setup_scene_objects(self):
-        block_sizes = torch.zeros(self.num_envs, 3, device=self.device)
-        block_sizes[:, :] = torch.rand(self.num_envs, 1, device=self.device) * (self.cfg.block_size_range[1] - self.cfg.block_size_range[0]) + self.cfg.block_size_range[0]
-        if self.cfg.randomize_block_size:
-            from toyblocks.utils.rigid_objects.spawn_indexed import bucket_isotropic_cube_sizes
-            sides = block_sizes[:, 0].cpu().tolist()
-            indices, bucket_sizes = bucket_isotropic_cube_sizes(
-                sides, self.cfg.block_size_num_buckets, self.cfg.block_size_range,
+        if self.cfg.enable_distractors:
+            assert self.cfg.use_geodesic_map, (
+                f"{self.__class__.__name__} needs use_geodesic_map for the pos terms with distractors"
             )
-            quantized_sides = torch.tensor(
-                [bucket_sizes[i][0] for i in indices],
-                device=self.device, dtype=torch.float32,
+            assert self.cfg.min_num_distractors >= 2, (
+                f"{self.__class__.__name__} always places column 0 plus one more distractor, got "
+                f"{self.cfg.min_num_distractors=}"
             )
-            block_sizes[:, :] = quantized_sides.unsqueeze(1)
-        self.block_sizes = block_sizes if self.cfg.randomize_block_size else torch.tensor(self.cfg.block_size, device=self.device, dtype=torch.float32).unsqueeze(0).expand(self.num_envs, -1).clone()
-        block_sizes_list = self.block_sizes.cpu().tolist()
-        bucket_kw = dict(
-            max_unique_assets=self.cfg.block_size_num_buckets,
-            size_range=self.cfg.block_size_range,
-        ) if self.cfg.randomize_block_size else {}
-        self.block = rigid_objects.create_toy_block(
-            prim_path="/World/envs/env_.*/Block",
-            size=block_sizes_list if self.cfg.randomize_block_size else self.cfg.block_size,
-            init_pos=(0.0, 0.0, self.cfg.block_size[2] / 2),
-            **bucket_kw,
+
+        scene_cfg = self.cfg.scene
+        scene_cfg.block = rigid_objects.create_toy_block(
+            prim_path="/World/envs/env_[^/]+/Block",
+            sizes=self.block_profile_sizes,
+            init_pos=(0.5, 0.0, self.dr_cfg.block_size[2] / 2),
         )
-        self.scene.rigid_objects["block"] = self.block
-
-        distractors = []
-        underground_z = -1.05 + self.cfg.block_size[2] / 2  # matches base_env.py ground plane at z=-1.05
-        for i in range(self.cfg.num_distractors):
-            distractor = rigid_objects.create_cuboid(
-                prim_path=f"/World/envs/env_.*/Distractor_{i}",
-                size=block_sizes_list if self.cfg.randomize_block_size else self.cfg.block_size,
-                diffuse_color=(1.0, 0.0, 0.0),
-                init_pos=(1.0, 0.0, underground_z),
-                **bucket_kw,
-            )
-            self.scene.rigid_objects[f"distractor_{i}"] = distractor
-            distractors.append(distractor)
-        self.distractors = distractors
-
-        self.goal = rigid_objects.create_toy_block(
-            prim_path="/World/envs/env_.*/Goal",
-            size=block_sizes_list if self.cfg.randomize_block_size else self.cfg.block_size,
-            init_pos=(0.0, 0.0, self.cfg.block_size[2] / 2),
+        scene_cfg.goal = rigid_objects.create_toy_block(
+            prim_path="/World/envs/env_[^/]+/Goal",
+            sizes=self.block_profile_sizes,
+            init_pos=(0.5, 0.05, self.dr_cfg.block_size[2] / 2),
+            # yaw +90 deg (xyzw), the deterministic goal used when randomize_goal_pose is off
+            init_quat=(0.0, 0.0, 2**-0.5, 2**-0.5),
             kinematic=True,
             collision=False,
-            **bucket_kw,
+            visible=True,
         )
-        self.scene.rigid_objects["goal"] = self.goal
+        # NOTE: newton treats no collision as massless w/o setting a value, causes issues
+        for goal_spawn in getattr(scene_cfg.goal.spawn, "assets_cfg", [scene_cfg.goal.spawn]):
+            goal_spawn.mass_props = {"/Alphabet_Block": [sim_utils.MassCfg(mass=1.0)]}
+            goal_spawn.mass_props_create_if_missing = True
+        if self.block_profile_ids_per_env is not None:
+            scene_cfg.block.spawn.asset_indices = self.block_profile_ids_per_env
+            scene_cfg.goal.spawn.asset_indices = self.block_profile_ids_per_env
 
-        # Contact sensors: each finger vs the table surface.
-        env_ns = self.scene.env_regex_ns
-        table_filter = [f"{env_ns}/workspace_table"]
-        for finger in ["left_inner_finger", "right_inner_finger"]:
-            cfg = ContactSensorCfg(
-                prim_path=f"{env_ns}/Robot/panda/{finger}",
-                filter_prim_paths_expr=table_filter,
-                track_air_time=False,
-                history_length=1,
-            )
-            self.scene.sensors[f"contact:finger_{finger}"] = ContactSensor(cfg)
+        super()._setup_scene_objects()
 
-        colors = [(1.0, 0.0, 0.0), (1.0, 0.5, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 1.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (0.0, 1.0, 0.5)]
-        
-        cube_corner_cfg = VisualizationMarkersCfg(
-            prim_path="/Visuals/CubeCornerVisuals",
-            markers={
-                f'corner_pt_visual_{i}': sim_utils.SphereCfg(
-                    radius=0.0025,
-                    visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(colors[i])),
-                )
-                for i in range(8)
-            }
+    def _setup_scene(self):
+        super()._setup_scene()
+        self.block: RigidObject = self.scene["block"]
+        self.goal: RigidObject = self.scene["goal"]
+
+        self.block_arrow = VisualizationMarkers(
+            cfg=GREEN_ARROW_X_MARKER_CFG.replace(prim_path="/Visuals/BlockArrow")
         )
-        self.cube_corner_visuals = VisualizationMarkers(cfg=cube_corner_cfg)
-        self.cube_corner_visuals.set_visibility(True)
-        self.goal_corner_visuals = VisualizationMarkers(cfg=cube_corner_cfg.replace(prim_path="/Visuals/GoalCornerVisuals"))
-        self.goal_corner_visuals.set_visibility(True)
-        self.block_arrow = VisualizationMarkers(cfg=GREEN_ARROW_X_MARKER_CFG.replace(prim_path="/Visuals/BlockArrow"))
-        self.goal_arrow = VisualizationMarkers(cfg=BLUE_ARROW_X_MARKER_CFG.replace(prim_path="/Visuals/GoalArrow"))
+        self.goal_arrow = VisualizationMarkers(
+            cfg=BLUE_ARROW_X_MARKER_CFG.replace(prim_path="/Visuals/GoalArrow")
+        )
         self.block_arrow.set_visibility(True)
         self.goal_arrow.set_visibility(True)
 
+        # NOTE: hacky alternative to explicit collision checking at init
+        ee_footprint_cfg = VisualizationMarkersCfg(
+            prim_path="/Visuals/EeFootprintVisuals",
+            markers={
+                f"ee_footprint_corner_{i}": sim_utils.SphereCfg(
+                    radius=0.0025,
+                    visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 1.0, 1.0)),
+                )
+                for i in range(4)
+            },
+        )
+        self.ee_footprint_visuals = VisualizationMarkers(cfg=ee_footprint_cfg)
+        self.ee_footprint_visuals.set_visibility(True)
+
+        # Center of the reach set (the block).
+        reach_target_cfg = VisualizationMarkersCfg(
+            prim_path="/Visuals/ReachTargetVisuals",
+            markers={
+                "reach_target": sim_utils.SphereCfg(
+                    radius=0.005,
+                    visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 1.0)),
+                )
+            },
+        )
+        self.reach_target_visuals = VisualizationMarkers(cfg=reach_target_cfg)
+        self.reach_target_visuals.set_visibility(True)
+
     def _after_scene_setup(self):
         super()._after_scene_setup()
-        self.distractors_init_pos = torch.zeros(self.num_envs, self.cfg.num_distractors, 3, device=self.device)
-        self.distractors_init_quat = torch.zeros(self.num_envs, self.cfg.num_distractors, 4, device=self.device)
-        self.active_distractor_mask = torch.zeros(self.num_envs, self.cfg.num_distractors, dtype=torch.bool, device=self.device)
+        # errors at the start of the step; nan after a reset so the first step's rate is 0
+        self._last_reach_dist = torch.full((self.num_envs,), float("nan"), device=self.device)
+        self._last_pos_dist = self._last_reach_dist.clone()
+        self._last_ori_err = self._last_reach_dist.clone()
+        self._last_ori_fine = self._last_reach_dist.clone()
+        self._last_pos_fine = self._last_reach_dist.clone()
+        self._last_ori_inner = self._last_reach_dist.clone()
+        self._last_pos_inner = self._last_reach_dist.clone()
+        # best distance so far this episode; nan until the first post-reset compute
+        self._reach_mark = self._last_reach_dist.clone()
+        self._pos_mark = self._last_reach_dist.clone()
+        self._ori_mark = self._last_reach_dist.clone()
+        self._in_success = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        # tcp_pos at the start of the step; nan after a reset so the first step's rate is 0
+        self.last_tcp_pos = torch.full((self.num_envs, 3), float("nan"), device=self.device)
+        self.last_last_tcp_pos = self.last_tcp_pos.clone()
+        self.tcp_rate_max = torch.zeros(self.num_envs, device=self.device)
 
-        # Per-slot movement thresholds: slot 0 is tight, slots 1+ are loose
-        self._distractor_pos_threshold = torch.full(
-            (self.num_envs, self.cfg.num_distractors), self.cfg.extra_distractor_distance_threshold, device=self.device
-        )
-        self._distractor_pos_threshold[:, 0] = self.cfg.distractor_distance_threshold
-        self._distractor_rot_threshold = torch.full(
-            (self.num_envs, self.cfg.num_distractors), self.cfg.extra_distractor_orientation_threshold, device=self.device
-        )
-        self._distractor_rot_threshold[:, 0] = self.cfg.distractor_orientation_threshold
+        # Hold the gripper closed to `gripper_close_fraction` of its travel
+        self._finger_joint_ids, _ = self.robot.articulation.find_joints(["finger_joint"])
+        finger_upper = self.robot.articulation.data.joint_pos_limits.torch[
+            0, self._finger_joint_ids, 1
+        ]
+        self.robot.articulation.data.default_joint_pos.torch[:, self._finger_joint_ids] = (
+            self.robot_cfg.gripper_close_fraction * finger_upper
+        ).unsqueeze(0)
 
-        self._finger_contact_sensors = [
-            self.scene.sensors["contact:finger_left_inner_finger"],
-            self.scene.sensors["contact:finger_right_inner_finger"],
+        # NOTE: avoid gripper joints since policy doesn't control those
+        self._tracking_joint_ids = [
+            i
+            for i, n in enumerate(self.robot.articulation.joint_names)
+            if not any(k in n for k in ("finger", "knuckle"))
         ]
 
-        # reach-curriculum latch: True once the tcp has reached the block this episode (see _get_rewards)
-        self._reach_achieved = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
-
-        # Hold the gripper closed to `gripper_close_fraction` of its travel 
-        self._finger_joint_ids, _ = self.robot.articulation.find_joints(["finger_joint"])
-        finger_upper = self.robot.articulation.data.joint_pos_limits[0, self._finger_joint_ids, 1]  # (n_finger,)
-        self._gripper_close_target = self.cfg.gripper_close_fraction * finger_upper
-        self.robot.articulation.data.default_joint_pos[:, self._finger_joint_ids] = self._gripper_close_target.unsqueeze(0)
-
-        # Track the true gripper contact point (fingertip midpoint) for the reach metric.
-        self._inner_finger_body_ids, _ = self.robot.articulation.find_bodies(["left_inner_finger", "right_inner_finger"])
-        self._finger_tip_local = torch.tensor([0.0433, 0.0, 0.1388], device=self.device)
-
     def _update_visualization_markers(self):
-        self.block_arrow.visualize(self.block.data.root_pos_w, self.block.data.root_quat_w)
-        self.goal_arrow.visualize(self.goal.data.root_pos_w, self.goal.data.root_quat_w)
-        corner_translations = (self.block_corner_pts + self.scene.env_origins.unsqueeze(1)).reshape(self.num_envs * 8, 3)
-        corner_indices = list(range(8)) * self.num_envs
-        self.cube_corner_visuals.visualize(translations=corner_translations, marker_indices=corner_indices)
-        goal_corner_translations = (self.goal_corner_pts + self.scene.env_origins.unsqueeze(1)).reshape(self.num_envs * 8, 3)
-        goal_corner_indices = list(range(8)) * self.num_envs
-        self.goal_corner_visuals.visualize(translations=goal_corner_translations, marker_indices=goal_corner_indices)
+        super()._update_visualization_markers()
+        self.block_arrow.visualize(
+            self.block.data.root_pos_w.torch, self.block.data.root_quat_w.torch
+        )
+        self.goal_arrow.visualize(self.goal.data.root_pos_w.torch, self.goal.data.root_quat_w.torch)
+        self.reach_target_visuals.visualize(
+            translations=(self.reach_target + self.scene.env_origins).repeat_interleave(2, dim=0)
+        )
+
+        half_l = self.init_cfg.ee_footprint_half_length
+        half_w = self.init_cfg.ee_footprint_half_width
+        footprint_corners_local = torch.tensor(
+            [
+                [half_w, half_l, 0.0],
+                [half_w, -half_l, 0.0],
+                [-half_w, -half_l, 0.0],
+                [-half_w, half_l, 0.0],
+            ],
+            device=self.device,
+        )
+        footprint_corners_local = (
+            footprint_corners_local.unsqueeze(0).expand(self.num_envs, -1, -1).reshape(-1, 3)
+        )
+        tcp_quat_exp = self.tcp_quat.unsqueeze(1).expand(-1, 4, -1).reshape(-1, 4)
+        rotated_corners = math.quat_apply(tcp_quat_exp, footprint_corners_local)
+        tcp_pos_w = (self.tcp_pos + self.scene.env_origins).unsqueeze(1).expand(-1, 4, -1)
+        footprint_translations = (tcp_pos_w.reshape(-1, 3) + rotated_corners).reshape(
+            self.num_envs * 4, 3
+        )
+        footprint_translations[:, 2] += 0.05
+        footprint_indices = list(range(4)) * self.num_envs
+        self.ee_footprint_visuals.visualize(
+            translations=footprint_translations, marker_indices=footprint_indices
+        )
 
     @property
     def visualization_markers(self) -> dict:
         return {
+            **super().visualization_markers,
             "block_arrow": self.block_arrow,
             "goal_arrow": self.goal_arrow,
-            "cube_corners": self.cube_corner_visuals,
-            "goal_cube_corners": self.goal_corner_visuals
-          }
-
-    @property
-    def ee_frame(self) -> FrameTransformer:
-        return self.scene.sensors["frame_transformer:ee"]
-
-
-    def _transform_corners_to_frame(self, frame: FrameTransformer, corner_points: torch.Tensor) -> torch.Tensor:
-        """
-        Transforms the corner points into the frame of the given frame transformer.
-        Args:
-            frame: FrameTransformer to transform the data into.
-            corner_points: Corner points to transform. (N, K, 3)
-
-        Returns:
-            Transformed corner points. (N, K * 3)
-        """
-        N, K = corner_points.shape[:2]
-        corner_points_flat = corner_points.reshape(-1, 3)
-        unit_quat = torch.zeros(N * K, 4, device=corner_points.device)
-        unit_quat[:, 0] = 1.0
-
-        target_pos_w_expanded = frame.data.target_pos_w.expand(N, K, -1).reshape(-1, 3)
-        target_quat_w_expanded = frame.data.target_quat_w.expand(N, K, -1).reshape(-1, 4)
-
-        corner_points_rel_flat, _ = math.subtract_frame_transforms(
-        target_pos_w_expanded, target_quat_w_expanded, corner_points_flat, unit_quat
-        )
-
-        return corner_points_rel_flat.reshape(N, K * 3)
+            "ee_footprint": self.ee_footprint_visuals,
+            "reach_target": self.reach_target_visuals,
+        }
 
     def _compute_goals(self):
-        # TODO: rename this. This fn actually computes everything rl-env specific that tamp won't 
-        # need to compute or will get from somewhere else.
-        self.goal_pos = self.goal.data.root_pos_w.clone() - self.scene.env_origins
-        self.goal_pos[:, 2] = self.block_sizes[:,2] / 2 + self.table_height_offset
-        self.goal_quat = self.goal.data.root_quat_w
-        # Table contact
-        left_force  = self._finger_contact_sensors[0].data.force_matrix_w[:, 0, 0, :].norm(dim=-1)  # (num_envs,)
-        right_force = self._finger_contact_sensors[1].data.force_matrix_w[:, 0, 0, :].norm(dim=-1)  # (num_envs,)
-        self.table_penetration = left_force + right_force  # (num_envs,), >0 when fingers touch table
+        self.goal_pos = self.goal.data.root_pos_w.torch.clone() - self.scene.env_origins
+        self.goal_quat = self.goal.data.root_quat_w.torch
 
     def _compute_intermediate_values(self):
-        self.object_pos = self.block.data.root_pos_w - self.scene.env_origins
-        self.object_quat = self.block.data.root_quat_w
-        self.tcp_pos = self.ee_frame.data.target_pos_w[:, 0] - self.scene.env_origins
-        self.tcp_quat = self.ee_frame.data.target_quat_w[:, 0] 
+        super()._compute_intermediate_values()
+        self.object_pos = self.block.data.root_pos_w.torch - self.scene.env_origins
+        self.object_quat = self.block.data.root_quat_w.torch
         self.object_to_tcp = self.tcp_pos - self.object_pos
 
-        # Reach target = center of the block's top face, measured from the true gripper contact point (fingertip
-        # midpoint). Can't use TCP because it shifts when the gripper is closed.
-        finger_body_pos = self.robot.articulation.data.body_pos_w[:, self._inner_finger_body_ids]    # (N, 2, 3)
-        finger_body_quat = self.robot.articulation.data.body_quat_w[:, self._inner_finger_body_ids]  # (N, 2, 4)
-        tip_local = self._finger_tip_local.view(1, 1, 3).expand(self.num_envs, 2, 3).reshape(-1, 3)
-        tip_world = finger_body_pos.reshape(-1, 3) + math.quat_apply(finger_body_quat.reshape(-1, 4), tip_local)
-        self.fingertip_pos = tip_world.reshape(self.num_envs, 2, 3).mean(dim=1) - self.scene.env_origins  # env-local
-        top_face_center = self.object_pos.clone()
-        top_face_center[:, 2] += self.block_sizes[:, 2] / 2
-        reach_vec = self.fingertip_pos - top_face_center
-        self._reach_dist = reach_vec.norm(dim=-1)
+        self.pos_error, self.axis_angle_error = math.compute_pose_error(
+            self.object_pos, self.object_quat, self.goal_pos, self.goal_quat
+        )
+        pos_err = self.pos_error.norm(dim=-1)
+        ori_err = self.axis_angle_error.norm(dim=-1)
+        self.reached_orientation = ori_err < self.cfg.orientation_threshold
+        self.reached_pose = (pos_err < self.cfg.distance_threshold) & self.reached_orientation
 
-        self.pos_error, self.axis_angle_error = math.compute_pose_error(self.object_pos, self.object_quat, self.goal_pos, self.goal_quat)
-        self.reached_pose = (self.pos_error.norm(dim=-1) < self.cfg.distance_threshold) & (self.axis_angle_error.norm(dim=-1) < self.cfg.orientation_threshold)
+        # Reach set, in the table frame: the cylinder around the block over the reach_z_frac band of
+        # its height, radius sqrt(2) * half side + tip width, minus the block's own footprint (the
+        # yawed square, from the block axes projected onto the table). _reach_dist is the distance.
+        half = self.block_sizes[:, 0] / 2
+        table_quat_inv = math.quat_inv(self.table_quat)
+        rel = math.quat_apply(table_quat_inv, self.ee_tip_pos - self.object_pos)
+        axes = math.quat_apply(
+            math.quat_mul(table_quat_inv, self.object_quat).repeat_interleave(3, dim=0),
+            torch.eye(3, device=self.device).repeat(self.num_envs, 1),
+        ).view(self.num_envs, 3, 3)[:, :, :2]
+        d_out = (rel[:, :2].norm(dim=-1) - (2**0.5 * half + self.robot_cfg.ee_tip_width)).clamp(
+            min=0.0
+        )
+        d_in = (half - (axes @ rel[:, :2].unsqueeze(-1)).squeeze(-1).abs().amax(dim=1)).clamp(
+            min=0.0
+        )
+        d_xy = d_out + d_in
+        z_lo, z_hi = ((f - 0.5) * 2 * half for f in self.cfg.reach_z_frac)
+        d_z = (z_lo - rel[:, 2]).clamp(min=0.0) + (rel[:, 2] - z_hi).clamp(min=0.0)
+        self.reach_target = self.object_pos
+        self.fingertip_pos = self.ee_tip_pos
+        self._reach_dist = torch.sqrt(d_xy.square() + d_z.square())
+        # goal distance routed around the distractors when they are on, straight-line otherwise
+        if self.cfg.enable_distractors and self.cfg.use_geodesic_map:
+            self.geodesic_dist_to_goal = self._sample_geodesic_field(self.object_pos)
+            self._pos_dist = self.geodesic_dist_to_goal
+        else:
+            self._pos_dist = pos_err
 
-        self.block_corner_pts = obs_utils.cube_corner_points(self.block) - self.scene.env_origins.unsqueeze(1)
+        # per-second shrink rate of each task error; positive = moving towards the goal
+        self.reach_rate = torch.nan_to_num(
+            (self._last_reach_dist - self._reach_dist) / self.step_dt, nan=0.0
+        )
+        self.pos_rate = torch.nan_to_num(
+            (self._last_pos_dist - self._pos_dist) / self.step_dt, nan=0.0
+        )
+        self.ori_rate = torch.nan_to_num((self._last_ori_err - ori_err) / self.step_dt, nan=0.0)
 
-        # get all distractors' corner points in tensor (num_envs, 24 * num_distractors)
-        num_dist = len(self.distractors)
-        dist_pos_w = torch.stack([d.data.root_pos_w for d in self.distractors], dim=1)   # (N, num_dist, 3)
-        dist_quat_w = torch.stack([d.data.root_quat_w for d in self.distractors], dim=1) # (N, num_dist, 4)
-        half_sizes = torch.stack(
-            [(obs_utils.get_bounding_box(d)[:, 1] - obs_utils.get_bounding_box(d)[:, 0]) / 2.0
-             for d in self.distractors], dim=1
-        )  # (N, num_dist, 3)
-        signs = obs_utils.ENDPOINT_SIGNS.to('cuda:0' if torch.cuda.is_available() else 'cpu')  # (8, 3)
-        endpoints_local = signs[None, None] * half_sizes[:, :, None, :]  # (N, num_dist, 8, 3)
-        K = 8
-        endpoints_flat = endpoints_local.reshape(-1, 3)
-        quat_expanded = dist_quat_w.unsqueeze(2).expand(-1, -1, K, -1).reshape(-1, 4)
-        pos_expanded  = dist_pos_w.unsqueeze(2).expand(-1, -1, K, -1).reshape(-1, 3)
-        all_corners_w = (pos_expanded + math.quat_apply(quat_expanded, endpoints_flat)).reshape(self.num_envs, num_dist * K, 3)
-        self.distractors_corner_pts_rel_ee = self._transform_corners_to_frame(self.ee_frame, all_corners_w)
-        # Zero out corner observations for inactive distractor slots
-        active_corners_mask = self.active_distractor_mask.repeat_interleave(K * 3, dim=1)  # (N, num_dist*K*3)
-        self.distractors_corner_pts_rel_ee = self.distractors_corner_pts_rel_ee * active_corners_mask
+        # progress beyond the episode's best so far, and retreat
+        self.reach_gain, self._reach_mark, self.reach_at_mark = self._progress(
+            self._reach_dist, self._reach_mark, self.rew_cfg.reach_mark_tol
+        )
+        self.pos_gain, self._pos_mark, self.pos_at_mark = self._progress(
+            self._pos_dist, self._pos_mark, self.rew_cfg.pos_mark_tol
+        )
+        self.ori_gain, self._ori_mark, self.ori_at_mark = self._progress(
+            ori_err, self._ori_mark, self.rew_cfg.ori_mark_tol
+        )
+        self.reach_retreat = (-self.reach_rate).clamp(min=0.0)
+        self.pos_retreat = (-self.pos_rate).clamp(min=0.0)
+        self.ori_retreat = (-self.ori_rate).clamp(min=0.0)
 
-        # see if the distractors have moved (only active slots count)
-        distractors_pos, distractors_quat = obs_utils.distractors_pos_and_quat(self.distractors)
-        distractor_pos_error, distractor_rot_error = math.compute_pose_error(self.distractors_init_pos.reshape(-1, 3), self.distractors_init_quat.reshape(-1, 4), distractors_pos, distractors_quat)
-        self.distractors_pos_delta = distractor_pos_error.reshape(self.num_envs, -1, 3)   # (num_envs, num_distractors, 3)
-        self.distractors_rot_delta = distractor_rot_error.reshape(self.num_envs, -1, 3)   # (num_envs, num_distractors, 3) axis-angle
-        self.distractors_pos_error = self.distractors_pos_delta.norm(dim=-1)  # (num_envs, num_distractors)
-        self.distractors_rot_error = self.distractors_rot_delta.norm(dim=-1)  # (num_envs, num_distractors)
-        self.distractors_moved = (
-            (self.distractors_pos_error > self._distractor_pos_threshold) & self.active_distractor_mask
-        ).any(dim=-1) | (
-            (self.distractors_rot_error > self._distractor_rot_threshold) & self.active_distractor_mask
-        ).any(dim=-1)
+        # near-goal errors with a smooth clamp: slope 1 - smoothstep(err / core), so the linear
+        # refinement terms ramp in from 0 at the core edge to full pay at the goal
+        s = (ori_err / self.rew_cfg.ori_core).clamp(max=1.0)
+        self._ori_fine = self.rew_cfg.ori_core * (s - s**3 + s**4 / 2)
+        s = (self._pos_dist / self.rew_cfg.pos_core).clamp(max=1.0)
+        self._pos_fine = self.rew_cfg.pos_core * (s - s**3 + s**4 / 2)
+        self.ori_fine_progress = torch.nan_to_num(self._last_ori_fine - self._ori_fine, nan=0.0)
+        self.pos_fine_progress = torch.nan_to_num(self._last_pos_fine - self._pos_fine, nan=0.0)
+        # inside the success thresholds the clamped errors pay again, at the inner weights
+        self._ori_inner = ori_err.clamp(max=self.cfg.orientation_threshold)
+        self._pos_inner = pos_err.clamp(max=self.cfg.distance_threshold)
+        self.ori_inner_progress = torch.nan_to_num(self._last_ori_inner - self._ori_inner, nan=0.0)
+        self.pos_inner_progress = torch.nan_to_num(self._last_pos_inner - self._pos_inner, nan=0.0)
 
-        # if the task was solved or not
-        self.acheived_goal = self.reached_pose & ~self.distractors_moved
+        # per-step regularization values, as in RotateEnv
+        ids = self._tracking_joint_ids
+        data = self.robot.articulation.data
+        self.torque_mag = self.robot.articulation.actuators.applied_effort.torch.norm(dim=-1)
+        self.act_mag = self.actions.norm(dim=-1)
+        self.act_rate = (self.actions - self.prev_actions).norm(dim=-1)
+        target = self.robot.articulation.actuators.target_command.position.torch
+        self.joint_tracking_err = (target[:, ids] - data.joint_pos.torch[:, ids]).norm(dim=-1)
+        self.tcp_rate = torch.nan_to_num((self.tcp_pos - self.last_tcp_pos).norm(dim=-1), nan=0.0)
+        self.tcp_smoothness = torch.nan_to_num(
+            (self.tcp_pos - 2 * self.last_tcp_pos + self.last_last_tcp_pos).norm(dim=-1), nan=0.0
+        )
+        self.joint_vel_ratio = (
+            data.joint_vel.torch[:, ids].abs() / data.joint_vel_limits.torch[:, ids]
+        ).amax(dim=-1)
+        joint_acc_limits = torch.as_tensor(self.thresh_cfg.joint_acc_limits, device=self.device)
+        self.joint_acc_ratio = (data.joint_acc.torch[:, ids].abs() / joint_acc_limits).amax(dim=-1)
 
-        self.goal_corner_pts = obs_utils.cube_corner_points(self.block, self.goal_pos, self.goal_quat)
-        self.block_corner_pts_to_goal_corner_pts_dist = (self.block_corner_pts - self.goal_corner_pts).norm(dim=-1).mean(dim=-1)
-
-        # Block corners expressed in the goal frame — invariant to absolute world-frame
-        # orientation, so the policy sees the same representation across all 24 block symmetries.
-        q_inv = math.quat_inv(self.goal_quat)  # (N, 4)
-        delta = self.block_corner_pts - self.object_pos.unsqueeze(1)  # (N, 8, 3)
-        q_inv_exp = q_inv.unsqueeze(1).expand(-1, 8, -1).reshape(-1, 4)  # (N*8, 4)
-        self.block_corners_in_goal_frame = math.quat_apply(q_inv_exp, delta.reshape(-1, 3)).reshape(self.num_envs, -1)  # (N, 24)
+    def _progress(
+        self, dist: torch.Tensor, mark: torch.Tensor, tol: float
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        gain = torch.nan_to_num(((mark - dist) / self.step_dt).clamp(min=0.0), nan=0.0)
+        mark = torch.fmin(mark, dist)
+        return gain, mark, dist <= mark + tol
 
     def _get_obs_extra(self) -> dict:
-        masked_pos_delta = self.distractors_pos_delta * self.active_distractor_mask.unsqueeze(-1)
-        masked_rot_delta = self.distractors_rot_delta * self.active_distractor_mask.unsqueeze(-1)
-        return dict(
-            # WARNING: distractors_corner_pts_rel_ee must be the first obs here for attention agent to work. Don't change the order!
-            distractors_corner_pts_rel_ee=self.distractors_corner_pts_rel_ee.reshape(self.num_envs, -1),
-            object_pos=self.object_pos,
-            # object_quat=self.object_quat,
-            object_to_tcp=self.object_to_tcp,
-            tcp_pos=self.tcp_pos,
-            tcp_quat=self.tcp_quat,
-            # block_corner_pts=self.block_corner_pts.reshape(self.num_envs, -1),
-            distractors_pos_delta=masked_pos_delta.reshape(self.num_envs, -1),
-            distractors_rot_delta=masked_rot_delta.reshape(self.num_envs, -1),
+        obs = super()._get_obs_extra()
+        tcp_quat_inv = math.quat_inv(self.tcp_quat)  # (N, 4)
+        obs.update(
+            object_pos=math.quat_apply(tcp_quat_inv, self.object_pos - self.tcp_pos),
+            object_rot6d=_rot6d(math.quat_mul(tcp_quat_inv, self.object_quat)),
+            block_sizes=self.block_sizes,
+            # how far behind the episode's best distance the tip / block sit, so the marks are observable
+            reach_deficit=(self._reach_dist - self._reach_mark).unsqueeze(-1),
+            pos_deficit=(self._pos_dist - self._pos_mark).unsqueeze(-1),
+            ori_deficit=(self.axis_angle_error.norm(dim=-1) - self._ori_mark).unsqueeze(-1),
         )
+        if self.cfg.enable_distractors:
+            # DistractorEnv zeroes the quats of inactive slots, which have no rotation matrix
+            distractors_quat: torch.Tensor = obs.pop("distractors_quat").unflatten(-1, (-1, 4))
+            active: torch.Tensor = distractors_quat.any(dim=-1, keepdim=True)
+            distractors_quat = torch.where(
+                active, distractors_quat, distractors_quat.new_tensor([0.0, 0.0, 0.0, 1.0])
+            )
+            obs["distractors_rot6d"] = (_rot6d(distractors_quat) * active).flatten(1)
+        return obs
 
     def _get_obs_goal(self) -> dict:
+        tcp_quat_inv = math.quat_inv(self.tcp_quat)  # (N, 4)
         return dict(
-            # goal_corner_pts=self.goal_corner_pts.reshape(self.num_envs, -1),
-            # block_corner_pts_to_goal_corner_pts=(self.block_corner_pts - self.goal_corner_pts).reshape(self.num_envs, -1),
-            block_corners_in_goal_frame=self.block_corners_in_goal_frame,
-            pos_error=self.pos_error,
-            axis_angle_error=self.axis_angle_error,
+            goal_pos=math.quat_apply(tcp_quat_inv, self.goal_pos - self.tcp_pos),
+            goal_rot6d=_rot6d(math.quat_mul(tcp_quat_inv, self.goal_quat)),
+            # the turn left from the block to the goal orientation, as seen from the tcp
+            axis_angle_error=math.quat_apply(tcp_quat_inv, self.axis_angle_error),
         )
 
-    def _get_obs_privileged(self) -> dict:
-        # Privileged params seen only by the critic (asymmetric actor-critic).
-        return dict(
-            table_height_offset=self.table_height_offset.unsqueeze(-1),
-            table_friction=self.table_friction,
-            block_friction=self.block_friction,
-            block_side_length=self.block_sizes[:, 0:1],
-            reach_achieved=self._reach_achieved.float().unsqueeze(-1),
+    def _get_reward_terms(self) -> dict[str, torch.Tensor]:
+        reward_terms = super()._get_reward_terms()
+        beta = self.rew_cfg.reg_tilt_beta
+
+        # NOTE: these assume delta actions (so e.g. mag is vel, rate is acc, smoothness is jerk)
+        reward_torque = tilted_softstep_kernel(self.torque_mag, *self.thresh_cfg.torque[:2], beta)
+        reward_act_mag = tilted_softstep_kernel(self.act_mag, *self.thresh_cfg.act_mag[:2], beta)
+        reward_act_rate = tilted_softstep_kernel(self.act_rate, *self.thresh_cfg.act_rate[:2], beta)
+        reward_act_smoothness = torch.exp(
+            -(
+                (self.actions - 2 * self.prev_actions + self.prev_prev_actions).norm(dim=-1) / 3.0
+            ).square()
         )
+        reward_joint_tracking = tilted_softstep_kernel(
+            self.joint_tracking_err, *self.thresh_cfg.joint_tracking[:2], beta
+        )
+        reward_tcp_rate = tilted_softstep_kernel(self.tcp_rate, *self.thresh_cfg.tcp_rate[:2], beta)
+        reward_max_tcp_rate = tilted_softstep_kernel(
+            self.tcp_rate_max, *self.thresh_cfg.tcp_rate[:2], beta
+        )
+        reward_tcp_smoothness = tilted_softstep_kernel(
+            self.tcp_smoothness, *self.thresh_cfg.tcp_smoothness[:2], beta
+        )
+        reward_dof_vel = tilted_softstep_kernel(
+            self.joint_vel_ratio, *self.thresh_cfg.joint_vel_ratio[:2], beta
+        )
+        reward_dof_acc = tilted_softstep_kernel(
+            self.joint_acc_ratio, *self.thresh_cfg.joint_acc_ratio[:2], beta
+        )
+
+        reward_reach_rate = progress_rate_kernel(
+            self.reach_gain,
+            self.reach_retreat,
+            self.reach_at_mark,
+            self.rew_cfg.reach_rate_target,
+            self.rew_cfg.rate_floor,
+            self.rew_cfg.reach_rate_band,
+            self.rew_cfg.reach_rate_fall,
+            self.rew_cfg.rate_regress_scale,
+        )
+        reward_pos_rate = progress_rate_kernel(
+            self.pos_gain,
+            self.pos_retreat,
+            self.pos_at_mark,
+            self.rew_cfg.pos_rate_target,
+            self.rew_cfg.rate_floor,
+            self.rew_cfg.pos_rate_band,
+            self.rew_cfg.pos_rate_fall,
+            self.rew_cfg.rate_regress_scale,
+        )
+        reward_ori_rate = progress_rate_kernel(
+            self.ori_gain,
+            self.ori_retreat,
+            self.ori_at_mark,
+            self.rew_cfg.ori_rate_target,
+            self.rew_cfg.rate_floor,
+            self.rew_cfg.ori_rate_band,
+            self.rew_cfg.ori_rate_fall,
+            self.rew_cfg.rate_regress_scale,
+        )
+        reward_ori_fine = progress_kernel(
+            self.ori_fine_progress,
+            self.step_dt,
+            self.rew_cfg.ori_rate_target,
+            self.rew_cfg.ori_rate_fall,
+            self.rew_cfg.rate_regress_scale,
+        )
+        reward_pos_fine = progress_kernel(
+            self.pos_fine_progress,
+            self.step_dt,
+            self.rew_cfg.pos_rate_target,
+            self.rew_cfg.pos_rate_fall,
+            self.rew_cfg.rate_regress_scale,
+        )
+        reward_ori_inner = progress_kernel(
+            self.ori_inner_progress,
+            self.step_dt,
+            self.rew_cfg.ori_rate_target,
+            self.rew_cfg.ori_rate_fall,
+            self.rew_cfg.rate_regress_scale,
+        )
+        reward_pos_inner = progress_kernel(
+            self.pos_inner_progress,
+            self.step_dt,
+            self.rew_cfg.pos_rate_target,
+            self.rew_cfg.pos_rate_fall,
+            self.rew_cfg.rate_regress_scale,
+        )
+
+        reward_terms.update(
+            {
+                "reward_reach_rate": reward_reach_rate,
+                "reward_pos_rate": reward_pos_rate,
+                "reward_ori_rate": reward_ori_rate,
+                "reward_ori_fine": reward_ori_fine,
+                "reward_pos_fine": reward_pos_fine,
+                "reward_ori_inner": reward_ori_inner,
+                "reward_pos_inner": reward_pos_inner,
+                #
+                "reward_torque": reward_torque,
+                "reward_act_mag": reward_act_mag,
+                "reward_act_rate": reward_act_rate,
+                "reward_act_smoothness": reward_act_smoothness,
+                "reward_joint_tracking": reward_joint_tracking,
+                "reward_tcp_rate": reward_tcp_rate,
+                "reward_max_tcp_rate": reward_max_tcp_rate,
+                "reward_tcp_smoothness": reward_tcp_smoothness,
+                "reward_dof_vel": reward_dof_vel,
+                "reward_dof_acc": reward_dof_acc,
+                #
+                "reached_pose": self.reached_pose.float(),
+            }
+        )
+        return reward_terms
 
     def _get_rewards(self) -> torch.Tensor:
-        # reach target = center of the block's top face (computed in _compute_intermediate_values).
-        dist_to_block = self._reach_dist
-        reach_reward = (1 - torch.tanh(dist_to_block * 5))
-        # reach reward is only active for the first part of the episode, then it's disabled.
-        self._reach_achieved |= dist_to_block < self.cfg.reach_success_threshold
-        reach_reward = reach_reward * (~self._reach_achieved).float()
+        # accumulated here, not in _get_reward_terms, since evaluate() also calls that every step
+        self.tcp_rate_max = torch.maximum(self.tcp_rate_max, self.tcp_rate)
+        safe = ~self.distractors_moved
+        success = self.reached_pose & safe
+        entered = success & ~self._in_success
+        left = ~success & self._in_success
+        self._in_success[:] = success
+        reward_terms = self._get_reward_terms()
 
-        corner_dist = self.block_corner_pts_to_goal_corner_pts_dist
-        corner_reward = torch.exp(-(corner_dist / 0.15)**2)
-        corner_reward2 = torch.exp(-(corner_dist / 0.03)**2)
-        # Dedicated orientation term to sharpen final yaw alignment near the goal
-        axis_angle_reward = (torch.exp(-(self.axis_angle_error.norm(dim=-1) / 0.1)**2) + torch.exp(-(self.axis_angle_error.norm(dim=-1) / 0.5)**2)) / 2
-        # Only reward based on slot 0 (cardinal distractor next to goal) using tight sigma.
-        slot0_pos_error = self.distractors_pos_error[:, 0]
-        slot0_rot_error = self.distractors_rot_error[:, 0]
-        distractor_reward1 = torch.exp(-(slot0_pos_error / 0.04)**2)
-        distractor_reward2 = (torch.exp(-(slot0_rot_error / 0.04)**2) + torch.exp(-(slot0_rot_error / 0.5)**2)) / 2.0
-        distractor_reward = (distractor_reward1 + distractor_reward2) / 2.0
-        # Extra distractors (slots 1+): reward for keeping them near their spawn pose.
-        extra_active = self.active_distractor_mask[:, 1:].float()          # (N, D)
-        extra_count = extra_active.sum(dim=-1).clamp(min=1.0)              # (N,)
-        extra_pos_rew = torch.exp(-(self.distractors_pos_error[:, 1:] / 0.05)**2)
-        extra_rot_rew = torch.exp(-(self.distractors_rot_error[:, 1:] / 0.5)**2)
-        extra_distractor_reward = ((extra_pos_rew + extra_rot_rew) / 2.0 * extra_active).sum(dim=-1) / extra_count
-        # binary success reward
-        success_reward = self.acheived_goal.float()
-        action_magnitude_penalty = -self.actions.norm(dim=-1)
-        positive_reward_sum = self.cfg.reach_reward_coef + self.cfg.corner_reward_coef + self.cfg.corner_reward2_coef + self.cfg.success_reward_coef + self.cfg.axis_angle_reward_coef + self.cfg.distractor_reward_coef + self.cfg.extra_distractor_reward_coef
-        # Once reach is latched off, drop its coefficient from the (per-env) denominator so the
-        # remaining align/success terms are not diluted by the now-dead reach slot.
-        denom = positive_reward_sum - self.cfg.reach_reward_coef * self._reach_achieved.float()
-        # Two-phase curriculum: before the block is reached, ONLY the reach reward is active
-        aligning = self._reach_achieved.float()
+        # the inner terms are zero outside the success thresholds, so they are left out of the
+        # normalizer: they add to the pay of the last stretch rather than dilute the rest
+        task_reward = (
+            self.rew_cfg.reach_rate_weight * reward_terms["reward_reach_rate"]
+            + self.rew_cfg.ori_rate_weight * reward_terms["reward_ori_rate"]
+            + self.rew_cfg.pos_rate_weight * reward_terms["reward_pos_rate"]
+            + self.rew_cfg.ori_fine_weight * reward_terms["reward_ori_fine"]
+            + self.rew_cfg.pos_fine_weight * reward_terms["reward_pos_fine"]
+            + self.rew_cfg.ori_inner_weight * reward_terms["reward_ori_inner"]
+            + self.rew_cfg.pos_inner_weight * reward_terms["reward_pos_inner"]
+        ) / (
+            self.rew_cfg.reach_rate_weight
+            + self.rew_cfg.ori_rate_weight
+            + self.rew_cfg.pos_rate_weight
+            + self.rew_cfg.ori_fine_weight
+            + self.rew_cfg.pos_fine_weight
+        )
+        # a disturbed distractor forfeits the task pay for the rest of the episode, not the penalties
+        task_reward = torch.where(safe, task_reward, task_reward.clamp(max=0.0))
+        regularization_reward = (
+            self.rew_cfg.torque_weight * reward_terms["reward_torque"]
+            + self.rew_cfg.act_mag_weight * reward_terms["reward_act_mag"]
+            + self.rew_cfg.act_rate_weight * reward_terms["reward_act_rate"]
+            + self.rew_cfg.joint_tracking_weight * reward_terms["reward_joint_tracking"]
+            + self.rew_cfg.tcp_rate_weight * reward_terms["reward_tcp_rate"]
+            + self.rew_cfg.max_tcp_rate_weight * reward_terms["reward_max_tcp_rate"]
+            + self.rew_cfg.tcp_smoothness_weight * reward_terms["reward_tcp_smoothness"]
+            + self.rew_cfg.dof_vel_weight * reward_terms["reward_dof_vel"]
+            + self.rew_cfg.dof_acc_weight * reward_terms["reward_dof_acc"]
+        ) / (
+            self.rew_cfg.torque_weight
+            + self.rew_cfg.act_mag_weight
+            + self.rew_cfg.act_rate_weight
+            + self.rew_cfg.joint_tracking_weight
+            + self.rew_cfg.tcp_rate_weight
+            + self.rew_cfg.max_tcp_rate_weight
+            + self.rew_cfg.tcp_smoothness_weight
+            + self.rew_cfg.dof_vel_weight
+            + self.rew_cfg.dof_acc_weight
+        )
+        # 1 while every active distractor sits where it spawned, falling off with the worst one
+        distractor_reward = (
+            self.rew_cfg.distractor_pos_weight * reward_terms["reward_distractor_pos"]
+            + self.rew_cfg.distractor_ori_weight * reward_terms["reward_distractor_ori"]
+        ) / (self.rew_cfg.distractor_pos_weight + self.rew_cfg.distractor_ori_weight)
+
+        distractor_coef = self.rew_cfg.distractor_coef if self.cfg.enable_distractors else 0.0
+        dense_coef = self.rew_cfg.task_coef + self.rew_cfg.reg_coef + distractor_coef
         reward = (
-            self.cfg.reach_reward_coef * reach_reward
-            + aligning * (
-                self.cfg.corner_reward_coef * corner_reward +
-                self.cfg.corner_reward2_coef * corner_reward2 +
-                self.cfg.success_reward_coef * success_reward +
-                self.cfg.axis_angle_reward_coef * axis_angle_reward +
-                self.cfg.distractor_reward_coef * distractor_reward +
-                self.cfg.extra_distractor_reward_coef * extra_distractor_reward
-                - self.cfg.table_collision_penalty_coef * (self.table_penetration > 0).float()
+            self.rew_cfg.task_coef * task_reward
+            + self.rew_cfg.reg_coef * regularization_reward
+            + distractor_coef * distractor_reward
+        ) / dense_coef
+        # success paid once on every entry, charged success_exit_scale times more on every exit,
+        # plus success_hold every step spent inside success_inner_frac of both thresholds
+        in_inner = (
+            (
+                self.axis_angle_error.norm(dim=-1)
+                < self.rew_cfg.success_inner_frac * self.cfg.orientation_threshold
             )
-            + self.cfg.action_magnitude_reward_coef * action_magnitude_penalty
-        ) / denom
-        return reward
+            & (
+                self.pos_error.norm(dim=-1)
+                < self.rew_cfg.success_inner_frac * self.cfg.distance_threshold
+            )
+            & safe
+        )
+        success_reward = (
+            entered.float()
+            - self.rew_cfg.success_exit_scale * left.float()
+            + self.rew_cfg.success_hold * in_inner.float()
+        )
+        return (
+            dense_coef * reward.clamp(-1.0, 1.0) + self.rew_cfg.success_coef * success_reward
+        ) / (dense_coef + self.rew_cfg.success_coef)
+
+    def _pre_physics_step(self, actions: torch.Tensor) -> None:
+        super()._pre_physics_step(actions)
+        self._last_reach_dist[:] = self._reach_dist
+        self._last_pos_dist[:] = self._pos_dist
+        self._last_ori_err[:] = self.axis_angle_error.norm(dim=-1)
+        self._last_ori_fine[:] = self._ori_fine
+        self._last_pos_fine[:] = self._pos_fine
+        self._last_ori_inner[:] = self._ori_inner
+        self._last_pos_inner[:] = self._pos_inner
+        self.last_last_tcp_pos[:] = self.last_tcp_pos
+        self.last_tcp_pos[:] = self.tcp_pos
+
+    def _get_dones(self) -> tuple[torch.Tensor, torch.Tensor]:
+        terminated, time_out = super()._get_dones()
+        if self.term_cfg.act_mag:
+            terminated |= self.act_mag >= self.thresh_cfg.act_mag[2]
+        if self.term_cfg.act_rate:
+            terminated |= self.act_rate >= self.thresh_cfg.act_rate[2]
+        if self.term_cfg.torque:
+            terminated |= self.torque_mag >= self.thresh_cfg.torque[2]
+        if self.term_cfg.joint_tracking:
+            terminated |= self.joint_tracking_err >= self.thresh_cfg.joint_tracking[2]
+        if self.term_cfg.tcp_rate:
+            terminated |= self.tcp_rate >= self.thresh_cfg.tcp_rate[2]
+        if self.term_cfg.tcp_smoothness:
+            terminated |= self.tcp_smoothness >= self.thresh_cfg.tcp_smoothness[2]
+        if self.term_cfg.joint_vel_ratio:
+            terminated |= self.joint_vel_ratio >= self.thresh_cfg.joint_vel_ratio[2]
+        if self.term_cfg.joint_acc_ratio:
+            terminated |= self.joint_acc_ratio >= self.thresh_cfg.joint_acc_ratio[2]
+        return terminated, time_out
 
     def evaluate(self) -> dict:
         result = super().evaluate()
-        result["success"] = self.acheived_goal
-        stats = result.setdefault("stats", {})
-        stats["object_to_tcp_dist"] = self.object_to_tcp.norm(dim=-1)
-        stats["reach_dist"] = self._reach_dist
+        result["success"] = self.reached_pose & ~self.distractors_moved
+        stats: dict = result.setdefault("stats", {})
+        stats["reach_error"] = self._reach_dist
+        stats["ori_error"] = self.axis_angle_error.norm(dim=-1)
         stats["pos_error"] = self.pos_error[:, :2].norm(dim=-1)
-        stats["axis_angle_error"] = self.axis_angle_error.norm(dim=-1)
-        stats["block_corner_pts_to_goal_corner_pts_dist"] = self.block_corner_pts_to_goal_corner_pts_dist
+        stats["pos_dist"] = self._pos_dist
+        stats["reach_rate"] = self.reach_rate
+        stats["ori_rate"] = self.ori_rate
+        stats["pos_rate"] = self.pos_rate
+        stats["reach_gain"] = self.reach_gain
+        stats["ori_gain"] = self.ori_gain
+        stats["pos_gain"] = self.pos_gain
+        stats["reach_at_mark"] = self.reach_at_mark.float()
+        stats["ori_at_mark"] = self.ori_at_mark.float()
+        stats["pos_at_mark"] = self.pos_at_mark.float()
+        stats.update(self._get_reward_terms())
+        stats["tcp_rate"] = self.tcp_rate
+        stats["tcp_rate_max"] = self.tcp_rate_max
+        stats["joint_vel_ratio_max"] = self.joint_vel_ratio
+        stats["joint_acc_ratio_max"] = self.joint_acc_ratio
+        stats["reached_orientation"] = self.reached_orientation.float()
         stats["reached_pose"] = self.reached_pose
-        stats["distractors_moved"] = self.distractors_moved
-        stats["table_collision"] = (self.table_penetration > 0).float()
-        stats["reach_achieved"] = self._reach_achieved.float()
         stats["action_magnitude"] = self.actions.norm(dim=-1)
+        if self.robot.articulation.actuators.applied_effort is not None:
+            stats["torque_magnitude"] = self.robot.articulation.actuators.applied_effort.torch.norm(
+                dim=-1
+            )
+        stats["action_rate"] = (self.actions - self.prev_actions).norm(dim=-1)
+        stats["action_smoothness"] = (
+            self.actions - 2 * self.prev_actions + self.prev_prev_actions
+        ).norm(dim=-1)
+        stats["joint_tracking_error"] = (
+            self.robot.articulation.actuators.target_command.position.torch[
+                :, self._tracking_joint_ids
+            ]
+            - self.robot.articulation.data.joint_pos.torch[:, self._tracking_joint_ids]
+        ).norm(dim=-1)
         return result
 
-    def _reset_idx(self, env_ids: Sequence[int] | None):
-        super()._reset_idx(env_ids)
-        # clear the reach-curriculum latch for the envs being reset
-        self._reach_achieved[env_ids] = False
+    def _reset_initialization(self, env_ids: Sequence[int]):
+        super()._reset_initialization(env_ids)
         with torch.device(self.device):
             b = len(env_ids)
+            env_ids_t = torch.as_tensor(env_ids, dtype=torch.long)
 
+            table = self.scene.rigid_objects["workspace_table"]
+            table_ref_xy = torch.tensor(table.cfg.init_state.pos[:2], dtype=torch.float32)
+            table_quat = self.table_quat[env_ids]
+            table_top_pos = self.table_top_pos[env_ids]
+
+            # 1) block: cube symmetry under a yaw; table-local xy, first candidate inside the
+            #    robot's radial reach wins, only envs with no valid candidate are redrawn
+            if self.init_cfg.randomize_block_pose:
+                block_yaw_quat = randomization_utils.random_quaterion(
+                    b, (0.0, 0.0), (0.0, 0.0), self.init_cfg.block_spawn_yaw_range, self.device
+                )
+                block_quat_local = math.quat_mul(
+                    block_yaw_quat,
+                    randomization_utils.random_cube_orientation_symmetry(b, self.device),
+                )
+                block_local = torch.zeros(b, 3)
+                block_local[:, 2] = self.block_sizes[env_ids, 2] / 2 + 5e-4
+                k = self.init_cfg.block_candidate_poses
+                r_lo, r_hi = self.init_cfg.block_spawn_robot_dist_range
+                pending = torch.arange(b)
+                for _ in range(self.init_cfg.block_reject_max_iters):
+                    if pending.numel() == 0:
+                        break
+                    p = pending.numel()
+                    xy = torch.stack(
+                        [
+                            torch.empty(p, k).uniform_(*self.init_cfg.block_spawn_x_range),
+                            torch.empty(p, k).uniform_(*self.init_cfg.block_spawn_y_range),
+                        ],
+                        dim=-1,
+                    )
+                    r = (xy + table_ref_xy).norm(dim=-1)
+                    valid = (r >= r_lo) & (r <= r_hi)
+                    block_local[pending, :2] = xy[torch.arange(p), valid.int().argmax(dim=1)]
+                    pending = pending[~valid.any(dim=1)]
+                if pending.numel() > 0:
+                    warnings.warn(
+                        f"{pending.numel()} envs: block spawn outside radius {r_lo}..{r_hi} after "
+                        f"{self.init_cfg.block_reject_max_iters} resamples",
+                        stacklevel=2,
+                    )
+            else:
+                default_pose = self.block.data.default_root_pose.torch[env_ids]
+                block_quat_local = default_pose[:, 3:7].clone()
+                block_local = default_pose[:, :3].clone()
+                block_local[:, :2] -= table_ref_xy
+                block_yaw_quat = torch.tensor([0.0, 0.0, 0.0, 1.0]).expand(b, -1)
+
+            # 2) goal: a yaw delta about the table normal; xy offset of at least two block
+            #    clearances (so distractor column 0 always fits beside it), clamped to the goal
+            #    bounds and redrawn while the clamp pulled it closer than that
+            min_clearance = (2.0**0.5) * self.block_sizes[env_ids, 0]
+            zeros = torch.zeros(b)
+            if self.init_cfg.randomize_goal_pose:
+                goal_yaw = torch.empty(b).uniform_(*self.init_cfg.goal_yaw_range)
+            else:
+                goal_yaw = torch.full((b,), torch.pi / 2)
+            goal_yaw_quat = math.quat_from_euler_xyz(zeros, zeros, goal_yaw)
+            goal_quat_local = math.quat_mul(goal_yaw_quat, block_quat_local)
+            goal_local = block_local.clone()
+            if self.init_cfg.randomize_goal_pose:
+                lo = torch.clamp(
+                    2.0 * min_clearance + 1e-3, min=self.init_cfg.goal_xy_offset_min_radius
+                )
+                hi = torch.clamp(lo, min=self.init_cfg.goal_xy_offset_max_radius)
+                pending = torch.arange(b)
+                for _ in range(self.init_cfg.goal_reject_max_iters):
+                    if pending.numel() == 0:
+                        break
+                    p = pending.numel()
+                    radius = lo[pending] + torch.rand(p) * (hi[pending] - lo[pending])
+                    theta = torch.empty(p).uniform_(0.0, 2 * torch.pi)
+                    cand = block_local[pending].clone()
+                    cand[:, 0] = (cand[:, 0] + radius * torch.cos(theta)).clamp(
+                        *self.init_cfg.goal_spawn_x_range
+                    )
+                    cand[:, 1] = (cand[:, 1] + radius * torch.sin(theta)).clamp(
+                        *self.init_cfg.goal_spawn_y_range
+                    )
+                    goal_local[pending] = cand
+                    clear = (cand[:, :2] - block_local[pending, :2]).norm(dim=-1) >= lo[pending]
+                    pending = pending[~clear]
+            else:
+                goal_local[:, 1] += 0.05
+
+            # 3) distractors: column 0 sits beside the goal, turned by the goal's yaw (planar,
+            #    for the offset) under its own cube symmetry (for its orientation)
+            if self.cfg.enable_distractors:
+                col0_yaw_local = math.quat_mul(block_yaw_quat, goal_yaw_quat)
+                col0_quat_local = math.quat_mul(
+                    col0_yaw_local,
+                    randomization_utils.random_cube_orientation_symmetry(b, self.device),
+                )
+                self._place_distractors(
+                    env_ids_t,
+                    ref_poses={
+                        "block_local": block_local,
+                        "goal_local": goal_local,
+                        "table_quat": table_quat,
+                        "table_top_pos": table_top_pos,
+                        "col0_quat_local": col0_quat_local,
+                        "col0_yaw_local": col0_yaw_local,
+                    },
+                )
+
+            # 4) block and goal to world, written to sim
             block_pose = torch.zeros(b, 7)
-            block_pose[:, 3:] = randomization_utils.random_cube_orientation_symmetry(b, self.device)
-            rand_yaw_quat = randomization_utils.random_quaterion(b, (0.0, 0.0), (0.0, 0.0), (self.cfg.block_spawn_yaw_range[0], self.cfg.block_spawn_yaw_range[1]), self.device)
-            block_pose[:, 3:] = math.quat_mul(rand_yaw_quat, block_pose[:, 3:])
-            block_pose[:, 0] = torch.rand(b) * (self.cfg.block_spawn_x_range[1] - self.cfg.block_spawn_x_range[0]) + self.cfg.block_spawn_x_range[0]
-            block_pose[:, 1] = torch.rand(b) * (self.cfg.block_spawn_y_range[1] - self.cfg.block_spawn_y_range[0]) + self.cfg.block_spawn_y_range[0]
-            block_pose[:, 2] = self.block_sizes[env_ids, 2] / 2 + 5e-4 + self.table_height_offset[env_ids]
+            block_pose[:, :3] = table_top_pos + math.quat_apply(table_quat, block_local)
+            block_pose[:, 3:] = math.quat_mul(table_quat, block_quat_local)
             block_pose[:, :3] += self.scene.env_origins[env_ids]
-            self.block.write_root_pose_to_sim(block_pose, env_ids=env_ids)
-            self.block.write_root_velocity_to_sim(torch.zeros(b, 6), env_ids=env_ids)
-
-            # sample goal xy offset in a radius around the block center with some yaw randomization
-            goal_pose = block_pose.clone()
-            relative_quat = randomization_utils.random_quaterion(b, (0.0, 0.0), (0.0, 0.0), (self.cfg.goal_spawn_yaw_range[0], self.cfg.goal_spawn_yaw_range[1]), self.device)
-            # Apply goal yaw in world frame (left-multiply) so the goal stays face-flat on the
-            # table regardless of which 24-symmetry orientation the block was spawned in.
-            goal_pose[:, 3:] = math.quat_mul(relative_quat, block_pose[:, 3:])
-            # sample goal xy offset in a torus around the block center
-            radius = torch.empty(b, device=self.device).uniform_(self.cfg.goal_xy_offset_min_radius, self.cfg.goal_xy_offset_max_radius)
-            theta = torch.empty(b, device=self.device).uniform_(0.0, 2 * np.pi)
-            goal_offset_x = radius * torch.cos(theta)
-            goal_offset_y = radius * torch.sin(theta)
-            goal_pose[:, 0] += goal_offset_x
-            goal_pose[:, 1] += goal_offset_y
-            self.goal.write_root_pose_to_sim(goal_pose, env_ids=env_ids)
-
-            # Using this for distractors makes their spawn position/orientation invariant to A.
-            goal_yaw_quat = math.quat_mul(rand_yaw_quat, relative_quat)
-
-            # --- Distractor 0: cardinal direction next to goal (always active) ---
-            cardinal_angles = torch.tensor([0.0, torch.pi/2, torch.pi, 3*torch.pi/2], device=self.device)
-            angle_inds = torch.randint(0, 4, (b,), device=self.device)
-            angles = cardinal_angles[angle_inds]
-            distractor_offset_local = torch.zeros(b, 3, device=self.device)
-            distractor_offset_local[:, 0] = torch.cos(angles) * self.cfg.distractor_offset_from_goal
-            distractor_offset_local[:, 1] = torch.sin(angles) * self.cfg.distractor_offset_from_goal
-            distractor_offset_w = math.quat_apply(goal_yaw_quat, distractor_offset_local)
-            distractor0_pos_w = goal_pose[:, :3] + distractor_offset_w
-            # Distractor 0 shares the per-env randomized cube size, so seat it with that half-height.
-            distractor0_pos_w[:, 2] = self.scene.env_origins[env_ids, 2] + self.block_sizes[env_ids, 2] / 2 + 5e-4 + self.table_height_offset[env_ids]
-            distractor0_pose_w = torch.cat([distractor0_pos_w, goal_yaw_quat], dim=-1)
-            self.distractors[0].write_root_pose_to_sim(distractor0_pose_w, env_ids=env_ids)
-            self.distractors[0].write_root_velocity_to_sim(torch.zeros(b, 6, device=self.device), env_ids=env_ids)
-            self.distractors_init_pos[env_ids, 0] = distractor0_pose_w[:, :3]
-            self.distractors_init_quat[env_ids, 0] = distractor0_pose_w[:, 3:]
-
-            # resolve block/distractor-0 overlap
-            xy_diff = block_pose[:, :2] - distractor0_pos_w[:, :2]
-            xy_dist = xy_diff.norm(dim=-1)
-            min_sep = self.block_sizes[env_ids, 0]
-            overlap = xy_dist < min_sep
-            if overlap.any():
-                push_dir = xy_diff / xy_dist.clamp(min=1e-6).unsqueeze(-1)
-                correction = (min_sep - xy_dist).clamp(min=0.0)
-                block_pose[overlap, :2] += push_dir[overlap] * correction[overlap].unsqueeze(-1)
-                self.block.write_root_pose_to_sim(block_pose, env_ids=env_ids)
-
-            ee_pose = block_pose.clone()
-            # EE xy randomization wrt toy block
-            ee_pose[:, 0] += torch.empty(b, device=self.device).uniform_(-0.04, 0.04)
-            ee_pose[:, 1] += torch.empty(b, device=self.device).uniform_(-0.04, 0.04)
-            ee_pose[:, 2] += 0.07 + torch.empty(b, device=self.device).uniform_(-0.01, 0.01)
-            ee_pose[:, 3:] = math.quat_mul(
-                randomization_utils.random_quaterion(b, (0.0, 0.0), (0.0, 0.0), (-torch.pi, torch.pi), self.device),
-                torch.tensor([0.0, 1.0, 0.0, 0.0]).repeat(b, 1))
-            self.kinematics.ik_set_joint_pos(env_ids, ee_pose[:, :3], ee_pose[:, 3:])
-
-            # --- Distractors 1-8: additional scattered + stacked distractors ---
-            num_additional = self.cfg.num_distractors - 1  # slots 1..num_distractors-1
-            stack_height = torch.randint(1, self.cfg.max_stack_height + 1, (b,), device=self.device)
-
-            # Sample how many additional distractors are active (1 to num_additional)
-            # num_active_additional = torch.zeros(b, device=self.device, dtype=torch.int32)
-            num_active_additional = torch.randint(1, num_additional + 1, (b,), device=self.device)
-            additional_active = torch.arange(num_additional, device=self.device)[None, :] < num_active_additional[:, None]  # (b, num_additional)
-
-            # Sample unique xy positions for the additional distractors
-            unique_pos_w = torch.zeros(b, num_additional, 3, device=self.device)
-            unique_pos_w[:, :, 0] = torch.empty(b, num_additional, device=self.device).uniform_(
-                self.cfg.distractor_spawn_x_range[0], self.cfg.distractor_spawn_x_range[1]
+            self.block.write_root_pose_to_sim_index(root_pose=block_pose, env_ids=env_ids)
+            self.block.write_root_velocity_to_sim_index(
+                root_velocity=torch.zeros(b, 6), env_ids=env_ids
             )
-            unique_pos_w[:, :, 1] = torch.empty(b, num_additional, device=self.device).uniform_(
-                self.cfg.distractor_spawn_y_range[0], self.cfg.distractor_spawn_y_range[1]
+
+            goal_pose = torch.zeros(b, 7)
+            goal_pose[:, :3] = table_top_pos + math.quat_apply(table_quat, goal_local)
+            goal_pose[:, 3:] = math.quat_mul(table_quat, goal_quat_local)
+            goal_pose[:, :3] += self.scene.env_origins[env_ids]
+            self.goal.write_root_pose_to_sim_index(root_pose=goal_pose, env_ids=env_ids)
+
+            if self.cfg.enable_distractors and self.cfg.use_geodesic_map:
+                self._compute_geodesic_field(env_ids_t, goal_pose[:, :3], table_quat, table_top_pos)
+
+            # 5) ee above the block: lowest gripper point clears the top face
+            z_min = (
+                block_local[:, 2]
+                + self.block_sizes[env_ids, 0] / 2
+                + self.init_cfg.ee_tip_below_tcp
+                + 1e-3
             )
-            # Distractors share the per-env randomized cube size, so seat them on the table
-            # using that half-height (matches how the block itself is seated).
-            unique_pos_w[:, :, 2] = (self.block_sizes[env_ids, 2] / 2 + 5e-4 + self.table_height_offset[env_ids]).unsqueeze(1)
-            unique_pos_w += self.scene.env_origins[env_ids, None, :]
+            self._sample_init_joint_pos(
+                env_ids=env_ids_t, anchor_pos_local=block_local, z_min=z_min
+            )
 
-            min_clearance = self.block_sizes[env_ids, 0].unsqueeze(-1).unsqueeze(-1) * 2.0  # 2x block width (~8 cm)
-            # Push additional distractors away from block, goal, and distractor 0
-            for ref_xy in [block_pose[:, :2], goal_pose[:, :2], distractor0_pos_w[:, :2]]:
-                diff = unique_pos_w[:, :, :2] - ref_xy[:, None, :]
-                dist = diff.norm(dim=-1, keepdim=True).clamp(min=1e-6)
-                push = (min_clearance / dist - 1.0).clamp(min=0.0) * diff
-                unique_pos_w[:, :, :2] += push
+    def _reset_episode_buffers(self, env_ids: Sequence[int]):
+        super()._reset_episode_buffers(env_ids)
+        self._last_reach_dist[env_ids] = float("nan")
+        self._last_pos_dist[env_ids] = float("nan")
+        self._last_ori_err[env_ids] = float("nan")
+        self._reach_mark[env_ids] = float("nan")
+        self._pos_mark[env_ids] = float("nan")
+        self._ori_mark[env_ids] = float("nan")
+        self._last_ori_fine[env_ids] = float("nan")
+        self._last_pos_fine[env_ids] = float("nan")
+        self._last_ori_inner[env_ids] = float("nan")
+        self._last_pos_inner[env_ids] = float("nan")
+        self._in_success[env_ids] = False
+        self.last_tcp_pos[env_ids] = float("nan")
+        self.last_last_tcp_pos[env_ids] = float("nan")
+        self.tcp_rate_max[env_ids] = 0.0
 
-            # Push active additional distractors away from each other (5 passes)
-            no_self = ~torch.eye(num_additional, device=self.device, dtype=torch.bool)
-            pair_active = additional_active[:, :, None] * additional_active[:, None, :] * no_self[None]
-            for _ in range(5):
-                xy = unique_pos_w[:, :, :2]
-                diff = xy[:, :, None, :] - xy[:, None, :, :]
-                dist = diff.norm(dim=-1, keepdim=True).clamp(min=1e-6)
-                push = (min_clearance.unsqueeze(1) / dist - 1.0).clamp(min=0.0) * pair_active.unsqueeze(-1) * diff
-                unique_pos_w[:, :, :2] += push.sum(dim=2)
+    def _sample_distractor_layout(
+        self, env_ids: Sequence[int], ref_poses: dict
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Column 0 (always active) sits one block side from the goal along a random cardinal
+        direction of the goal's yaw. Every further slot either stacks on a random existing column
+        (one level up, that column's yaw plus a wobble) or starts a new column reject-sampled
+        clear of the goal, the block and every column so far. With distractor_barrier_prob an env
+        instead grows one connected clump out from the block-goal midpoint, spaced so the block
+        cannot pass between two members; the first clump block that cannot be placed drops that
+        env back to the scattered layout for good. Everything is planned in the table frame and
+        rotated into world once at the end; the ee is sampled clear of the result afterwards."""
+        with torch.device(self.device):
+            b = len(env_ids)
+            d = self.cfg.num_distractors
+            num_additional = d - 1
+            arange_b = torch.arange(b)
 
-            # Place inactive distractors on top of the ground plane (z=-1.05) so they
-            # rest there stably. Space them out in y so they don't collide with each other.
-            underground_base = self.scene.env_origins[env_ids].clone()
-            underground_base[:, 0] += 1.0
-            underground_base[:, 2] = -1.05 + self.block_sizes[env_ids, 2] / 2
+            block_local = ref_poses["block_local"]
+            goal_local = ref_poses["goal_local"]
+            table_quat = ref_poses["table_quat"]
+            table_top_pos = ref_poses["table_top_pos"]
+            col0_quat_local = ref_poses["col0_quat_local"]
+            col0_yaw_local = ref_poses["col0_yaw_local"]
 
-            # Per-env random permutation so each physical object gets a different logical slot each episode
-            perm = torch.stack([torch.randperm(num_additional, device=self.device) for _ in range(b)])  # (b, num_additional)
-            arange_b = torch.arange(b, device=self.device)
+            side = self.block_sizes[env_ids, 0]
+            h = self.block_sizes[env_ids, 2] + 1e-3
+            base_z = self.block_sizes[env_ids, 2] / 2 + 1e-3
+            # worst-case (any relative yaw) non-overlap distance, the same floor the goal used
+            min_clearance = (2.0**0.5) * side
 
-            # Store the active mask aligned to PHYSICAL objects (dist_pos_w / distractors_pos_error / corner
-            # obs are all physical-indexed). Physical object 0 is the always-active cardinal distractor;
-            # physical object j+1 is active iff its assigned logical slot perm[:, j] is active.
-            self.active_distractor_mask[env_ids] = torch.cat([
-                torch.ones(b, 1, dtype=torch.bool, device=self.device),
-                torch.gather(additional_active, 1, perm),
-            ], dim=1)
+            # column 0: the goal is >= 2 * min_clearance from the block, so every cardinal is clear
+            cardinal = torch.tensor([0.0, torch.pi / 2, torch.pi, 3 * torch.pi / 2])
+            angles = cardinal[torch.randint(0, 4, (b,))]
+            col0_offset = torch.zeros(b, 3)
+            col0_offset[:, 0] = torch.cos(angles) * (side + 1e-3)
+            col0_offset[:, 1] = torch.sin(angles) * (side + 1e-3)
+            col0_local = torch.zeros(b, 3)
+            col0_local[:, :2] = (
+                goal_local[:, :2] + math.quat_apply(col0_yaw_local, col0_offset)[:, :2]
+            )
+            col0_local[:, 2] = base_z
 
-            for j, distractor_j in enumerate(self.distractors[1:], start=0):
-                pj = perm[:, j]  # (b,) logical slot index for this physical object
-                is_active = additional_active[arange_b, pj]  # (b,) bool
-                is_stacked = (pj < stack_height)              # (b,) bool, per-env
-                # Stacked: all at slot 0's xy, z increases with level
-                stacked_pos = unique_pos_w[:, 0].clone()
-                stacked_pos[:, 2] = unique_pos_w[:, 0, 2] + (self.block_sizes[env_ids, 2] + 2e-3) * pj.float() + 5e-4
-                # Free: offset slot by stack_height
-                slot = (pj - stack_height + 1).clamp(0, num_additional - 1)
-                free_pos = unique_pos_w[arange_b, slot]
-                active_pos = torch.where(is_stacked[:, None], stacked_pos, free_pos)
-                # Inactive distractors go underground; each gets a unique y offset so they don't overlap
-                underground_pos = underground_base.clone()
-                underground_pos[:, 1] += j * 0.1
-                pos_j = torch.where(is_active[:, None], active_pos, underground_pos)
-                pose_j = torch.cat([pos_j, rand_yaw_quat], dim=-1)
-                distractor_j.write_root_pose_to_sim(pose_j, env_ids=env_ids)
-                distractor_j.write_root_velocity_to_sim(torch.zeros(b, 6, device=self.device), env_ids=env_ids)
-                self.distractors_init_pos[env_ids, j + 1] = pose_j[:, :3]
-                self.distractors_init_quat[env_ids, j + 1] = pose_j[:, 3:]
+            # column table: level-0 pose and height of each column, column 0 first
+            col_pos_local = torch.zeros(b, d, 3)
+            col_quat_local = torch.zeros(b, d, 4)
+            col_count = torch.zeros(b, d, dtype=torch.long)
+            col_pos_local[:, 0] = col0_local
+            col_quat_local[:, 0] = col0_quat_local
+            col_count[:, 0] = 1
+            n_cols = torch.ones(b, dtype=torch.long)
 
+            num_active_additional = self._sample_num_active_distractors(b) - 1
+            additional_active = (
+                torch.arange(num_additional)[None, :] < num_active_additional[:, None]
+            )
+
+            def clear_of(trial_xy: torch.Tensor, pend: torch.Tensor) -> torch.Tensor:
+                sub_clearance = min_clearance[pend]
+                d_goal = (trial_xy - goal_local[pend][:, :2]).norm(dim=-1)
+                d_block = (trial_xy - block_local[pend][:, :2]).norm(dim=-1)
+                d_cols = (trial_xy[:, None, :] - col_pos_local[pend][:, :, :2]).norm(dim=-1)
+                col_mask = torch.arange(d)[None, :] < n_cols[pend][:, None]
+                clear_cols = ((d_cols >= sub_clearance.unsqueeze(-1)) | ~col_mask).all(dim=-1)
+                return (d_goal >= sub_clearance) & (d_block >= sub_clearance) & clear_cols
+
+            block_radius = side / 2
+            goal_block_dist = (goal_local[:, :2] - block_local[:, :2]).norm(dim=-1)
+            barrier_alive = (torch.rand(b) < self.cfg.distractor_barrier_prob) & (
+                goal_block_dist >= 2.0 * min_clearance
+            )
+            barrier_count = torch.zeros(b, dtype=torch.long)
+            barrier_mid = (block_local[:, :2] + goal_local[:, :2]) / 2
+
+            add_pos = torch.zeros(b, num_additional, 3)
+            add_quat = torch.zeros(b, num_additional, 4)
+            for m in range(num_additional):
+                active_m = additional_active[:, m]
+
+                # a) barrier: the first block jitters inside a block radius of the midpoint, later
+                #    ones hang off a random clump column at min_clearance..+block_radius, a gap
+                #    too narrow for the block at any yaw; while alive, columns 1.. are the clump
+                want_barrier = active_m & barrier_alive
+                barrier_xy = torch.zeros(b, 2)
+                barrier_ok = torch.zeros(b, dtype=torch.bool)
+                pending = want_barrier.nonzero(as_tuple=True)[0]
+                for _ in range(self.cfg.distractor_barrier_reject_max_iters):
+                    if pending.numel() == 0:
+                        break
+                    p = pending.numel()
+                    sub_count = barrier_count[pending]
+                    noise_theta = torch.empty(p).uniform_(0.0, 2 * torch.pi)
+                    noise_r = block_radius[pending] * torch.rand(p).sqrt()
+                    first_xy = barrier_mid[pending] + torch.stack(
+                        [noise_r * torch.cos(noise_theta), noise_r * torch.sin(noise_theta)],
+                        dim=-1,
+                    )
+                    parent_col = (1 + (torch.rand(p) * sub_count).long()).clamp(1, d - 1)
+                    parent_xy = col_pos_local[pending, parent_col][:, :2]
+                    grow_theta = torch.empty(p).uniform_(0.0, 2 * torch.pi)
+                    grow_r = min_clearance[pending] + block_radius[pending] * torch.rand(p)
+                    grow_xy = parent_xy + torch.stack(
+                        [grow_r * torch.cos(grow_theta), grow_r * torch.sin(grow_theta)], dim=-1
+                    )
+                    trial_xy = torch.where((sub_count == 0).unsqueeze(-1), first_xy, grow_xy)
+                    trial_xy[:, 0] = trial_xy[:, 0].clamp(*self.init_cfg.distractor_spawn_x_range)
+                    trial_xy[:, 1] = trial_xy[:, 1].clamp(*self.init_cfg.distractor_spawn_y_range)
+                    clear = clear_of(trial_xy, pending)
+                    barrier_xy[pending] = trial_xy
+                    barrier_ok[pending] = clear
+                    pending = pending[~clear]
+                placed_barrier = want_barrier & barrier_ok
+                barrier_alive = barrier_alive & (~want_barrier | barrier_ok)
+                barrier_count = barrier_count + placed_barrier.long()
+
+                # b) stack on a random column (if below max_stack_height), else start a new one
+                need_normal = active_m & ~placed_barrier
+                rand_col = (torch.rand(b) * n_cols).long().clamp(max=d - 1)
+                cur_count = col_count[arange_b, rand_col]
+                stack = (
+                    need_normal
+                    & (torch.rand(b) < self.cfg.distractor_stack_prob)
+                    & (cur_count < self.cfg.max_stack_height)
+                )
+                stack_pos = col_pos_local[arange_b, rand_col].clone()
+                stack_pos[:, 2] += cur_count.float() * h
+                stack_noise = randomization_utils.random_quaterion(
+                    b,
+                    (0.0, 0.0),
+                    (0.0, 0.0),
+                    self.init_cfg.distractor_stack_spawn_yaw_range,
+                    self.device,
+                )
+                stack_quat = math.quat_mul(stack_noise, col_quat_local[arange_b, rand_col])
+
+                new_col = n_cols.clamp(max=d - 1)
+                need_new = need_normal & ~stack
+                new_xy = torch.zeros(b, 2)
+                pending = need_new.nonzero(as_tuple=True)[0]
+                for _ in range(self.init_cfg.distractor_reject_max_iters):
+                    if pending.numel() == 0:
+                        break
+                    p = pending.numel()
+                    trial_xy = torch.stack(
+                        [
+                            torch.empty(p).uniform_(*self.init_cfg.distractor_spawn_x_range),
+                            torch.empty(p).uniform_(*self.init_cfg.distractor_spawn_y_range),
+                        ],
+                        dim=-1,
+                    )
+                    new_xy[pending] = trial_xy
+                    pending = pending[~clear_of(trial_xy, pending)]
+                new_pos = torch.zeros(b, 3)
+                new_pos[:, :2] = torch.where(placed_barrier.unsqueeze(-1), barrier_xy, new_xy)
+                new_pos[:, 2] = base_z
+                new_quat = math.quat_mul(
+                    randomization_utils.random_quaterion(
+                        b,
+                        (0.0, 0.0),
+                        (0.0, 0.0),
+                        self.init_cfg.distractor_spawn_yaw_range,
+                        self.device,
+                    ),
+                    randomization_utils.random_cube_orientation_symmetry(b, self.device),
+                )
+
+                add_pos[:, m] = torch.where(stack.unsqueeze(-1), stack_pos, new_pos)
+                add_quat[:, m] = torch.where(stack.unsqueeze(-1), stack_quat, new_quat)
+
+                col_count[arange_b, rand_col] += stack.long()
+                made_new = active_m & ~stack
+                col_pos_local[arange_b, new_col] = torch.where(
+                    made_new.unsqueeze(-1), new_pos, col_pos_local[arange_b, new_col]
+                )
+                col_quat_local[arange_b, new_col] = torch.where(
+                    made_new.unsqueeze(-1), new_quat, col_quat_local[arange_b, new_col]
+                )
+                col_count[arange_b, new_col] = torch.where(
+                    made_new, torch.ones_like(cur_count), col_count[arange_b, new_col]
+                )
+                n_cols = n_cols + made_new.long()
+
+            # random physical<->logical permutation for slots 1+ (slot 0 stays fixed, always active)
+            perm = torch.stack([torch.randperm(num_additional) for _ in range(b)])
+            active_mask = torch.cat(
+                [torch.ones(b, 1, dtype=torch.bool), torch.gather(additional_active, 1, perm)],
+                dim=1,
+            )
+            pos_local = torch.zeros(b, d, 3)
+            quat_local = torch.zeros(b, d, 4)
+            pos_local[:, 0] = col0_local
+            quat_local[:, 0] = col0_quat_local
+            for j in range(num_additional):
+                pos_local[:, j + 1] = add_pos[arange_b, perm[:, j]]
+                quat_local[:, j + 1] = add_quat[arange_b, perm[:, j]]
+
+            table_quat_exp = table_quat[:, None, :].expand(-1, d, -1).reshape(-1, 4)
+            pos = (
+                table_top_pos[:, None, :]
+                + math.quat_apply(table_quat_exp, pos_local.reshape(-1, 3)).reshape(b, d, 3)
+                + self.scene.env_origins[env_ids].unsqueeze(1)
+            )
+            quat = math.quat_mul(table_quat_exp, quat_local.reshape(-1, 4)).reshape(b, d, 4)
+        return pos, quat, active_mask

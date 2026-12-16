@@ -1,60 +1,32 @@
 # Randomization yaml reference
 
-The yaml is the single description of *what* gets randomized. It is the only place
-randomization is configured, and the file is recorded in the output's `render_params.json` as the
-dataset's visual provenance.
-
-In this repository it is consumed by:
-
-| Consumer | How it is named |
-|---|---|
-| `scripts/render/render.py` | `--flags` |
-| `scripts/render/render_from_params.py` | reads the recorded flags back |
-| `scripts/datagen/run_datagen_pipeline.py`, `scripts/datagen/run_playdata_pipeline.py` | `--render-pass FLAGS.yaml[:N]`, repeatable, one pass per look; there is no default |
-| the library itself | `DRSession`, for in-process consumers |
+The yaml passed to `--visual-dr.flags` (and to `render.py --flags`) is the single description of
+*what* gets randomized. Same file, same meaning, in training and in offline re-rendering.
 
 The presets live in `src/toyblocks/domain_randomization/flags/`:
 
 | preset | use |
 |---|---|
-| `render_flags_plain.yaml` | one fixed look, nothing sampled: the plain baseline |
-| `render_flags_allrand_texcache_glyphs_trainsplit_symmetric.yaml` | `allrand_texcache` plus the train glyph split (symmetry-preserving) and per-env block colours |
-| `render_flags_allrand_texcache.yaml` | the production all-random lighting / materials / camera render, without glyph or colour swaps |
-| `render_flags_camtest.yaml` | fixed camera overrides for quick local tests of the camera rig; randomizes nothing |
-| `render_flags_open_hybrid_camera_rand_only.yaml` | camera randomization only |
+| `render_flags_plain.yaml` | the plain look: one fixed HDRI, nothing sampled |
+| `render_flags_allrand_texcache_glyphs_trainsplit_symmetric_facerand_polyhaven.yaml` | all-random lighting / backdrop / materials / camera, plus the train glyph split (symmetry-preserving), per-env block colours and per-face block randomization ([`randomize_block_faces`](#randomize_block_faces--tint-the-characters-reshuffle-the-symbols)) |
+| `render_flags_allrand_texcache_glyphs_trainsplit_symmetric_facerand.yaml` | the same with indoor-2018 backdrops: the dec11_i6 facerand render |
+| `render_flags_allrand_texcache_glyphs_trainsplit_symmetric_polyhaven.yaml` | the first without per-face randomization |
+| `render_flags_allrand_texcache_trainsplit_colors_polyhaven.yaml` | the first without glyph swaps or per-face randomization: only the block colours change |
 
-The `allrand` presets sample backdrops from `polyhaven` and the 44 GB `indoor-2018` pool, installed
-under `assets/environments/` (or `RENDER_HDRI_DIR`). Where to get each pool and what happens when
-one is missing: [HDRI backdrops](../../../docs/source/user_guide/workflows/datagen/local.md#hdri-backdrops).
+The `*_polyhaven.yaml` presets and `render_flags_plain.yaml` need only the Poly Haven HDRIs that
+`get-toyblocks-assets` installs. The 44 GB indoor-2018 pool is not distributed: pass a folder
+holding it with `render.py --assets_paths`. The glyph and colour presets are described under
+[`randomize_task_letters`](#randomize_task_letters--swap-the-glyph-on-every-block).
 
-For what the renderer does with this file, see
-[the rendering guide](../../../docs/source/user_guide/workflows/datagen/render.md);
-for reproducibility guarantees, see
-[DETERMINISM.md](../../../docs/render/DETERMINISM.md).
+This document describes the yaml itself, which is consumed by BOTH the dagger `--visual-dr` flag
+and the offline `render.py`, so it lives with the engine rather than with either caller. The
+authoritative key list is `config.py::TOP_LEVEL` next to this file; `validate_flags()` returns
+`(errors, warnings)` and an unknown key is a **warning, not an error**, so a typo silently does
+nothing — check the startup log.
 
-**Beware `render_flags_camtest.yaml`:** it is the one shipped preset with no random section at
-all, so an `-N 4` run with it produces four pixel-identical copies while every size-based check
-still reports 4x. Use it to test the camera rig, never to validate that randomization works.
-
-### Validation
-
-`validate_flags()` returns `(errors, warnings)`. An unknown key is normally a **warning, not an
-error**, so a typo silently does nothing — check the startup log. The exceptions are
-`randomize_task_letters` and `randomize_block_colors`, where an unknown or malformed key is a hard
-**error** (`randomize_task_letters: unknown key(s) ...; only 'glyphs'`).
-
-`config.py::TOP_LEVEL` is the allowlist, but it is **not** a complete list of what the code reads.
-Three keys are read by the interpreter/build layer yet missing from it, so every file using them
-warns on load even though they work:
-
-| Key | Status |
-|---|---|
-| `couple_gi_to_env_sphere` | read, documented below, warns |
-| `randomized_colored_lighting` | read at build time, warns |
-| `dr_schema` | used by `canonicalize_flags`, ships in both `allrand` presets, warns |
-
-`skybox.intensity_dist` is in the same position: it is read, but is absent from the skybox
-allowlist, so a file that uses it warns.
+`scripts/datagen/run_datagen_pipeline.py` and `run_playdata_pipeline.py` take the yaml as
+`--render-pass FLAGS.yaml[:N]`, one look per flag, with no default. `render_flags_plain.yaml` is
+the plain look, with nothing sampled.
 
 ## Value forms
 
@@ -64,18 +36,15 @@ Almost every numeric field accepts:
 |---|---|
 | `5` | fixed |
 | `[min, max]` | sampled uniformly |
-| `<field>_dist: log` | sample that range log-uniformly. Spelled `intensity_dist` **inside** the `skybox:` block, and `skybox_intensity_dist` at scenario level. |
+| `<field>_dist: log` | sample that range log-uniformly (e.g. `skybox_intensity_dist`) |
 | `auto` | derived from another quantity (only `fill_intensity`) |
-| a probability in (0, 1) | a per-wave Bernoulli draw (only `skybox.visible_background`) |
-| `intensity_auto_ratio` | on a local light: a scalar or `[min, max]` ratio resolved at wave time against the effective dome intensity |
 
 ## When each thing is drawn — this matters
 
 | scope | concerns | keyed by |
 |---|---|---|
-| **per episode** | `materials`, `env_sphere`, `local_lights`, camera offsets (`randomize`) | `md5(seed \| concern \| episode_index)` under `hash` seeding — order-independent |
-| **per episode, own RNG** | block glyphs (`randomize_task_letters`), cuboid colours (`randomize_block_colors`) | their own fixed per-episode RNGs — **not** affected by `--dr_seeding` at all |
-| **per wave** (one batch of envs) | `scenarios`, dome/`skybox` intensity + rotation, `exposure`, `lighting_intensity` (`[min,max]` form), `scene_lights.fill_intensity`, `scene_lights.sun`, `skybox.visible_background` as a probability | a sequential RNG — **depends on how many waves have been drawn** |
+| **per episode** | `materials`, `env_sphere`, `local_lights`, camera offsets (`randomize`), block glyphs (`randomize_task_letters`), cuboid colours (`randomize_block_colors`) | `md5(seed \| concern \| episode_index)` under `hash` seeding — order-independent |
+| **per wave** (one batch of envs) | `scenarios`, dome/`skybox` intensity + rotation, `exposure` | a sequential RNG — **depends on how many waves have been drawn** |
 
 Per-wave draws are *not* hash-keyed. Offline that is handled by `--fragment_invariant` (on by
 default), which replays the full episode prefix so wave N really is wave N. In training it simply
@@ -94,6 +63,16 @@ carb_settings:
 launch (`simulation_context.py:742-745`), overriding ~15 keys — including the denoiser and
 `dlss/execMode`. None of the shipped yamls collide, but if you set one of those keys here it is
 silently discarded. Use `run_parity_ab --carb` (which writes `RenderCfg.carb_settings`) instead.
+On Isaac 6 (Isaac Lab 3) no rendering-mode preset is re-applied, so launch kit_args stand.
+
+### `rtx_preset` (Isaac 6)
+```yaml
+rtx_preset: isaac51          # or isaac6 (default: no overrides); render --rtx_preset wins
+```
+Named launch-time carb settings from `rtx_presets/<name>.yaml`, applied under this file's own
+`carb_settings` (those win on a shared key). `isaac51` pins the settings Isaac Sim 5.1 rendered with
+(DLSS Balanced, AO and translucency off, ...); measured on a 32-episode wave it changes the Isaac 6
+render's PSNR against 5.1 by under 0.5 dB, because the remaining gap is in Kit 110's path tracer.
 
 ### `hide_objects`, `env_spacing`, `render_mode`, `lighting_intensity`
 ```yaml
@@ -101,17 +80,10 @@ hide_objects: ["backdrop"]   # prims removed before rendering
 env_spacing: 500             # metres between envs; the YAML WINS over --env_spacing
 ```
 `env_spacing` must exceed `2 × env_sphere.radius`, or a neighbour's backdrop sphere intrudes into
-the side cameras.
-
-`lighting_intensity` takes three forms, and they do **not** go through the same path:
-
-| form | behaviour |
-|---|---|
-| `[min, max]` | sampled **per wave**, the intended form |
-| a scalar | set **once at build time** on `/World/Light` |
-| `"random"` | set once at build time from `uniform(200, 5000)` drawn from bare `np.random` — **not reproducible from any seed in this file** |
-
-`validate_flags` only warns on a non-range value; it does not reject one.
+the side cameras. `lighting_intensity` expects a `[min, max]`.
+On Isaac 6 the render renders with Isaac RTX and per-env scene partitions, so the envs are stacked
+at `BaseEnvCfg.rtx_env_spacing` (0 m) and this key and `--env_spacing` are ignored (logged, and the
+spacing built is recorded as `env_spacing_built` in render_params `args`).
 
 ### `skybox` — the dome light (global illumination)
 ```yaml
@@ -131,8 +103,8 @@ One dome for the whole wave — it is global, so it cannot differ per env.
 A large emissive sphere per env, so **each env can show a different background** in the same batch:
 ```yaml
 env_sphere:
-  sets: [{set: polyhaven/all}, {set: indoor-2018/all}]   # as in the allrand presets
-                                                        # drops the second entry -- 1.8 GB not 46 GB
+  sets: [{set: polyhaven/all}, {set: indoor-2018/all}]   # as in the allrand presets; drop the
+                                                        # second entry for 1.8 GB, not 46 GB
   exhaust_before_repeat: true
   shuffle: true
   seed: 7
@@ -150,24 +122,11 @@ env_sphere:
 `emissive_normalize` is why dim HDRIs stay visible. Its queue is **stateful** — picks advance a
 without-replacement queue.
 
-### `scene_lights` — fill, local lights and the shared sun
-
-`scene_lights` has three sub-keys: `fill_intensity` (with `fill_auto_ratio`), `local_lights`, and
-`sun`.
-
-`sun` is the single shared `DistantLight` for the whole scene, sampled **per wave**. For a
-multi-env render this is the one to use: a per-env `local_lights` distant light is authored
-per environment, which is not what a sun is. None of the four shipped presets uses it.
-
+### `scene_lights` — fill and local lights
 ```yaml
 scene_lights:
   fill_intensity: 0        # number | [min,max] | "auto"
   fill_auto_ratio: 0.35    # with "auto": fill = ratio × dome intensity
-  sun:                     # ONE shared distant light for the whole scene, drawn per wave
-    intensity: [300, 700]
-    elevation: [28, 58]
-    azimuth: [0, 360]
-    angle: [0.1, 0.3]
   local_lights:
     link_per_env: true     # each env gets its own light, not one shared
     seed: 5
@@ -193,7 +152,7 @@ scenarios:
       skybox_intensity_dist: log
       iso: [90, 145]
       fill_intensity: auto
-      local_lights: false               # suppress local_lights this wave (see note below)
+      sun: false                        # suppress local_lights this wave
     - name: sun_shadow                  # darker, hard shadows
       prob: 0.6
       skybox_intensity: [150, 400]
@@ -203,12 +162,6 @@ scenarios:
 ```
 `prob`, `probability` and `weight` are synonyms (first wins). Contrast comes from **low GI + no
 fill**, not from ISO.
-
-**The key you type is not the key the interpreter sees.** Under `dr_schema: 3`,
-`canonicalize_flags` renames `mix[].local_lights` to `sun` (and the top-level `global_distant` to
-`sun`) before interpretation. So you author `local_lights: false`, and the key named `sun` is what
-gates local lights internally. Older files still spell it `sun:` directly; both work, but
-`local_lights` is what the shipped `allrand` presets use.
 
 ### `exposure` — camera response
 ```yaml
@@ -224,16 +177,6 @@ Scenarios that set `iso` force this path on automatically.
 materials:
   table: {object: workspace_table, seed: 11}
 ```
-A materials entry takes five keys, not two:
-
-| key | default | meaning |
-|---|---|---|
-| `object` | the entry's own label | the scene prim to apply to |
-| `library` | `toyblocks.TABLE_MATERIALS_FILEPATH` (override with the `RENDER_TABLE_MATERIALS` env var) | the materials JSON to draw from |
-| `seed` | `0` | per-entry seed |
-| `randomize` | — | a dict of ± jitter ranges, restricted to the eight jitter keys |
-| `overrides` | — | per-material-**name** jitter overrides, mirroring `randomize.cameras.<cam>` |
-
 `table` is a label; `object` is the scene prim. Materials come from the object's
 `materials.json` library — texture, `albedo_add`, `albedo_brightness`, `texture_scale`,
 `texture_rotate`, `texture_translate`, roughness, metallic. Each env has its own shader prim, so
@@ -311,28 +254,21 @@ unions them. Rejected at load with a specific message: `[0]` and `[0-5]` (no 0 t
 
 #### Train and test glyph splits
 
-`render_flags_allrand_texcache_glyphs_trainsplit_symmetric.yaml` restricts the swap to the task
-generator's TRAIN split (the 20 letters A-Z minus A, B, I, O, R, T, and the digits 1, 3, 5) and maps
-every glyph only to a glyph of its own symmetry class, so goals that accept several orientations stay
-correct; it also randomizes block colours over the train palette. The classes are the ones
-`scripts/task_gen/stack_three.py` builds goals from:
+The shipped presets draw only from the train split of `scripts/task_gen/stack_three.py --train`
+(the letters A-Z minus A, B, I, O, R, T, plus the digits 1, 3, 5), and each glyph only becomes one
+of its own symmetry class, so a policy never sees an evaluation glyph at train time:
 
-| class | glyphs |
-|---|---|
-| upside-down and lower-case symmetric | `S X Z` |
-| upside-down symmetric only | `H N` |
-| lower-case symmetric only | `C P U V W` |
-| neither ("plain") | `D E F G J K L M Q Y 1 3 5` |
+| preset (in `flags/`) | `randomize_task_letters` | `randomize_block_colors` | `randomize_block_faces` |
+|---|---|---|---|
+| `render_flags_allrand_texcache_glyphs_trainsplit_symmetric_facerand_polyhaven.yaml` | TRAIN, symmetry-preserving (23) | red, green, blue, white | character colours + symbols |
+| `render_flags_allrand_texcache_glyphs_trainsplit_symmetric_facerand.yaml` | the same, with indoor-2018 backdrops | | |
+| `render_flags_allrand_texcache_glyphs_trainsplit_symmetric_polyhaven.yaml` | TRAIN, symmetry-preserving (23) | red, green, blue, white | — |
+| `render_flags_allrand_texcache_trainsplit_colors_polyhaven.yaml` | — | red, green, blue, white | — |
+| `render_flags_plain.yaml` | — | — | — |
 
-and the colour palette is red, green, blue and white. Characters outside the train split keep their
-glyph.
-
-The symmetric split exists because a glyph's symmetry class decides which orientations read as
-"the same character", so swapping across classes silently changes what an orientation goal means.
-
-The preset is `render_flags_allrand_texcache.yaml` plus those keys, so it differs from an
-unswapped render only in the block faces and the text. A list preset is constrained, so two
-blocks can show the same glyph.
+The scene keys are identical across the four randomized presets, so two of them differ only in the
+block faces and the text. A list preset is constrained, so in a TRAIN render two blocks can show the
+same glyph.
 
 #### What gets rewritten and recorded
 
@@ -344,7 +280,7 @@ anything — the trajectory, the poses and the physics are untouched.
 How it works: every block in `train_blocks_large` is the SAME USD with the decal mesh's `st`
 shifted to a different 3×2 quadrant of one 16×16 atlas, and the decals material is `OmniPBR`,
 which exposes `inputs:texture_translate`. So the glyph is one shader input per env — no USD
-swapping, no extra materials. Applied in the same prender window as camera DR, so the RTX
+swapping, no extra materials. Applied in the same pre-render window as camera DR, so the RTX
 warm-up sees the final letters.
 
 | carrier | what happens |
@@ -362,18 +298,13 @@ Notes:
 - **Sharding must be problem-aligned.** Each process rebuilds the `meta/tasks.parquet` of every
   problem it touches; two processes holding parts of one problem would each write it, and the last
   writer wins. `render.py` refuses a slice that splits a problem (`randomize_task_letters needs
-  PROBLEM-ALIGNED sharding`). The pipeline renders whole problems, so its slices are always
-  problem-aligned.
+  PROBLEM-ALIGNED sharding`), so shard only on problem boundaries.
 - Widening the pool from 35 to 36 (when `10` became assignable) changed the unconstrained draw for
-  a given seed; datasets rendered before it do not render with identical letters. Each episode
+  a given seed; datasets rendered before it do not re-render with identical letters. Each episode
   is still self-consistent, because its recorded map drives both the pixels and the text.
 - Only `type: usd` blocks with an authored glyph are swapped. If a block's decal shader is not
   found the run logs a **text/pixel mismatch** naming the blocks, because the strings are rewritten
   regardless and the dataset would otherwise claim a glyph it never drew.
-
-Verify a run with `scripts/datagen/verify_glyph_swap.py` (labels each block with the glyph the
-dataset claims) and `scripts/datagen/compare_glyph_runs.py` (asserts OFF is a no-op and that
-only text changed).
 
 ### `randomize_block_colors` — recolour the procedural cuboids
 ```yaml
@@ -406,6 +337,105 @@ and a hard assert stops a run if both ever claim one block, so the two keys comb
 - Recorded per episode in the `cuboid_color_map` column and in `render_params.json`
   `episodes[].block_randomization` (`from`, `pose_column`, `color`, `hsv`, `rgb`).
 
+### `randomize_block_faces` — tint the characters, reshuffle the symbols
+```yaml
+randomize_block_faces: true           # default off; both layers below with their defaults
+randomize_block_faces:
+  character_color:                    # front (+Y) and back (-Y) faces, one colour EACH
+    hsv_range:                        # default; HSV floats in 0-1, each [lo, hi]
+      h: [0.0, 1.0]
+      s: [0.5, 1.0]
+      v: [0.5, 0.95]
+    no_color_probability: 0.0         # per face: keep the printed colour instead
+    color_space: linear               # default; srgb: hsv_range is in display space (below)
+    min_distance_from_wood: 0         # default off; redraw inks that look like the wood (below)
+    # mix: [...]                      # weighted bands instead of one hsv_range (below)
+    shader:                           # AlphabetDecalDuotone.mdl uniforms (ds1000 defaults)
+      blend_factor: 0.5               # tint strength; 1.0 replaces the printed colour
+      shade_lift: 0.5
+      saturation_gate: 0.0
+      opacity_threshold: 0.5
+  symbols:                            # the other four faces
+    exclusive: true                   # default false; each symbol at most once per scene
+    rotate: false                     # default false; true: random 0/90/180/270 per symbol face
+```
+Runs after `randomize_task_letters` and never changes a letter or the text. Each glyph block keeps
+its character on the front and back faces, each tinted independently, and its four other faces
+are redrawn from the **144 symbol cells** of the atlas. Characters are never drawn as symbols and
+never rotate. In a mapping each layer is opt-in, so leave one out to turn it off; `true` (or
+`symbols: true`) means non-exclusive, unrotated symbols. `jitter` is rejected at load (not
+implemented yet). Preset: `render_flags_allrand_texcache_glyphs_trainsplit_symmetric_facerand_polyhaven.yaml`.
+
+`color_space: linear` hands the drawn HSV to the shader as linear RGB, like
+`randomize_block_colors`. On screen that brightens and washes it out (linear `v` 0.5 shows at about
+0.73), so the default range never renders a dark colour. `color_space: srgb` draws `hsv_range` in
+display space, as a colour picker would, and decodes it to linear for the shader, so `v: 0.3`
+renders dark and `s` keeps its saturation. With `shader.blend_factor: 1.0`, `shade_lift: 1.0` and
+`saturation_gate: 0.0` the ink is exactly the drawn colour; a lower `shade_lift` keeps part of the printed ink's
+light/dark structure, so its darkness leaks into the result.
+
+The character sits on light wood (sRGB about 0.94, 0.76, 0.60), so dark inks stand out by
+brightness and light ones only by colour. `min_distance_from_wood` redraws any colour closer than
+this to the bare wood, measured in OKLab (distance x100; about 2 is barely noticeable, black is 85
+away, white 17, pure gold 13, pure orange 16). It is a distance, not a hue band: dark browns and
+oranges are kept at any threshold, and pale greys and olives at other hues are dropped. Bright
+yellows and oranges sit close to the wood, so the threshold decides how many survive:
+
+| threshold | redrawn | vivid yellows | vivid oranges | light (v > 0.85) | dark (v < 0.45) |
+|---|---|---|---|---|---|
+| 10 | 2% | 1% | 2% | 7% | 0% |
+| 15 | 6% | 47% | 31% | 20% | 0% |
+| 20 | 14% | 94% | 60% | 46% | 0% |
+
+(sRGB `s [0.3, 1]`, `v [0.1, 1]`.) The guard checks the drawn colour, so it needs the shader to
+render exactly that (`blend_factor` 1, `shade_lift` 1, `saturation_gate` 0) and is refused
+otherwise; a range that almost never clears the threshold is refused at load too. The redraws
+consume a variable number of draws, so turning it on also moves later draws in the scene, symbols
+included. For light to near-black tints with every character readable:
+```yaml
+  character_color:
+    color_space: srgb
+    hsv_range: {h: [0.0, 1.0], s: [0.3, 1.0], v: [0.1, 1.0]}
+    min_distance_from_wood: 20
+    shader: {blend_factor: 1.0, shade_lift: 1.0}
+```
+
+`mix` blends looks: each character face picks one of several weighted bands, then draws inside it.
+A band has its own `hsv_range` and may set `weight` (default 1, so bands without weights split
+evenly), `color_space` and `min_distance_from_wood`, which otherwise default to the values beside
+`mix`. Redraws stay inside the chosen band, so the shares hold. `hsv_range` goes inside each band,
+not beside `mix`. The shader is shared by all bands, and a wood guard needs `shade_lift: 1.0`, which
+renders a linear tint lighter than `shade_lift: 0.5` did (that darkened it by the printed ink, about
+x0.65). So to get the muted mid-tones of a linear, `shade_lift 0.5` render, scale its `v` by about
+0.65. For mostly vivid and dark tints plus 20% muted mid-tones, with a lighter guard on the muted
+band, which sits nearer the wood:
+```yaml
+  character_color:
+    min_distance_from_wood: 20
+    mix:
+      - {weight: 0.8, color_space: srgb, hsv_range: {s: [0.3, 1.0], v: [0.1, 1.0]}}
+      - {weight: 0.2, color_space: linear, hsv_range: {s: [0.5, 1.0], v: [0.33, 0.62]},
+         min_distance_from_wood: 10}
+    shader: {blend_factor: 1.0, shade_lift: 1.0}
+```
+
+How it works: the decal mesh is six independent quads, so each face's `st` is rewritten to an
+absolute atlas cell, keeping the asset's sub-cell framing. The faces own the decal while this key
+is on: `texture_translate` stays at 0 and `randomize_task_letters` only supplies the letter.
+Character faces are bound through `CharFront`/`CharBack` geom subsets to a per-(env, block)
+duotone material; symbol faces keep the original `OmniPBR`. Cuboids are untouched.
+
+| carrier | what happens |
+|---|---|
+| `block_variable_map` column | each glyph block's entry gains `letter` and `faces`: per face `quad`, `face`, `type`, `cell`, `rot90`, plus `glyph` and `color` (`hsv`, the linear `rgb` the shader got, with `space` and the display `srgb` under `color_space: srgb`, `wood_distance` under `min_distance_from_wood`, `band` and `space` under `mix`, or `null`) on characters, `symbol` and `source` on symbols |
+| `render_params.json` | `episodes[].block_faces`, the same records keyed by block |
+| `pddl_goal`, `task` | unchanged |
+
+- Seeded from the episode's own seed and `episode_index`, salted per concern, so a shard renders
+  the same faces as a full run, and the draw does not depend on the rest of the yaml.
+- A scene needing more than 144 symbol faces (over 36 blocks) cannot be exclusive; it draws with
+  replacement and logs it once.
+
 ### `couple_gi_to_env_sphere`
 When only `env_sphere` defines a texture pool, take the wave's dome GI from the batch's **first**
 env-sphere pick. If `skybox` also defines a pool the two stay independent and this is ignored.
@@ -413,21 +443,8 @@ env-sphere pick. If `skybox` also defines a pool the two stay independent and th
 ## Debugging
 
 - `[dr] WARNING skybox bucket resolved 0 textures` → your HDRI root is wrong; the backdrop will be
-  black. Fix it with `render.py --assets_paths <root> [<root> ...]` (ordered extra roots, the
-  repo default searched last) or the `RENDER_HDRI_DIR` environment variable. Each root may be an
-  assets-root or an environments-root; the resolver auto-detects which.
-- An unknown key is only a warning in most blocks — if a section seems to do nothing, check its
-  spelling. Inside `randomize_task_letters` and `randomize_block_colors` it is an error instead,
-  so those fail loudly.
-- Every applied value is recorded per episode in the output's `meta/render_params.json`. The
-  `episodes[]` entries carry `materials`, `skybox`, `env_sphere`, `exposure`, `scenario`,
-  `camera_offsets`, and also `sun`, `local_lights`, `fill_intensity`, `lighting_intensity`,
-  `split` and `block_randomization`. That file, from the run that produced your reference frames,
-  is the ground truth for any comparison.
-- To compare two shards, use the digests the file carries rather than diffing the YAML:
-  `flags_sha256` identifies the literal file as written on disk, and `flags_resolved_sha256`
-  identifies the **resolved** settings. Group shards by the resolved digest — two shards with the
-  same one were rendered under identical settings even if the YAML was reformatted or moved, and
-  they differ if a code-side default changed under the same file.
-- `dr_seeding` is recorded top-level. Pass the recorded mode back when reproducing or patching a
-  dataset; never mix two modes within one dataset.
+  black. Pass `--visual-dr.hdri-root`.
+- An unknown key is only a warning — if a section seems to do nothing, check its spelling.
+- Every applied value is recorded per episode in the output's `meta/render_params.json`
+  (`episodes[].materials / skybox / env_sphere / exposure / scenario / camera_offsets`). That file,
+  from the run that produced your reference frames, is the ground truth for any comparison.

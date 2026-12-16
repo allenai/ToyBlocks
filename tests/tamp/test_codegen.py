@@ -40,7 +40,6 @@ from toyblocks.tamp.blocks.template.codegen import (
     extract_clear_blocks,
     extract_goal_block,
     generate_environment_code,
-    goal_conjunct_labels,
     parse_pddl_goal_from_text,
     parse_pddl_init_from_text,
     parse_pddl_randomization_ranges_from_text,
@@ -85,8 +84,6 @@ EXPECTED_RANGES_BY_PROBLEM = {
     # Block size and table height are fixed here: the push alignment goal is
     # specified against a particular geometry, so only friction is randomized.
     "push_align.pddl": {"friction_range": [0.1, 0.4]},
-    # The production triple, as a letter / colour-glyph datagen problem.
-    "problem_letter_color_10_20260730_002811_580532_4009.pddl": PRODUCTION_RANGES,
     # Unannotated: codegen falls back to one un-randomized profile repeated
     # across all 8 slots. Fine for these, but it means a dataset recorded from
     # them has a single (cube_scale, table_height_delta) profile and cannot
@@ -262,7 +259,7 @@ def test_scene_and_robot_override_land_in_generated_cfg():
     assert 'scene_preset_id = "color_only_blocks_table"' in code
     assert 'robot_id: str = "fr3_robotiq_gripper_soft"' in code
     assert "sim2real" not in code
-    assert "fr3_robotiq_gripper_sysid" not in code
+    assert "fr3_robotiq_gripper_softer" not in code
     ast.parse(code)
 
 
@@ -310,7 +307,7 @@ def test_commented_out_assignment_is_not_a_second_declaration():
 def test_no_override_keeps_the_template_defaults():
     code = generate()["env_cfg_code"]
     assert 'scene_preset_id = "sim2real"' in code
-    assert 'robot_id: str = "fr3_robotiq_gripper_sysid"' in code
+    assert 'robot_id: str = "fr3_robotiq_gripper_softer"' in code
 
 
 @pytest.mark.parametrize(
@@ -318,7 +315,7 @@ def test_no_override_keeps_the_template_defaults():
     [
         (
             "robot_id",
-            'robot_id: str = "fr3_robotiq_gripper_sysid"',
+            'robot_id: str = "fr3_robotiq_gripper_softer"',
             "fr3_robotiq_gripper_soft",
         ),
         (
@@ -423,97 +420,6 @@ def test_quantifier_over_an_unknown_type_raises():
         compile_goal_text("(exists (?b - block_green) (on block_blue ?b))", ["block_blue"])
 
 
-STACK_GOAL = """(and
-        (on_table block_w workspace_table)
-        (on block_x block_w)
-        (clear block_x)
-        (ori_of block_w o2)
-    )"""
-
-
-def test_goal_conjunct_labels_name_each_compiled_conjunct_in_order():
-    """Label c is the literal behind goal_conj_<c>, so the two lists must line up."""
-    blocks = ["block_w", "block_x"]
-    labels = goal_conjunct_labels(STACK_GOAL, blocks)
-    conjuncts = compile_goal_text(STACK_GOAL, blocks)
-    assert labels == [
-        "(on_table block_w workspace_table)",
-        "(on block_x block_w)",
-        "(clear block_x)",
-        "(ori_of block_w o2)",
-    ]
-    assert len(conjuncts) == len(labels)
-    for label, expr in zip(labels, conjuncts):
-        assert f"'{label[1:].split()[0]}'" in expr
-
-
-def test_goal_conjunct_labels_keep_quantified_form_and_drop_folded_constants():
-    """A quantified conjunct is one goal_conj; a conjunct folding to True has no stat."""
-    goal = (
-        "(and (exists (?b - block_red) (on block_blue ?b)) "
-        "(not (= block_blue block_red1)))"
-    )
-    blocks = ["block_red1", "block_red2", "block_blue"]
-    assert goal_conjunct_labels(goal, blocks) == [
-        "(exists (?b - block_red) (on block_blue ?b))"
-    ]
-    assert len(compile_goal_text(goal, blocks)) == 1
-
-
-def test_generated_env_carries_conjunct_labels_per_goal():
-    """The env names goal_conj_<c> per goal, so eval can label each episode's stats."""
-    second_goal = "(and (on block_blue block_red1) (clear block_blue))"
-    env_code = generate(goal_texts=["(and (on block_red1 block_blue))", second_goal])["env_code"]
-    labels = None
-    for node in ast.walk(ast.parse(env_code)):
-        if (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id == "_GOAL_CONJUNCT_LABELS"
-        ):
-            labels = ast.literal_eval(node.value)
-    assert labels == (
-        ("(on block_red1 block_blue)",),
-        ("(on block_blue block_red1)", "(clear block_blue)"),
-    )
-    assert "def goal_conjunct_labels(self, pddl_goal: str) -> list[str]:" in env_code
-
-
-def test_generated_env_logs_settle_gate_terms_per_goal_object_slot():
-    """Eval logs what the settle gate saw: one speed slot per block of the longest goal."""
-    env_code = generate(
-        block_names=["block_red1", "block_blue", "block_green"],
-        goal_texts=[
-            "(and (on block_red1 block_blue))",
-            "(and (on block_red1 block_blue) (on block_blue block_green))",
-        ],
-    )["env_code"]
-    tree = ast.parse(env_code)
-    class_consts: dict[str, object] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            if node.target.id in ("_GOAL_OBJECTS", "_MAX_GOAL_OBJECTS"):
-                class_consts[node.target.id] = ast.literal_eval(node.value)
-    assert class_consts["_GOAL_OBJECTS"] == (
-        ("block_blue", "block_red1"),
-        ("block_blue", "block_green", "block_red1"),
-    )
-    assert class_consts["_MAX_GOAL_OBJECTS"] == 3
-
-    assert "import goal_settle_terms" in env_code
-    assert "scene_settled_and_gripper_open" not in env_code
-    for k in range(3):
-        assert f'stats["goal_obj_{k}_lin_vel"] = self._goal_obj_lin_vel[:, {k}]' in env_code
-        assert f'stats["goal_obj_{k}_ang_vel"] = self._goal_obj_ang_vel[:, {k}]' in env_code
-    assert 'stats["goal_obj_3_lin_vel"]' not in env_code
-    assert 'stats["goal_finger_pos"] = self._goal_finger_pos' in env_code
-    assert 'stats["goal_blocks_settled"] = self._goal_blocks_settled.float()' in env_code
-    assert 'stats["goal_gripper_open"] = self._goal_gripper_open.float()' in env_code
-    # Success itself still gates on settled blocks and an open gripper together.
-    assert "goal_settled = torch.where(on_goal, terms.settled & terms.gripper_open, goal_settled)" in env_code
-    assert "self._goal_success = goal_conjuncts.all(dim=-1) & goal_settled" in env_code
-
-
 def test_task_slug_from_pddl_path_normalizes_hyphens():
     assert task_slug_from_pddl_path("flip-pnp.pddl") == "flip_pnp"
     assert task_slug_from_pddl_path("/a/b/r_on_red.pddl") == "r_on_red"
@@ -553,6 +459,52 @@ def test_reorder_drops_on_targeting_a_clear_block():
 # --------------------------------------------------------------------------
 # Version discipline
 # --------------------------------------------------------------------------
+
+
+def test_check_codegen_version_reads_a_package_dir(tmp_path):
+    """The check vecgen runs on the package dir it loads; version-4 packages predate the rename."""
+    from toyblocks.utils.eval_helpers import check_codegen_version
+
+    profiles = tmp_path / "profiles.json"
+    profiles.write_text(json.dumps({"codegen_version": 4, "profiles": []}))
+    with pytest.raises(RuntimeError, match="codegen version 4"):
+        check_codegen_version(profiles, "pkg")
+    profiles.write_text(json.dumps({"codegen_version": AUTOGEN_PACKAGE_VERSION, "profiles": []}))
+    assert check_codegen_version(profiles, "pkg")["codegen_version"] == AUTOGEN_PACKAGE_VERSION
+
+
+def test_vecgen_make_env_checks_the_codegen_version(tmp_path, monkeypatch):
+    """vecgen refuses a stale package before importing it; a current one goes on to the env cfg."""
+    import types
+
+    from toyblocks.vecgen import sim
+
+    class EnvCfgReached(Exception):
+        pass
+
+    def parse_env_cfg(*args, **kwargs):
+        raise EnvCfgReached
+
+    utils = types.ModuleType("isaaclab_tasks.utils")
+    utils.parse_env_cfg = parse_env_cfg
+    monkeypatch.setitem(sys.modules, "isaaclab_tasks", types.ModuleType("isaaclab_tasks"))
+    monkeypatch.setitem(sys.modules, "isaaclab_tasks.utils", utils)
+    for name, version in (("stale_vecgen_pkg", 4), ("fresh_vecgen_pkg", AUTOGEN_PACKAGE_VERSION)):
+        package = tmp_path / name
+        package.mkdir()
+        (package / "__init__.py").write_text("")
+        (package / "profiles.json").write_text(
+            json.dumps({"codegen_version": version, "profiles": []})
+        )
+    try:
+        with pytest.raises(RuntimeError, match="codegen version 4"):
+            sim.make_env(tmp_path / "stale_vecgen_pkg", num_envs=1, device="cpu")
+        assert "stale_vecgen_pkg" not in sys.modules
+        with pytest.raises(EnvCfgReached):
+            sim.make_env(tmp_path / "fresh_vecgen_pkg", num_envs=1, device="cpu")
+    finally:
+        sys.modules.pop("stale_vecgen_pkg", None)
+        sys.modules.pop("fresh_vecgen_pkg", None)
 
 
 def test_stale_codegen_version_raises(tmp_path, monkeypatch):

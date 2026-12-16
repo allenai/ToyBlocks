@@ -36,21 +36,18 @@ config_map:
     HL_ARGS: ['robot', 'obj', "table"]
     LL_ARGS:
       init_gripper_open_traj: ["GripperOpenStateGenerator", "GripperOpenTrajectory"]
-      # isolate_pose first: PreIsolatePoseGenerator offsets the start toward it (training reset)
-      isolate_pose: ["IsolatePoseGenerator", "ManipPose"]
       pre_isolate_pose: ["PreIsolatePoseGenerator", "ManipPose"]
       pre_isolate_traj: ["MotionPlanGenerator", "ManipTrajectory"]
+      isolate_pose: ["IsolatePoseGenerator", "ManipPose"]
       isolate_traj: ["IsolateTrajectoryGenerator", "IsolateTrajectory"]
     precondition:
       - IsValidGripperOpenTrajectory(init_gripper_open_traj)
-      - IsValidIsolatePose(isolate_pose)
       - IsValidPreRLPose(pre_isolate_pose)
       - IsValidMotionPlan(target_frame:obj,pose_end:pre_isolate_pose,pre_isolate_traj)
+      - IsValidIsolatePose(isolate_pose)
       - IsValidIsolateTrajectory(isolate_traj)
     effect:
       - on_table(obj, table)
-      # the isolated block has room for a grasp (nearest block >= 7 cm) and a reachable grasp
-      - pickable(obj)
     execution_sequence: ["init_gripper_open_traj", "pre_isolate_traj", "isolate_traj"]
 
   pnp_table_table: 
@@ -298,7 +295,8 @@ config_map:
   rotate:
     HL_ARGS: ['robot', 'obj', 'direction', 'ori', 'ori2', 'table']
     LL_ARGS:
-      init_gripper_open_traj: ["GripperOpenStateGenerator", "GripperOpenTrajectory"]
+      # Non-prehensile rotate: close gripper first then go to pre RL pose
+      init_gripper_open_traj: ["GripperOpenStateGenerator", "GripperCloseRLTrajectory"]
       start_pose: ["PreRLPoseGenerator", "ManipPose"]
       rotate_start_traj: ["MotionPlanGenerator", "ManipTrajectory"]
       rotate_pose: ["RotatePoseGenerator", "ManipPose"]
@@ -318,12 +316,15 @@ config_map:
   reorient:
     HL_ARGS: ['robot', 'obj', 'direction', 'ori', 'ori2', 'table']
     LL_ARGS:
+      # Non-prehensile reorient (flip): close gripper first then go to pre RL pose
+      init_gripper_open_traj: ["GripperOpenStateGenerator", "GripperCloseRLTrajectory"]
       start_pose: ["PreReorientRLPoseGenerator", "ManipPose"]
       reorient_start_traj: ["MotionPlanGenerator", "ManipTrajectory"]
       reorient_pose: ["ReOrientPoseGenerator", "ManipPose"]
       reorient_traj: ["ReOrientTrajectoryGenerator", "ReOrientTrajectory"]
       reorient_retract_traj: ["LiftTrajectoryGenerator", "LiftTrajectory"]
     precondition:
+      - IsValidGripperOpenTrajectory(init_gripper_open_traj)
       - IsValidReOrientStartPose(target_frame:obj,start_pose)
       - IsValidMotionPlan(target_frame:obj, pose_end:start_pose,reorient_start_traj)
       - IsValidReOrientPose(reorient_pose)
@@ -331,4 +332,4 @@ config_map:
       - IsValidReOrientRetractTrajectory(reorient_retract_traj)
     effect:
       - ori_of(obj, ori2)
-    execution_sequence: ["reorient_start_traj", "reorient_traj","reorient_retract_traj"]
+    execution_sequence: ["init_gripper_open_traj", "reorient_start_traj", "reorient_traj","reorient_retract_traj"]

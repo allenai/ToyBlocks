@@ -755,7 +755,7 @@ def pddl_goal_to_prompt(
 def policy_goal(setup: dict, replay_block_identity: bool) -> str | None:
     """The PDDL goal the policies are prompted with for one queue setup.
 
-    On glyph/colour renders ``pddl_goal`` is in source block names (what success
+    On glyph/colour rerenders ``pddl_goal`` is in source block names (what success
     is graded on) and ``policy_pddl_goal`` is the recorded, rendered goal. The
     rendered names only match the scene when the recorded identities are painted
     (``--replay_block_identity``), so they are used only then.
@@ -838,10 +838,15 @@ class PromptResolver:
         self._mismatch_warned = False
         self._cached: str | None = None
         self._per_env_prompts: dict[int, str] = {}
+        self._per_env_setups: dict[int, dict] = {}
 
     @property
     def num_envs(self) -> int:
         return self._num_envs
+
+    @property
+    def replay_block_identity(self) -> bool:
+        return self._replay_block_identity
 
     def update_setups(self, setups: list[dict | None]) -> None:
         """Replace the resolver's view of which setup is in each env.
@@ -857,6 +862,7 @@ class PromptResolver:
         for env_idx, setup in enumerate(self._setups):
             if setup is not None:
                 self._per_env_prompts[env_idx] = self.prompt_for_setup(setup)
+                self._per_env_setups[env_idx] = setup
         self._cached = self._resolve(self._setups)
 
     def prompt_for_setup(self, setup: dict) -> str:
@@ -882,6 +888,10 @@ class PromptResolver:
         :data:`IDLE_PROMPT_PLACEHOLDER` (queue-exhausted / spare env slot).
         """
         return self._per_env_prompts.get(env_index, IDLE_PROMPT_PLACEHOLDER)
+
+    def setup_for_env(self, env_index: int) -> dict | None:
+        """The last queue setup env ``env_index`` received (kept once its queue drains)."""
+        return self._per_env_setups.get(env_index)
 
     def _resolve(self, setups: list[dict | None]) -> str | None:
         prompts = [self.prompt_for_setup(s) for s in setups if s is not None]

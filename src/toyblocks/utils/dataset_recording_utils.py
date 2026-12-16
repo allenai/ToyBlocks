@@ -1,20 +1,25 @@
 import json
+import math
 import os
 import subprocess
 import time as _time_mod
 from abc import ABC, abstractmethod
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import gymnasium as gym
 import numpy as np
 import torch
+import torch.nn as nn
 
 from toyblocks.tasks.base_env import BaseEnv
 from toyblocks.tasks.base_env_cfg import BaseEnvCfg
+from toyblocks.utils import common_utils
 from toyblocks.wrappers.flatten import FlattenObservationWrapper
 from toyblocks.wrappers.record_metrics import RecordMetrics
+
+#: Cameras an eval can spawn (BaseEnvCfg.spawn_only_cameras names); ``--drop_cameras`` removes some.
+EVAL_CAMERAS: tuple[str, ...] = ("front_camera", "gripper_camera", "left_camera")
 
 try:
     import h5py
@@ -42,7 +47,7 @@ class _NumpyEncoder(json.JSONEncoder):
         try:
             return super().default(o)
         except TypeError:
-            # TODO - falls back to repr(o); hides type bugs in serialized metrics
+            # TODO: falls back to repr(o); hides type bugs in serialized metrics
             return repr(o)
 
 
@@ -423,15 +428,11 @@ def _frame_all_envs_in_viewport(base_env: BaseEnv) -> None:
 def _make_env(
     args: Any,
     output_dir: str,
-    on_video_saved: Callable[[int, int, Path], None] | None = None,
 ) -> tuple[gym.Env, BaseEnv, int]:
-    """Create and wrap the Isaac Lab environment for evaluation.
-
-    ``on_video_saved`` is forwarded to :class:`RecordEpisode`.
-    """
+    """Create and wrap the Isaac Lab environment for evaluation."""
     # Lazy import: ``record_episode`` imports this module; importing it at
     # module load would create a circular dependency.
-    from toyblocks.wrappers.record_episode import RecordEpisode
+    from toyblocks.wrappers.record_episode_eval import RecordEpisode
 
     env_cfg: BaseEnvCfg = args.env_cfg
     env_cfg.sim.device = args.device
@@ -443,13 +444,17 @@ def _make_env(
     if args.seed is not None:
         env_cfg.seed = args.seed
     if args.deterministic_cuda:
-        env_cfg.sim.physx.enable_enhanced_determinism = True
-        env_cfg.sim.physx.gpu_max_num_partitions = 1
+        print("[WARN]: --deterministic_cuda has no Newton equivalent; ignored", flush=True)
     if args.control_mode is not None:
-        env_cfg.control_mode = args.control_mode
+        env_cfg.robot.control_mode = args.control_mode
+    # The physics vecgen datagen builds with (toyblocks.vecgen.sim.make_env): Newton's MJWarp
+    # solver settings and block contact condim, or PhysX under TOYBLOCKS_PHYSICS=physx.
+    from toyblocks.vecgen.sim import configure_physics
+
+    configure_physics(env_cfg)
 
     print(
-        f"[INFO]: control_mode={env_cfg.control_mode!r} "
+        f"[INFO]: control_mode={env_cfg.robot.control_mode!r} "
         f"({'--control_mode' if args.control_mode is not None else 'env cfg default'})",
         flush=True,
     )
@@ -460,7 +465,6 @@ def _make_env(
     if args.obs_transform != "none" and not getattr(args, "replay", False):
         drop = tuple(getattr(args, "drop_cameras", ()))
         for flag, camera in (
-            ("--video_camera", args.video_camera),
             ("--hl_overlay_camera", getattr(args, "hl_overlay_camera", None)),
         ):
             if camera is not None and camera in drop:
@@ -468,15 +472,25 @@ def _make_env(
                     f"{flag} {camera!r} is in --drop_cameras {drop}; drop a different "
                     "camera set or pick another camera."
                 )
-        env_cfg.drop_cameras = drop
+        # Isaac Lab 3 BaseEnvCfg selects cameras by name instead (spawn_only_cameras)
+        env_cfg.spawn_only_cameras = tuple(c for c in EVAL_CAMERAS if c not in drop)
         if drop:
             print(f"[INFO]: cameras not spawned for this eval: {list(drop)}", flush=True)
+    if "rgb" in args.obs_mode:
+        env_cfg.always_spawn_cameras = True
 
-    env_cfg.track_joint_metrics = args.track_joint_metrics or args.track_metrics
-    env_cfg.track_ee_metrics = args.track_ee_metrics or args.track_metrics
-    render_mode = None
+    # Joint / EE kinematics and contact-sensor collision tracking were BaseEnv features on
+    # Isaac Lab 2; the Isaac Lab 3 BaseEnv has none of them (eval's --collision monitor is
+    # pose based and unaffected).
+    for flag in ("track_metrics", "track_joint_metrics", "track_ee_metrics", "track_collisions"):
+        if getattr(args, flag, False):
+            print(f"[WARN]: --{flag} is not supported on Isaac Lab 3; ignored", flush=True)
 
-    # --use_render_params: the render's build-time scene config has to land before
+    # ``rgb_array`` makes ``env.render()`` return the Isaac Lab sim viewport
+    # (all parallel envs in one frame) so ``save_rendering_video`` can record it.
+    render_mode = "rgb_array" if getattr(args, "save_rendering_video", False) else None
+
+    # --use_render_params: the rerender's build-time scene config has to land before
     # the sim exists; the per-episode records are applied by apply_setup at each reset.
     render_replay = None
     if getattr(args, "use_render_params", False) and getattr(args, "dataset_path", None):
@@ -492,12 +506,36 @@ def _make_env(
             )
         else:
             render_replay.configure_build(env_cfg)
-            env_cfg.num_renders_on_reset = max(
-                int(env_cfg.num_renders_on_reset), int(args.render_replay_warmup_frames)
+            env_cfg.num_rerenders_on_reset = max(
+                int(env_cfg.num_rerenders_on_reset), int(args.render_replay_warmup_frames)
             )
 
     env = gym.make(id=args.task, cfg=env_cfg, render_mode=render_mode)
     base_env: BaseEnv = env.unwrapped
+    # Isaac Lab 3 BaseEnv obs -> the Isaac Lab 2 keys the eval loop and obs transforms read
+    from toyblocks.eval.obs_adapter import Lab2ObsLayout
+
+    env = Lab2ObsLayout(env)
+    from toyblocks.eval.pd_mode_controller import ABS_JOINT_CONTROL_MODES
+
+    if getattr(args, "datagen_control", False) and base_env.robot.control_mode in ABS_JOINT_CONTROL_MODES:
+        from toyblocks.eval.datagen_control import DatagenArmControl
+
+        env = DatagenArmControl(env, profile=args.datagen_control_profile)
+        base_env.datagen_control = env  # read by run_eval (PD-mode gains)
+        print(
+            f"[INFO]: datagen sim settings: VecSim tweaks, profile {args.datagen_control_profile!r}; "
+            "actions sent unchanged (no eval-side feed-forward)",
+            flush=True,
+        )
+    if getattr(args, "j7_armature", 0.0) > 0:
+        j7_ids, _ = base_env.robot.articulation.find_joints(["panda_joint7"])
+        base_env.robot.articulation.write_joint_armature_to_sim_index(
+            armature=torch.full((base_env.num_envs, 1), float(args.j7_armature), device=base_env.device),
+            joint_ids=j7_ids,
+        )
+        armature = base_env.robot.articulation.data.joint_armature.torch[0, j7_ids].tolist()
+        print(f"[INFO]: --j7_armature: panda_joint7 armature {armature}", flush=True)
     # Read by episode_queue.apply_setup: paint each setup's recorded glyphs/colours.
     base_env.replay_block_identity = bool(getattr(args, "replay_block_identity", False))
 
@@ -507,7 +545,7 @@ def _make_env(
         base_env.render_replay_wave = bool(getattr(args, "wave_resets", False))
         print(
             "[INFO]: render replay on: recorded camera pose + appearance per episode "
-            f"(warm-up {env_cfg.num_renders_on_reset} renders, "
+            f"(warm-up {env_cfg.num_rerenders_on_reset} renders, "
             f"wave_resets={base_env.render_replay_wave})",
             flush=True,
         )
@@ -527,38 +565,23 @@ def _make_env(
     video_fps = args.video_fps if args.video_fps is not None else _env_control_hz(base_env)
 
     if args.obs_mode == "state":
-        # The policy-server protocol sends a dict of named observations; obs_mode "state"
-        # flattens them into a single tensor, so the two cannot be combined.
-        if getattr(args, "policy_host", None):
-            raise ValueError(
-                "--obs_mode state cannot be used with a policy server (--policy_host): the "
-                "server protocol needs a dict of named observations, and --obs_mode state "
-                "flattens them into one tensor. Pass --obs_mode rgb+state (add "
-                "--obs_transform none if your policy wants the raw keys)."
-            )
         env = FlattenObservationWrapper(env)
 
     any_tracking = (
         args.track_metrics
         or args.track_joint_metrics
         or args.track_ee_metrics
+        or args.track_collisions
     )
     # Per-step CSVs are opt-in (--save_step_metrics); the episode summaries the
     # tracking flags add come from RecordMetrics' accumulators either way.
     save_step_csvs = any_tracking and getattr(args, "save_step_metrics", False)
     env = RecordMetrics(env, output_dir=output_dir if save_step_csvs else None)
 
-    if args.save_sensor_obs_video and "rgb" not in args.obs_mode:
-        raise ValueError(
-            "--save_sensor_obs_video requires --obs_mode to include 'rgb' "
-            f"(got obs_mode={args.obs_mode!r})."
-        )
-
-    any_video = args.save_sensor_obs_video
-    need_recorder = any_video or args.save_lerobot
+    need_recorder = args.save_rendering_video or args.save_trajectory or args.save_lerobot
     if need_recorder:
         video_env_ids_for_recorder: tuple[int, ...] | None = None
-        if any_video:
+        if args.save_rendering_video:
             video_env_ids_for_recorder = _validated_video_env_ids(args.num_envs, args.video_env_ids)
 
         max_steps_per_video = args.max_steps_per_video
@@ -572,17 +595,12 @@ def _make_env(
         env = RecordEpisode(
             env,
             output_dir=output_dir,
-            save_trajectory=args.save_lerobot,
-            save_rendering_video=False,
-            save_sensor_obs_video=args.save_sensor_obs_video,
-            video_camera=args.video_camera if args.save_sensor_obs_video else None,
+            save_trajectory=args.save_trajectory or args.save_lerobot,
+            save_rendering_video=args.save_rendering_video,
             max_steps_per_video=max_steps_per_video,
             video_fps=video_fps,
             data_recorder=data_recorder,
             video_env_ids=video_env_ids_for_recorder,
-            on_video_saved=on_video_saved if args.save_sensor_obs_video else None,
-            hl_overlay_camera=args.hl_overlay_camera,
-            save_hl_latency_video=hl_latency_video_enabled(args),
         )
 
     return env, base_env, video_fps
@@ -629,6 +647,7 @@ def _make_lerobot_recorder(
         rgb_codec=str(args.video_codec),
         hl_overlay_camera=args.hl_overlay_camera if hl_overlay_enabled(args) else None,
         hl_overlay_side_by_side=bool(getattr(args, "oracle_comparison", False)),
+        hl_latency_video=bool(getattr(args, "save_hl_latency_video", False)),
     )
     scene_id = str(getattr(base_env.cfg, "scene_preset_id", "") or "")
     for env_idx in range(args.num_envs):
@@ -661,13 +680,16 @@ def hl_overlay_enabled(args: Any) -> bool:
     ``target_heatmap`` + ``oracle_task_name`` into the obs, or the learned HL
     model on the server (``--hl_from_model``), whose HL is pulled back from the
     server ``hl_model_*`` aux into the obs each step; its Molmo2 previous action
-    and prompt are drawn on the same frame. ``pi`` (neither flag) stays
-    disabled, so no redundant videos.
+    and prompt are drawn on the same frame. Neither flag: disabled, so no redundant
+    videos.
     """
     return bool(
         getattr(args, "save_hl_overlay_video", False)
         and getattr(args, "save_lerobot", False)
-        and (getattr(args, "use_oracle", False) or getattr(args, "hl_from_model", False))
+        and (
+            getattr(args, "use_oracle", False)
+            or getattr(args, "hl_from_model", False)
+        )
     )
 
 
@@ -679,30 +701,24 @@ def hl_overlay_video_key(args: Any) -> str | None:
 
 
 def validate_hl_latency_video_args(args: Any) -> None:
-    """Reject ``--save_hl_latency_video`` without ``--save_sensor_obs_video``.
+    """Reject ``--save_hl_latency_video`` without the HL overlay video.
 
-    The latency video reuses the sensor-obs per-episode frame buffers, so asking
-    for it alone would silently record nothing. Called once from the eval
-    entrypoint's up-front argument validation, which keeps
-    :func:`hl_latency_video_enabled` a pure query -- a predicate that raises is a
-    trap for any caller that reads it inside an expression.
+    The LeRobot recorder draws the latency stream from the HL overlay inputs, so
+    asking for it alone would silently record nothing. Called once from the eval
+    entrypoint's up-front argument validation.
     """
-    if getattr(args, "save_hl_latency_video", False) and not args.save_sensor_obs_video:
+    if getattr(args, "save_hl_latency_video", False) and not hl_overlay_enabled(args):
         raise ValueError(
-            "--save_hl_latency_video requires --save_sensor_obs_video "
-            "(shares its per-episode frame buffers)."
+            "--save_hl_latency_video records into the LeRobot dataset next to the HL "
+            "overlay: pass --save_lerobot and --save_hl_overlay_video (and an HL)."
         )
 
 
-def hl_latency_video_enabled(args: Any) -> bool:
-    """Whether to record the side-by-side HL-latency video for this run.
-
-    Pure query; :func:`validate_hl_latency_video_args` enforces the flag
-    combination. The fresh/latent conditioning is injected into the recorded obs
-    by the eval loop (client oracle) or pulled from the server aux (``--hl
-    model``), so there is no extra gating on ``use_oracle`` here.
-    """
-    return bool(getattr(args, "save_hl_latency_video", False))
+def hl_latency_video_key(args: Any) -> str | None:
+    """LeRobot video key of the HL latency stream, or ``None`` when it is not recorded."""
+    if not (getattr(args, "save_hl_latency_video", False) and hl_overlay_enabled(args)):
+        return None
+    return f"observation.images.{args.hl_overlay_camera}_hl_latency"
 
 
 def server_reads_prev_front_frame(policy: Any) -> bool:
@@ -869,13 +885,15 @@ def _make_policy_client(args: Any, prompt_resolver: Any, policy: Any):
             obs_keys = None if advertised is None else [str(k) for k in advertised]
             if args.obs_transform in maniflow_transforms:
                 kwargs.update(transform_kwargs_from_server_metadata(server_meta))
+                if getattr(args, "include_pd_mode", None) is not None:
+                    kwargs["include_pd_mode"] = args.include_pd_mode
                 if getattr(args, "center_crop_ratio", None) is not None:
                     kwargs["center_crop_ratio"] = args.center_crop_ratio
                 if crop_eval_active(args, server_meta):
                     kwargs["enable_target_front_crop"] = True
                 if kwargs.get("enable_target_front_crop"):
-                    kwargs["orig_cam_w"] = 640.0  # fallback front-camera size (HL oracle)
-                    kwargs["orig_cam_h"] = 360.0
+                    kwargs["orig_cam_w"] = float(args.oracle_cam_width)
+                    kwargs["orig_cam_h"] = float(args.oracle_cam_height)
                 if getattr(args, "hl_from_model", False):
                     # No client-side target: the HL server crops native_front_rgb.
                     kwargs["pass_native_front_for_server_crop"] = True

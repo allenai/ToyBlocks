@@ -148,11 +148,10 @@ def build_depth_stats_payload(
 
 
 def log_depth_stats_summary(payload: dict[str, Any]) -> None:
-    """Log depth stats to stdout."""
+    """Log depth stats to stdout (the eval worker's log)."""
     z_ranges = payload.get("ptmap_z_ranges_m")
     print(
-        f"[INFO]: step-0 depth stats (model input @224) "
-        f"ptmap_z_ranges_m={z_ranges!r}",
+        f"[INFO]: step-0 depth stats (model input @224) ptmap_z_ranges_m={z_ranges!r}",
         flush=True,
     )
     for key, block in payload.get("cameras", {}).items():

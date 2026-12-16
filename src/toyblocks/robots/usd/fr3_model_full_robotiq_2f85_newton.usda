@@ -1,0 +1,210 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    subLayers = [
+        @../../../../assets/robots/franka_droid/usd/fr3_model_full_robotiq_2f85.usd@
+    ]
+)
+
+over "World"
+{
+    over "panda"
+    {
+        over "panda_link7"
+        {
+            # The asset authors link 7's inertia as 3.076e-7 kg m^2 (10^4 below links 1-6); on
+            # Newton that near-massless wrist lets a held block creep out of the pads and the
+            # linkage back-drive open on wrist moves. FR3 link 7 inertia (Gaz et al., body axes);
+            # mass and centre of mass stay as authored.
+            float3 physics:diagonalInertia = (0.012516, 0.010027, 0.0048156)
+            quatf physics:principalAxes = (1, 0, 0, 0)
+            over "PhysicsFixedJoint"
+            {
+                rel physics:body0 = </World/panda/panda_link7>
+                rel physics:body1 = </World/panda/robotiq_arg2f_base_link>
+                point3f physics:localPos0 = (0, 0, 0)
+                point3f physics:localPos1 = (9.26573e-18, -1.3877788e-17, -0.107)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (-0.70710677, -1.1751447e-16, -6.6291273e-17, 0.70710677)
+            }
+        }
+
+        over "left_outer_knuckle" (
+            prepend apiSchemas = ["PhysicsFilteredPairsAPI"]
+        )
+        {
+            prepend rel physics:filteredPairs = [
+                </World/panda/left_inner_finger_link>,
+                </World/panda/left_inner_knuckle>,
+                </World/panda/left_inner_finger>,
+            ]
+
+            over "finger_joint"
+            {
+                rel physics:body0 = </World/panda/robotiq_arg2f_base_link>
+                rel physics:body1 = </World/panda/left_outer_knuckle>
+                point3f physics:localPos0 = (-0.0306011, 0.00475, 0.0657045)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (0.70710677, -0.70710677, -2.90954e-16, -1.110223e-16)
+                quatf physics:localRot1 = (1, -0, 0, 0)
+            }
+
+            over "PhysicsFixedJoint"
+            {
+                rel physics:body0 = </World/panda/left_outer_knuckle>
+                rel physics:body1 = </World/panda/left_outer_finger>
+                point3f physics:localPos0 = (0, 0, 0)
+                point3f physics:localPos1 = (-0.0314249, 0.00453223, 0.0102)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (2.220446e-16, 3.330669e-16, 2.7755576e-17, 1)
+            }
+        }
+
+        over "left_inner_finger_link" (
+            prepend apiSchemas = ["PhysicsFilteredPairsAPI"]
+        )
+        {
+            prepend rel physics:filteredPairs = </World/panda/left_inner_finger>
+
+            over "left_inner_finger_joint"
+            {
+                float drive:angular:physics:maxForce = 1
+                rel physics:body0 = </World/panda/robotiq_arg2f_base_link>
+                rel physics:body1 = </World/panda/left_inner_finger_link>
+                point3f physics:localPos0 = (-0.0127, -0.012, 0.07222)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (0.70710677, -0.70710677, -2.90954e-16, -1.110223e-16)
+                quatf physics:localRot1 = (1, -0, 0, 0)
+            }
+        }
+
+        over "left_inner_knuckle"
+        {
+            over "left_inner_knuckle_joint"
+            {
+                float drive:angular:physics:maxForce = 1
+                rel physics:body0 = </World/panda/left_inner_finger_link>
+                rel physics:body1 = </World/panda/left_inner_knuckle>
+                point3f physics:localPos0 = (-0.0382079, -0.0425003, 0.00295)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (9.994234e-9, -1, -0.000019033689, 9.994234e-9)
+                quatf physics:localRot1 = (1, -0, 0, 0)
+            }
+
+            over "PhysicsFixedJoint"
+            {
+                rel physics:body0 = </World/panda/left_inner_knuckle>
+                rel physics:body1 = </World/panda/left_inner_finger>
+                point3f physics:localPos0 = (0, 0, 0)
+                point3f physics:localPos1 = (0.0377897, -0.0091, 0.103916)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (-0.70710677, -0.70710677, -4.2062548e-10, 1.4554338e-8)
+            }
+        }
+
+        over "right_outer_knuckle" (
+            prepend apiSchemas = ["PhysicsFilteredPairsAPI"]
+        )
+        {
+            prepend rel physics:filteredPairs = [
+                </World/panda/right_inner_finger_link>,
+                </World/panda/right_inner_knuckle>,
+                </World/panda/right_inner_finger>,
+            ]
+
+            over "right_outer_knuckle_joint"
+            {
+                float drive:angular:physics:maxForce = 1
+                rel physics:body0 = </World/panda/robotiq_arg2f_base_link>
+                rel physics:body1 = </World/panda/right_outer_knuckle>
+                point3f physics:localPos0 = (0.0306011, -0.00475, 0.0657045)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (-0, -4.019763e-16, -0.70710677, 0.70710677)
+                quatf physics:localRot1 = (1, -0, 0, 0)
+            }
+
+            over "PhysicsFixedJoint"
+            {
+                rel physics:body0 = </World/panda/right_outer_knuckle>
+                rel physics:body1 = </World/panda/right_outer_finger>
+                point3f physics:localPos0 = (0, 0, 0)
+                point3f physics:localPos1 = (-0.0314249, 0.00453223, 0.0102)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (-2.220446e-16, -3.330669e-16, 2.7755576e-17, 1)
+            }
+        }
+
+        over "right_inner_finger_link" (
+            prepend apiSchemas = ["PhysicsFilteredPairsAPI"]
+        )
+        {
+            prepend rel physics:filteredPairs = </World/panda/right_inner_finger>
+
+            over "right_inner_finger_joint"
+            {
+                float drive:angular:physics:maxForce = 1
+                rel physics:body0 = </World/panda/robotiq_arg2f_base_link>
+                rel physics:body1 = </World/panda/right_inner_finger_link>
+                point3f physics:localPos0 = (0.0127, 0.012, 0.07222)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (-0, -4.019763e-16, -0.70710677, 0.70710677)
+                quatf physics:localRot1 = (1, -0, 0, 0)
+            }
+        }
+
+        over "right_inner_knuckle"
+        {
+            over "right_inner_knuckle_joint"
+            {
+                float drive:angular:physics:maxForce = 1
+                rel physics:body0 = </World/panda/right_inner_finger_link>
+                rel physics:body1 = </World/panda/right_inner_knuckle>
+                point3f physics:localPos0 = (-0.0382079, -0.0425003, 0.00295)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (-2.220446e-16, -1, 2.4980018e-16, -2.7755576e-17)
+                quatf physics:localRot1 = (1, -0, 0, 0)
+            }
+
+            over "PhysicsFixedJoint"
+            {
+                rel physics:body0 = </World/panda/right_inner_knuckle>
+                rel physics:body1 = </World/panda/right_inner_finger>
+                point3f physics:localPos0 = (0, 0, 0)
+                point3f physics:localPos1 = (0.0377897, -0.0091, 0.103916)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (-0.70710677, -0.70710677, 1.110223e-16, 1.3014174e-16)
+            }
+        }
+
+        over "left_outer_finger" (
+            prepend apiSchemas = ["PhysicsFilteredPairsAPI"]
+        )
+        {
+            prepend rel physics:filteredPairs = [
+                </World/panda/left_inner_finger_link>,
+                </World/panda/left_inner_knuckle>,
+                </World/panda/left_inner_finger>,
+                </World/panda/robotiq_arg2f_base_link>,
+            ]
+        }
+
+        over "right_outer_finger" (
+            prepend apiSchemas = ["PhysicsFilteredPairsAPI"]
+        )
+        {
+            prepend rel physics:filteredPairs = [
+                </World/panda/right_inner_finger_link>,
+                </World/panda/right_inner_knuckle>,
+                </World/panda/right_inner_finger>,
+                </World/panda/robotiq_arg2f_base_link>,
+            ]
+        }
+
+        over "panda_link0" (
+            prepend apiSchemas = ["PhysicsFilteredPairsAPI"]
+        )
+        {
+            prepend rel physics:filteredPairs = </World/panda/panda_link1>
+        }
+    }
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -60,11 +61,20 @@ def domain_without_actions(domain_path: Path, actions: list[str], out_dir: Path)
 
 
 def default_ff_binary() -> Path:
-    """The vendored ``ff_planner/ff`` (``make`` in ``ff_planner/`` rebuilds it)."""
-    vendored = Path(__file__).resolve().parent / "ff_planner" / "ff"
-    if not vendored.exists():
-        raise FileNotFoundError(f"FF binary not found at {vendored}; run `make` in {vendored.parent}")
-    return vendored
+    """``$VECGEN_FF``, else the vendored ``ff_planner/ff`` (``make`` there rebuilds it), else
+    ``TAMP/planners/FF-v2.3modified/ff`` relative to this checkout."""
+    env = os.environ.get("VECGEN_FF")
+    if env:
+        return Path(env)
+    here = Path(__file__).resolve()
+    vendored = here.parent / "ff_planner" / "ff"
+    if vendored.exists():
+        return vendored
+    for parent in here.parents:
+        cand = parent / "TAMP" / "planners" / "FF-v2.3modified" / "ff"
+        if cand.exists():
+            return cand
+    raise FileNotFoundError("FF binary not found; set VECGEN_FF")
 
 
 @dataclass

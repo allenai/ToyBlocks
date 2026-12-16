@@ -65,6 +65,10 @@ class EnvProgramState:
     failure_reason: str = ""
     sampled: dict[str, float] = field(default_factory=dict)
     replans: int = 0
+    disturb_replans: int = 0  # re-plans after an action disturbed a block it did not involve
+    # blocks of every push + align that finished this episode: never flipped or rotated again,
+    # even when a re-plan no longer sees the pair flush (run.py adds cant_flip / cant_rotate)
+    aligned: set[str] = field(default_factory=set)
 
     @property
     def current(self) -> SkillCall | None:
@@ -81,6 +85,8 @@ class EnvProgramState:
         self.failure_reason = ""
         self.sampled = {}
         self.replans = 0
+        self.disturb_replans = 0
+        self.aligned = set()
 
     def advance(self) -> None:
         """Current skill verified: move to the next one (or finish)."""
@@ -108,3 +114,4 @@ class EnvProgramState:
         self.failure_reason = ""
         self.sampled = {}
         self.replans = 0
+        self.disturb_replans = 0
