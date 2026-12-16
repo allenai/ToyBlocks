@@ -16,6 +16,17 @@ from isaaclab.sim.schemas.schemas_cfg import UsdPhysicsCollisionCfg
 
 
 @functools.cache
+def _size_reference_usd_path(usd_path: str) -> str:
+    """The USD whose extent a requested block size is measured against.
+
+    ``train_blocks_large_no_transparency`` is ``train_blocks_large`` without the decal shell
+    that makes up ``train_blocks_large``'s extent, around the same 4.2 cm collider. Sizing it
+    by ``train_blocks_large``'s extent gives it the same collider (and mass) at the same
+    requested size, so physics matches data generated with ``train_blocks_large``.
+    """
+    return usd_path.replace("/train_blocks_large_no_transparency/", "/train_blocks_large/")
+
+
 def _usd_base_side_lengths(usd_path: str) -> tuple[float, float, float]:
     """Read the actual (x, y, z) bounding-box extent of a toy-block USD's default prim.
 
@@ -207,7 +218,7 @@ def create_toy_block(
     resolved_usd_path = asset_usd_path(first_block_id)
 
     # actual per-axis base extent read from the asset USD
-    base_side_lengths = _usd_base_side_lengths(resolved_usd_path)
+    base_side_lengths = _usd_base_side_lengths(_size_reference_usd_path(resolved_usd_path))
     resolved_scale = (
         first_size[0] / base_side_lengths[0],
         first_size[1] / base_side_lengths[1],

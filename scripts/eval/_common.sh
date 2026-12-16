@@ -78,9 +78,10 @@ EPISODE_INDICES="${EPISODE_INDICES:-0}"
 # Start each queued episode after these HL actions (flip,rotate). Empty = frame 0.
 # Passed to serve_episode_queue.py only — codegen stays on frame 0.
 INIT_AFTER_HL_ACTION="${INIT_AFTER_HL_ACTION:-}"
-# Glyph USD library for bare block names (AlphabetBlockLarge). Override with
-# train_blocks for legacy small-block datasets.
-USD_LIBRARY="${USD_LIBRARY:-train_blocks_large}"
+# Glyph USD library for bare block names. Empty: train_blocks_large_no_transparency with Newton
+# Warp cameras, train_blocks_large with TOYBLOCKS_CAMERA_RENDERER=isaac_rtx or a dataset that
+# records glyph swaps. Set train_blocks for legacy small-block datasets.
+USD_LIBRARY="${USD_LIBRARY:-}"
 # Per-episode sim time cap; launcher parity (run_eval_pipeline.sh default 30).
 EPISODE_LENGTH_S="${EPISODE_LENGTH_S:-30}"
 

@@ -58,7 +58,7 @@ IDX=$(seq -s, 0 $((N-1)))
 
 python scripts/generate_task_from_dataset.py --dataset-path $DS \
     --domain-path src/toyblocks/tamp/blocks --output-dir src/toyblocks/tasks/autogen \
-    --task-name my_replay --episode-indices $IDX --usd-library train_blocks_large --headless
+    --task-name my_replay --episode-indices $IDX --headless
 
 python scripts/serve_episode_queue.py --dataset-path $DS --episode-indices $IDX \
     --limit $N --port 8001 &
@@ -71,6 +71,13 @@ python scripts/evaluate.py --task my_replay-v0 --seed 1 --replay \
 ```
 
 The `success_at_end` line in the log is the replay success rate.
+
+`generate_task_from_dataset.py` picks the block assets for the camera renderer:
+`train_blocks_large_no_transparency` for the Newton Warp rasterizer that `evaluate.py` uses by
+default (Warp does not draw `train_blocks_large`'s decals), and `train_blocks_large` when
+`TOYBLOCKS_CAMERA_RENDERER=isaac_rtx` is set or the dataset records glyph swaps. Pass
+`--usd-library` to choose. If you give `evaluate.py` `--env-cfg.camera-renderer isaac_rtx`,
+export `TOYBLOCKS_CAMERA_RENDERER=isaac_rtx` before generating the task as well.
 
 ## Flags
 
