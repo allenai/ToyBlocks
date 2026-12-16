@@ -1,0 +1,915 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Data Generation (Isaac 6) &#8212; ToyBlocks  documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../../_static/styles/theme.css?digest=0790524f97105ba85085" rel="stylesheet" />
+<link href="../../../_static/styles/pydata-sphinx-theme.css?digest=0790524f97105ba85085" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/copybutton.css?v=76b2166b" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../../../_static/scripts/fontawesome.js?digest=0790524f97105ba85085"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../../_static/scripts/bootstrap.js?digest=0790524f97105ba85085" />
+<link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=0790524f97105ba85085" />
+
+    <script src="../../../_static/documentation_options.js?v=5929fcd5"></script>
+    <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../../_static/copybutton.js?v=f281be69"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/workflows/isaac6/data_generation';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.18.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://allenai.github.io/ToyBlocks/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'isaac6.1';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="index" title="Index" href="../../../genindex.html" />
+    <link rel="search" title="Search" href="../../../search.html" />
+    <link rel="next" title="Play Data" href="play_data.html" />
+    <link rel="prev" title="Installation" href="installation.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../../../_static/searchtools.js"></script>
+    <script src="../../../_static/language_data.js"></script>
+    <script src="../../../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">ToyBlocks  documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="../../index.html">
+    User Guide
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/allenai/ToyBlocks" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="../../index.html">
+    User Guide
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/allenai/ToyBlocks" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item pst-sidebar-collapse"><button id="pst-collapse-sidebar-button" aria-expanded="true" aria-controls="pst-primary-sidebar"><svg class="pst-icon svg-inline--fa" role="img" aria-hidden="true" focusable="false" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+    <path fill="currentColor" d="M3 15.5C2.36232 15.5 1.74874 15.2564 1.28478 14.8189C0.820828 14.3815 0.541576 13.7832 0.504167 13.1467L0.5 13L0.5 3C0.499965 2.36232 0.743605 1.74874 1.18107 1.28478C1.61854 0.820828 2.21676 0.541576 2.85333 0.504167L3 0.5L13 0.5C13.6377 0.499965 14.2513 0.743605 14.7152 1.18107C15.1792 1.61854 15.4584 2.21676 15.4958 2.85333L15.5 3L15.5 13C15.5 13.6377 15.2564 14.2513 14.8189 14.7152C14.3815 15.1792 13.7832 15.4584 13.1467 15.4958L13 15.5L3 15.5ZM3 13.8333L10.5 13.8333L10.5 2.16667L3 2.16667C2.79589 2.16669 2.59889 2.24163 2.44636 2.37726C2.29383 2.5129 2.19638 2.69979 2.1725 2.9025L2.16667 3L2.16667 13C2.16669 13.2041 2.24163 13.4011 2.37726 13.5536C2.5129 13.7062 2.69979 13.8036 2.9025 13.8275L3 13.8333ZM6.65583 10.325L6.5775 10.2558L4.91083 8.58917C4.76735 8.44567 4.68116 8.25476 4.66843 8.05223C4.65569 7.84971 4.71729 7.6495 4.84167 7.48917L4.91083 7.41083L6.5775 5.74417C6.72747 5.59471 6.9287 5.50794 7.14032 5.50148C7.35194 5.49502 7.55809 5.56935 7.7169 5.70937C7.8757 5.8494 7.97525 6.04463 7.99533 6.25539C8.01541 6.46616 7.95451 6.67667 7.825 6.84417L7.75583 6.9225L6.67917 8L7.75583 9.0775C7.89931 9.22099 7.98551 9.41191 7.99824 9.61443C8.01097 9.81695 7.94938 10.0172 7.825 10.1775L7.75583 10.2558C7.61234 10.3993 7.42142 10.4855 7.2189 10.4982C7.01638 10.511 6.81617 10.4494 6.65583 10.325Z"/>
+  </svg>
+  <span class="pst-collapse-sidebar-label">Collapse Sidebar</span>
+  <span class="pst-expand-sidebar-label">Expand Sidebar</span>
+</button></div>
+        <div class="sidebar-primary-item">
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Section Navigation">
+  <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
+  <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="../index.html">Workflows</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2 current active has-children"><a class="reference internal" href="index.html">ToyBlocks on Isaac Sim 6</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l3 current active"><a class="current reference internal" href="#">Data Generation (Isaac 6)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="play_data.html">Play Data</a></li>
+<li class="toctree-l3"><a class="reference internal" href="evaluation.html">Evaluation</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="../reinforcement_learning.html">Reinforcement Learning</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../evals/launch_eval.html">Eval pipeline: <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> reference</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../evals/evaluation.html">Evaluation — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../evals/replay.html">Replay — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span> <span class="pre">--replay</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../evals/metrics.html">Metrics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../datagen/dataset_fields.html">LeRobot dataset recording</a></li>
+</ul>
+</details></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../../../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="../../index.html" class="nav-link">User Guide</a></li>
+    
+    
+    <li class="breadcrumb-item"><a href="../index.html" class="nav-link">Workflows</a></li>
+    
+    
+    <li class="breadcrumb-item"><a href="index.html" class="nav-link">ToyBlocks on Isaac Sim 6</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Data Generation (Isaac 6)</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="data-generation-isaac-6">
+<h1>Data Generation (Isaac 6)<a class="headerlink" href="#data-generation-isaac-6" title="Link to this heading">#</a></h1>
+<p>Data generation uses the vecgen engine. An FF planner plans each environment, the skills run
+batched on a pool of cuRobo v2 solvers, every skill’s effects are checked against the
+simulation, and episodes are recorded in LeRobot v3 format. This page covers:</p>
+<ul class="simple">
+<li><p><a class="reference internal" href="#a-run-on-one-gpu">running vecgen by hand</a> (the tested path)</p></li>
+<li><p><a class="reference internal" href="#rl-flip-and-rotate-skills">the RL flip and rotate skills</a></p></li>
+<li><p><a class="reference internal" href="#fast-motion-b1">the fast-motion flags</a></p></li>
+<li><p><a class="reference internal" href="#the-datagen-pipeline-and-rendering">the datagen pipeline and its render stage</a></p></li>
+<li><p><a class="reference internal" href="#play-data">play data</a></p></li>
+</ul>
+<p>Recording is state only (robot, objects, actions, symbolic state). Cameras are added later by
+the render stage, or during the run with <code class="docutils literal notranslate"><span class="pre">--record-videos</span> <span class="pre">--enable_cameras</span></code>.</p>
+<section id="a-run-on-one-gpu">
+<h2>A run on one GPU<a class="headerlink" href="#a-run-on-one-gpu" title="Link to this heading">#</a></h2>
+<p>Data generation has three steps:</p>
+<ol class="arabic simple">
+<li><p><strong>Write PDDL problems</strong> with a task generator.</p></li>
+<li><p><strong>Build one env package for a group of problems</strong> with <code class="docutils literal notranslate"><span class="pre">make_superset_env.py</span></code>. The package
+spawns the union of their blocks and samples reset states for each problem.</p></li>
+<li><p><strong>Run vecgen on the package.</strong> It streams episodes over all the problems in one Isaac
+process.</p></li>
+</ol>
+<p>The defaults of these scripts are the settings of the Dec 2026 long-horizon datasets (RI
+stack-3 problems): block size 3-5 cm, table height ±5 cm, a random robot start (position, any
+yaw, tilt up to 0.5 rad), the RL flip and rotate skills and the b1 motion profile. Scaled down
+to 2 problems:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">R</span><span class="o">=</span>outputs/ri_small<span class="p">;</span><span class="w"> </span>mkdir<span class="w"> </span>-p<span class="w"> </span><span class="nv">$R</span>/all_tasks<span class="w"> </span><span class="nv">$R</span>/tasks<span class="w"> </span><span class="nv">$R</span>/envs
+<span class="nv">EXCL</span><span class="o">=</span>push_to_right,push_next_to,move_to_side,move_to_center,push_align_front,push_align_back,push_align_left,push_align_right
+
+<span class="c1"># 1. RI stack-3 training problems (seed 6303); file names carry the block count, so the sort</span>
+<span class="c1">#    picks two 10-block scenes</span>
+python<span class="w"> </span>scripts/task_gen/stack_three.py<span class="w"> </span>--train<span class="w"> </span>--count<span class="w"> </span><span class="m">1000</span><span class="w"> </span>--out-dir<span class="w"> </span><span class="nv">$R</span>/all_tasks<span class="w"> </span>--seed<span class="w"> </span><span class="m">6303</span>
+ls<span class="w"> </span><span class="nv">$R</span>/all_tasks/*.pddl<span class="w"> </span><span class="p">|</span><span class="w"> </span>sort<span class="w"> </span><span class="p">|</span><span class="w"> </span>head<span class="w"> </span>-2<span class="w"> </span><span class="p">|</span><span class="w"> </span>xargs<span class="w"> </span>-I<span class="o">{}</span><span class="w"> </span>cp<span class="w"> </span><span class="o">{}</span><span class="w"> </span><span class="nv">$R</span>/tasks/
+
+<span class="c1"># 2. one multi-problem env package: 32 reset states per problem, 8 scene profiles; reset</span>
+<span class="c1">#    states FF cannot solve without the pushes are redrawn</span>
+python<span class="w"> </span>scripts/vecgen/make_superset_env.py<span class="w"> </span>--pddls<span class="w"> </span><span class="nv">$R</span>/tasks/*.pddl<span class="w"> </span>--out-dir<span class="w"> </span><span class="nv">$R</span>/envs<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--name<span class="w"> </span>ri_small<span class="w"> </span>--num-envs<span class="w"> </span><span class="m">16</span><span class="w"> </span>--seed<span class="w"> </span><span class="m">6303</span><span class="w"> </span>--require-plan-without<span class="w"> </span><span class="nv">$EXCL</span><span class="w"> </span>--headless
+
+<span class="c1"># 3. vecgen: every reset state once, 64 episodes</span>
+python<span class="w"> </span>-u<span class="w"> </span>scripts/vecgen/run.py<span class="w"> </span>--env-path<span class="w"> </span><span class="nv">$R</span>/envs/ri_small<span class="w"> </span>--exclude-actions<span class="w"> </span><span class="nv">$EXCL</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--num-envs<span class="w"> </span><span class="m">32</span><span class="w"> </span>--episodes<span class="w"> </span><span class="m">64</span><span class="w"> </span>--reset-states-once<span class="w"> </span>--seed<span class="w"> </span><span class="m">6303</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--record<span class="w"> </span><span class="nv">$R</span>/data<span class="w"> </span>--mark-complete<span class="w"> </span>--headless
+</pre></div>
+</div>
+<p>The Nov 2026 RI runs behind the results in <a class="reference internal" href="index.html"><span class="std std-doc">Isaac 6</span></a> used a fixed robot start, 10 cm
+flip clearance, no reset-state redraws, and excluded only the two push actions: in step 2 replace
+<code class="docutils literal notranslate"><span class="pre">--require-plan-without</span> <span class="pre">$EXCL</span></code> with <code class="docutils literal notranslate"><span class="pre">--fixed-robot-init</span></code>, and in step 3 replace
+<code class="docutils literal notranslate"><span class="pre">--exclude-actions</span> <span class="pre">$EXCL</span></code> with <code class="docutils literal notranslate"><span class="pre">--exclude-actions</span> <span class="pre">push_to_right,push_next_to</span> <span class="pre">--flip-clearance</span> <span class="pre">0.10</span></code>.
+Add <code class="docutils literal notranslate"><span class="pre">--motion</span> <span class="pre">stock</span></code> for the stock-speed run, or <code class="docutils literal notranslate"><span class="pre">--carry-j7-max-vel</span> <span class="pre">1.0</span> <span class="pre">--carry-j7-max-accel</span> <span class="pre">4.0</span></code>
+for the b1 run.</p>
+<p>The run ends with a line such as
+<code class="docutils literal notranslate"><span class="pre">RESULT</span> <span class="pre">episodes=64</span> <span class="pre">success=58</span> <span class="pre">wall=...s</span> <span class="pre">ticks=...</span> <span class="pre">ms_per_tick=...</span> <span class="pre">reasons={'flip</span> <span class="pre">effect</span> <span class="pre">check</span> <span class="pre">failed':</span> <span class="pre">6}</span></code>.
+<code class="docutils literal notranslate"><span class="pre">reasons</span></code> counts why the failed episodes failed. The <code class="docutils literal notranslate"><span class="pre">--num-envs</span></code> of both scripts must be a
+multiple of the package’s scene-profile count (<code class="docutils literal notranslate"><span class="pre">make_superset_env.py</span> <span class="pre">--num-scene-profiles</span></code>,
+default 8), or smaller than it. With fewer <code class="docutils literal notranslate"><span class="pre">run.py</span></code> envs than profiles, the reset states of the
+profiles that no env spawns never run. Both scripts ignore options they do not recognize, so a
+misspelled flag is dropped without an error.</p>
+<p>To run on PhysX instead of Newton, export <code class="docutils literal notranslate"><span class="pre">TOYBLOCKS_PHYSICS=physx</span></code> before step 3; its log then
+prints a <code class="docutils literal notranslate"><span class="pre">[physics]</span></code> line. Step 2 samples the reset states on Newton either way, and step 3 runs
+them on PhysX.</p>
+<section id="output">
+<h3>Output<a class="headerlink" href="#output" title="Link to this heading">#</a></h3>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span>&lt;record dir&gt;/
+├── blocks_success/            # LeRobot v3 dataset of the successful episodes (absent if none)
+├── blocks_failure/            # failed episodes, kept apart (absent if none)
+├── recorded_instances.json    # package reset-state ids of the episodes, in start order
+├── .shard_done                # marker: the datasets are finalized
+├── results.json               # summary (with --mark-complete)
+└── .execution_complete        # marker (with --mark-complete)
+</pre></div>
+</div>
+<p>Each episode’s problem, and its reset state within that problem, are in the dataset’s
+<code class="docutils literal notranslate"><span class="pre">source_problem</span></code> and <code class="docutils literal notranslate"><span class="pre">instance_id</span></code> columns. Use a new <code class="docutils literal notranslate"><span class="pre">--record</span></code> directory for each run: if the
+directory is not empty, the dataset goes to a sibling <code class="docutils literal notranslate"><span class="pre">&lt;record</span> <span class="pre">dir&gt;__s001</span></code> (then <code class="docutils literal notranslate"><span class="pre">__s002</span></code>, …),
+while <code class="docutils literal notranslate"><span class="pre">results.json</span></code> and <code class="docutils literal notranslate"><span class="pre">.execution_complete</span></code> are still written to <code class="docutils literal notranslate"><span class="pre">&lt;record</span> <span class="pre">dir&gt;</span></code>.</p>
+<p>To check a dataset, replay its episodes open loop in the eval env (see
+<a class="reference internal" href="evaluation.html#replay-a-dataset"><span class="std std-ref">Evaluation</span></a>). `scripts/datagen/merge_datasets.py –input_dirs</p>
+<dir> [<dir> ...] --output_dir <merged> --cameras all` merges the `blocks_success` datasets of
+several runs into one. Each `<dir>` is a `run.py --record` dir or a folder of them (the pipeline
+writes `problem_*` record dirs); `blocks_failure` datasets are never merged. For the run above:
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>scripts/datagen/merge_datasets.py<span class="w"> </span>--input_dirs<span class="w"> </span><span class="nv">$R</span>/data<span class="w"> </span>--output_dir<span class="w"> </span><span class="nv">$R</span>/merged<span class="w"> </span>--cameras<span class="w"> </span>all
+</pre></div>
+</div>
+</section>
+</section>
+<section id="rl-flip-and-rotate-skills">
+<h2>RL flip and rotate skills<a class="headerlink" href="#rl-flip-and-rotate-skills" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">--rl-skills</span> <span class="pre">flip,rotate</span></code> (the default) runs flips and rotates with RL policies in place of the
+scripted skills, and <code class="docutils literal notranslate"><span class="pre">--rl-skills</span> <span class="pre">none</span></code> runs the scripted skills. The list names every RL skill:
+<code class="docutils literal notranslate"><span class="pre">--rl-skills</span> <span class="pre">flip,rotate,push_align</span></code> also runs push and align with their RL policies, and any
+skill left out runs scripted. The checkpoints are in the repository at
+<code class="docutils literal notranslate"><span class="pre">src/toyblocks/tamp/blocks/checkpoints/{flip,rotate,push,align}/</span></code> (<code class="docutils literal notranslate"><span class="pre">final_ckpt.pt</span></code> +
+<code class="docutils literal notranslate"><span class="pre">config.json</span></code>), and vecgen loads them from the domain directory. vecgen has no skill for
+<code class="docutils literal notranslate"><span class="pre">push_to_right</span></code> and <code class="docutils literal notranslate"><span class="pre">push_next_to</span></code>, so keep them in <code class="docutils literal notranslate"><span class="pre">--exclude-actions</span></code> (as step 3 does), also for
+problems with push goals such as <code class="docutils literal notranslate"><span class="pre">src/toyblocks/tamp/blocks/problems/push_align.pddl</span></code>.</p>
+<p>The approach to the block is still motion planned. <code class="docutils literal notranslate"><span class="pre">--rl-handoff-ticks</span></code> sets how the policy
+takes over:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Value</p></th>
+<th class="head"><p>Behaviour</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">12</span> <span class="pre">20</span></code> (default)</p></td>
+<td><p><strong>Moving handoff.</strong> The policy takes over N ticks before the approach plan ends, with N drawn per episode, uniform in [12, 20]. There is no settle, and the gripper closes over the approach’s last ticks. The flip checkpoint was trained with these moving starts (<code class="docutils literal notranslate"><span class="pre">ToyBlocks-Flip-Moving-v0</span></code>), the rotate checkpoint from rest.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">N</span></code></p></td>
+<td><p>The policy always takes over N ticks before the end.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">0</span></code></p></td>
+<td><p>The arm stops before the policy starts.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="fast-motion-b1">
+<h2>Fast motion (b1)<a class="headerlink" href="#fast-motion-b1" title="Link to this heading">#</a></h2>
+<p>By default (<code class="docutils literal notranslate"><span class="pre">--motion</span> <span class="pre">b1</span></code>), vecgen plans within the FR3’s joint limits. <code class="docutils literal notranslate"><span class="pre">--motion</span> <span class="pre">stock</span></code> plans
+free-space moves conservatively instead. The b1 preset sets these flags, and a value given on
+the command line wins:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>--fr3-limits<span class="w"> </span><span class="m">0</span>.9<span class="w"> </span>--fr3-time-optimal<span class="w"> </span>--fr3-velocity-box<span class="w"> </span>--interp-profile<span class="w"> </span>smooth<span class="w"> </span><span class="se">\</span>
+--skill-free-max-accel<span class="w"> </span><span class="m">9</span><span class="w"> </span>--skill-free-max-vel<span class="w"> </span><span class="m">2</span>.0<span class="w"> </span>--release-fraction<span class="w"> </span><span class="m">0</span>.2<span class="w"> </span><span class="se">\</span>
+--interp-max-accel<span class="w"> </span><span class="m">4</span><span class="w"> </span>--interp-max-vel<span class="w"> </span><span class="m">1</span>.0<span class="w"> </span>--pregrasp-height<span class="w"> </span><span class="m">0</span>.05
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">--release-fraction</span> <span class="pre">0.2</span></code> is that flag’s own default rather than a preset value.
+<code class="docutils literal notranslate"><span class="pre">--fr3-time-optimal</span></code> and <code class="docutils literal notranslate"><span class="pre">--fr3-velocity-box</span></code> are on/off switches that b1 cannot turn off: to
+drop them, start from <code class="docutils literal notranslate"><span class="pre">--motion</span> <span class="pre">stock</span></code> and add the other flags. The <code class="docutils literal notranslate"><span class="pre">--carry-j7-*</span></code> caps in the
+table are not part of the preset (the Dec 2026 datasets ran without them).</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Flag</p></th>
+<th class="head"><p>What it does</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--fr3-limits</span> <span class="pre">0.9</span></code></p></td>
+<td><p>Plans free-space moves at 0.9 × the FR3 joint limits (per-joint velocity, 10 rad/s², 5000 rad/s³). Slows down any plan that exceeds 0.9 × the position-dependent velocity limits, and sets the simulated arm’s velocity limits to the FR3 values.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--fr3-time-optimal</span></code></p></td>
+<td><p>Speeds each planned segment up uniformly until its binding velocity, acceleration or jerk reaches the limit above.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--fr3-velocity-box</span></code></p></td>
+<td><p>Also caps joint velocities at Franka’s suggested rectangular limits (2.0/1.0/1.5/1.25/3.0/1.5/3.0 rad/s).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--interp-profile</span> <span class="pre">smooth</span></code></p></td>
+<td><p>Times descents, lifts and retreats as minimum-jerk moves with feed-forward (default <code class="docutils literal notranslate"><span class="pre">linear</span></code>).</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--interp-max-accel</span> <span class="pre">4</span></code>, <code class="docutils literal notranslate"><span class="pre">--interp-max-vel</span> <span class="pre">1.0</span></code></p></td>
+<td><p>Peak joint acceleration (rad/s²) and velocity (rad/s) for those moves.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--skill-free-max-accel</span> <span class="pre">9</span></code>, <code class="docutils literal notranslate"><span class="pre">--skill-free-max-vel</span> <span class="pre">2.0</span></code></p></td>
+<td><p>Times the contact-free parts of the scripted flip / rotate (approach to the edge, retreats) as minimum-jerk moves under these limits.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--release-fraction</span> <span class="pre">0.2</span></code></p></td>
+<td><p>Keeps the first 20% of each flip / rotate retreat at stock timing, while the block is released.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--pregrasp-height</span> <span class="pre">0.05</span></code></p></td>
+<td><p>Picks plan to 5 cm above the grasp, then descend straight under the interp limits.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--carry-j7-max-vel</span> <span class="pre">1.0</span></code>, <code class="docutils literal notranslate"><span class="pre">--carry-j7-max-accel</span> <span class="pre">4.0</span></code></p></td>
+<td><p>Caps joint 7 (wrist roll) while a block is carried. On Newton, a fast wrist back-drives the Robotiq linkage open and drops the block.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>With the RL skills, the last part of the approach before the handoff stays at stock speed, so
+the policy starts from speeds it was trained on.</p>
+<p>The two settings compare as follows on the Nov 2026 1000 × 32 RI runs above (Newton, H100,
+paired problems; b1 with the <code class="docutils literal notranslate"><span class="pre">--carry-j7-*</span></code> caps):</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>Stock</p></th>
+<th class="head"><p>b1</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Episodes succeeded</p></td>
+<td><p>97.9%</p></td>
+<td><p>98.1%</p></td>
+</tr>
+<tr class="row-odd"><td><p>Sim ticks per job (640 episodes)</p></td>
+<td><p>11.7k</p></td>
+<td><p>7.8k</p></td>
+</tr>
+<tr class="row-even"><td><p>Frames per episode (RI64 test)</p></td>
+<td><p>1943</p></td>
+<td><p>1197</p></td>
+</tr>
+<tr class="row-odd"><td><p>GPU-hours for 32,000 episodes</p></td>
+<td><p>54</p></td>
+<td><p>47</p></td>
+</tr>
+<tr class="row-even"><td><p>Raw dataset size</p></td>
+<td><p>75 GB</p></td>
+<td><p>47 GB</p></td>
+</tr>
+<tr class="row-odd"><td><p>Open-loop replay success (RI64 test)</p></td>
+<td><p>87%</p></td>
+<td><p>92%</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="the-datagen-pipeline-and-rendering">
+<h2>The datagen pipeline and rendering<a class="headerlink" href="#the-datagen-pipeline-and-rendering" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">scripts/datagen/run_datagen_pipeline.py</span></code> runs task generation, env packages, vecgen, rendering,
+merge and annotation end to end on this machine, one problem (group) per GPU slot. There is one
+slot per GPU in <code class="docutils literal notranslate"><span class="pre">--local-gpus</span></code> (default: every visible GPU), times <code class="docutils literal notranslate"><span class="pre">--local-gpu-workers</span></code>
+(default 1). Datasets land under <code class="docutils literal notranslate"><span class="pre">--output-root</span></code> (default <code class="docutils literal notranslate"><span class="pre">data/</span></code>), which is made absolute
+because the render staging links use absolute paths. <code class="docutils literal notranslate"><span class="pre">scripts/datagen/run_playdata_pipeline.py</span></code>
+has the same render stage for play data.</p>
+<section id="render-passes">
+<h3>Render passes<a class="headerlink" href="#render-passes" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">--render-pass</span> <span class="pre">FLAGS.yaml[:N]</span></code> turns the render stage on. It is the only flag that does. Each pass
+renders every recorded episode N times (default 1) with one domain-randomization YAML from
+<code class="docutils literal notranslate"><span class="pre">src/toyblocks/domain_randomization/flags/</span></code>. Repeat the flag for more looks. For example,
+<code class="docutils literal notranslate"><span class="pre">--render-pass</span> <span class="pre">render_flags_allrand_texcache_glyphs_trainsplit_symmetric_polyhaven.yaml:3</span> <span class="pre">--render-pass</span> <span class="pre">render_flags_plain.yaml</span></code> gives three randomized copies and one plain copy of every
+episode. Every pass lands in its own <code class="docutils literal notranslate"><span class="pre">render/out/job_&lt;pass&gt;</span></code> directory, and the merge takes them
+all. The YAMLs are checked before anything runs: each must be readable on this machine. The render
+supplies the cameras, so <code class="docutils literal notranslate"><span class="pre">--vecgen-record-videos</span></code> is refused together with <code class="docutils literal notranslate"><span class="pre">--render-pass</span></code>.</p>
+<p>The folder ships five looks. All but <code class="docutils literal notranslate"><span class="pre">plain</span></code> randomize the scene: backdrop, lights, table
+material, exposure and cameras.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>YAML</p></th>
+<th class="head"><p>Blocks</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">render_flags_allrand_texcache_glyphs_trainsplit_symmetric_facerand_polyhaven.yaml</span></code></p></td>
+<td><p>glyph swaps inside the train split, cuboid colours, character colours and face symbols</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">render_flags_allrand_texcache_glyphs_trainsplit_symmetric_facerand.yaml</span></code></p></td>
+<td><p>the same, with indoor-2018 backdrops (the dec11_i6 renders); needs <code class="docutils literal notranslate"><span class="pre">--assets_paths</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">render_flags_allrand_texcache_glyphs_trainsplit_symmetric_polyhaven.yaml</span></code></p></td>
+<td><p>glyph swaps and cuboid colours; characters and faces as authored</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">render_flags_allrand_texcache_trainsplit_colors_polyhaven.yaml</span></code></p></td>
+<td><p>cuboid colours only; glyphs, characters and faces as authored</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">render_flags_plain.yaml</span></code></p></td>
+<td><p>nothing sampled: one fixed look</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Rendering replays the recorded poses with Isaac RTX. Isaac 6 stacks the envs at 0 m, so the
+<code class="docutils literal notranslate"><span class="pre">env_spacing</span></code> key in a pass YAML is ignored (render_params records <code class="docutils literal notranslate"><span class="pre">env_spacing_built</span></code>). Shared
+render settings, for every pass:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Flag</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Effect</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--render-skip-cameras</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">left_camera</span></code></p></td>
+<td><p>Cameras not to render. Pass the flag with no names to render all of them.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--render-skip-failure-episodes</span></code></p></td>
+<td><p>on</p></td>
+<td><p>Render only <code class="docutils literal notranslate"><span class="pre">blocks_success</span></code>, which is all the merge keeps.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--render-num-envs</span></code></p></td>
+<td><p>8</p></td>
+<td><p>Envs per render wave. Must be at least <code class="docutils literal notranslate"><span class="pre">--num-scene-profiles</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--render-extra=&quot;...&quot;</span></code></p></td>
+<td><p>none</p></td>
+<td><p>Extra render.py arguments, appended after the pipeline’s own.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--render-stall-timeout</span></code></p></td>
+<td><p>3600</p></td>
+<td><p>Kill a render that prints nothing for this many seconds.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--merge-allow-missing-problems</span></code></p></td>
+<td><p>off</p></td>
+<td><p>Let the stage pass with problems missing from a pass (see below).</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="scheduling">
+<h3>Scheduling<a class="headerlink" href="#scheduling" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">--render-schedule</span></code> decides how each problem’s render is scheduled:</p>
+<ul class="simple">
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">coupled</span></code></strong> (the default) appends the render to that problem’s execution job, so both run in
+the same slot.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">pipelined</span></code></strong> queues the render as its own item in the shared slot pool as soon as that
+problem’s execution finalizes. Renders are served before queued executions. With two slots
+(<code class="docutils literal notranslate"><span class="pre">--local-gpu-workers</span> <span class="pre">2</span></code> on one GPU), a render overlaps the next execution. The log has a
+<code class="docutils literal notranslate"><span class="pre">[sched]</span> <span class="pre">...</span> <span class="pre">start</span></code> and a <code class="docutils literal notranslate"><span class="pre">[sched]</span> <span class="pre">...</span> <span class="pre">end</span></code> line for every item.</p></li>
+</ul>
+<p>The play pipeline always renders coupled, inside each play job.</p>
+<p>Every render runs under <code class="docutils literal notranslate"><span class="pre">scripts/render/run_local_render.py</span></code>. It treats render.py’s
+<code class="docutils literal notranslate"><span class="pre">all</span> <span class="pre">jobs</span> <span class="pre">done</span></code> marker as success and then kills the Isaac teardown, which can hang. It kills a
+render that prints nothing for <code class="docutils literal notranslate"><span class="pre">--render-stall-timeout</span></code> seconds. A pass writes
+<code class="docutils literal notranslate"><span class="pre">render/out/job_&lt;pass&gt;/&lt;problem&gt;</span></code>. The sidecars <code class="docutils literal notranslate"><span class="pre">--extra_rgb</span> <span class="pre">224</span> <span class="pre">--extra_depth</span> <span class="pre">rg8_55_224</span></code> are on
+by default, with RGB GOP 2 and depth GOP 1000; <code class="docutils literal notranslate"><span class="pre">--render-extra</span></code> overrides them.</p>
+<p>The example pass uses only the Poly Haven HDRIs that <code class="docutils literal notranslate"><span class="pre">get-toyblocks-assets</span></code> installs. The
+<code class="docutils literal notranslate"><span class="pre">*_facerand.yaml</span></code> it copies also draws backdrops from indoor-2018, which is not distributed; to
+use it, add <code class="docutils literal notranslate"><span class="pre">--render-extra=&quot;--assets_paths</span> <span class="pre">&lt;dir&gt;&quot;</span></code>, where <code class="docutils literal notranslate"><span class="pre">&lt;dir&gt;</span></code> is that set’s folder (it has a
+<code class="docutils literal notranslate"><span class="pre">dataset.json</span></code>), an <code class="docutils literal notranslate"><span class="pre">environments</span></code> folder holding it, or <code class="docutils literal notranslate"><span class="pre">~/.toyblocks/environments</span></code>.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>scripts/datagen/run_datagen_pipeline.py<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--experiment-id<span class="w"> </span>dec15_stack3_i6_local<span class="w"> </span>--output-root<span class="w"> </span>data<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--task-gen-script<span class="w"> </span><span class="s2">"scripts/task_gen/stack_three.py --train"</span><span class="w"> </span>--task-gen-count<span class="w"> </span><span class="m">2</span><span class="w"> </span>--task-gen-seed<span class="w"> </span><span class="m">6303</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--randomize-scene<span class="w"> </span>--block-size-range<span class="w"> </span><span class="m">0</span>.03<span class="w"> </span><span class="m">0</span>.05<span class="w"> </span>--table-height-range<span class="w"> </span>-0.05<span class="w"> </span><span class="m">0</span>.05<span class="w"> </span>--friction-range<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--vecgen-problems-per-env<span class="w"> </span><span class="m">1</span><span class="w"> </span>--env-per-problem<span class="w"> </span><span class="m">32</span><span class="w"> </span>--num-envs<span class="w"> </span><span class="m">32</span><span class="w"> </span>--num-scene-profiles<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--exec-num-envs<span class="w"> </span><span class="m">32</span><span class="w"> </span>--vecgen-exclude-actions<span class="w"> </span>push_to_right,push_next_to<span class="w"> </span>--usd-library<span class="w"> </span>train_blocks_large<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--render-pass<span class="w"> </span>src/toyblocks/domain_randomization/flags/render_flags_allrand_texcache_glyphs_trainsplit_symmetric_facerand_polyhaven.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--render-schedule<span class="w"> </span>pipelined
+</pre></div>
+</div>
+</section>
+<section id="the-render-gate">
+<h3>The render gate<a class="headerlink" href="#the-render-gate" title="Link to this heading">#</a></h3>
+<p>The render stage writes its completion marker only after it checks the output on disk. Each
+problem is classified by what the merge will do with it, using the worst result across all
+passes:</p>
+<ul class="simple">
+<li><p><strong>shipped</strong>: it has a <code class="docutils literal notranslate"><span class="pre">blocks_success</span></code> dataset.</p></li>
+<li><p><strong>unrenderable</strong>: it was finalized empty, or has failures only. This is permanent and is only
+reported.</p></li>
+<li><p><strong>missing</strong>: anything else.</p></li>
+</ul>
+<p>The stage fails if a problem the execution stage would have shipped is missing from any pass, or
+if nothing was rendered at all. Such a problem counts as missing even when no render report
+lists it. Re-run with <code class="docutils literal notranslate"><span class="pre">--resume</span></code> to finish the missing problems, or pass
+<code class="docutils literal notranslate"><span class="pre">--merge-allow-missing-problems</span></code> to merge what rendered. The merge refuses to run if a requested
+pass has no output on disk, for example after adding a <code class="docutils literal notranslate"><span class="pre">--render-pass</span></code> to a <code class="docutils literal notranslate"><span class="pre">--resume</span></code> whose
+render stage had already completed. It also refuses <code class="docutils literal notranslate"><span class="pre">render/out/job_*</span></code> directories that no
+requested pass produced, such as a pass dropped from the command. Delete them to merge.</p>
+<p>The earlier render flags (<code class="docutils literal notranslate"><span class="pre">--render</span></code>, <code class="docutils literal notranslate"><span class="pre">--render-flags</span></code>, <code class="docutils literal notranslate"><span class="pre">--render-n</span></code> and the <code class="docutils literal notranslate"><span class="pre">rerender-*</span></code>
+family) now exit with a message that names their replacement, or says that remote rendering is
+not part of this pipeline.</p>
+</section>
+</section>
+<section id="play-data">
+<h2>Play data<a class="headerlink" href="#play-data" title="Link to this heading">#</a></h2>
+<p>Play data records chains of short episodes, one goal each, without a reset in between. It has
+its own page: <a class="reference internal" href="play_data.html"><span class="std std-doc">Play data</span></a>.</p>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="installation.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Installation</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="play_data.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Play Data</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#a-run-on-one-gpu">A run on one GPU</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#output">Output</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#rl-flip-and-rotate-skills">RL flip and rotate skills</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#fast-motion-b1">Fast motion (b1)</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-datagen-pipeline-and-rendering">The datagen pipeline and rendering</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#render-passes">Render passes</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#scheduling">Scheduling</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#the-render-gate">The render gate</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#play-data">Play data</a></li>
+</ul>
+  </nav></div>
+
+  <div class="sidebar-secondary-item">
+
+  <div class="tocsection sourcelink">
+    <a href="../../../_sources/user_guide/workflows/isaac6/data_generation.md.txt">
+      <i class="fa-solid fa-file-lines"></i> Show Source
+    </a>
+  </div>
+</div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../../../_static/scripts/bootstrap.js?digest=0790524f97105ba85085"></script>
+<script defer src="../../../_static/scripts/pydata-sphinx-theme.js?digest=0790524f97105ba85085"></script>
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright 2026, Allen AI.
+      <br/>
+    
+  </p>
+</div>
+      
+        <div class="footer-item">
+
+  <p class="sphinx-version">
+    Created using <a href="https://www.sphinx-doc.org/">Sphinx</a> 9.0.4.
+    <br/>
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+    <div class="footer-items__end">
+      
+        <div class="footer-item">
+<p class="theme-version">
+  <!-- # L10n: Setting the PST URL as an argument as this does not need to be localized -->
+  Built with the <a href="https://pydata-sphinx-theme.readthedocs.io/en/stable/index.html">PyData Sphinx Theme</a> 0.18.0.
+</p></div>
+      
+    </div>
+  
+</div>
+
+  </footer>
+  </body>
+</html>

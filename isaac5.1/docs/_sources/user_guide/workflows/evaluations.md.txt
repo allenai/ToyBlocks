@@ -27,7 +27,7 @@ rather than of differences between the training and eval setups.
 - Plug in a new model by implementing a small policy-server interface.
 - Capture the episodes on which a policy failed and send them back to data generation, which
   plans new expert demonstrations and recovery behaviors from those states
-  ([TAMPER](https://github.com/allenai/ToyBlocks/blob/main/docs/tamper.md)).
+  ([TAMPER](https://github.com/allenai/ToyBlocks/blob/isaac5.1/docs/tamper.md)).
 
 ## Design goals for our evaluation system
 
@@ -130,7 +130,7 @@ So there is no reward or metric code to write: "Partial progress from the PDDL g
 explains how these stats become a partial progress score.
 
 **From a dataset:**
-[`scripts/generate_task_from_dataset.py`](https://github.com/allenai/ToyBlocks/blob/main/scripts/generate_task_from_dataset.py).
+[`scripts/generate_task_from_dataset.py`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/scripts/generate_task_from_dataset.py).
 This is the task `launch_eval.py` evaluates, and the pipeline generates it for you from
 `--dataset-path` before starting the workers. The slug is the dataset directory name with
 `-` replaced by `_`, unless you pass `--task-name`. From the LeRobot dataset it reads:
@@ -152,7 +152,7 @@ python scripts/generate_task_from_dataset.py --dataset-path data/datasets/my_dat
 ```
 
 **From a PDDL problem:**
-[`scripts/generate_task_from_pddl.py`](https://github.com/allenai/ToyBlocks/blob/main/scripts/generate_task_from_pddl.py),
+[`scripts/generate_task_from_pddl.py`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/scripts/generate_task_from_pddl.py),
 the [environment generation](datagen/env_generation.md) stage of data generation. Besides the
 package it samples starting scenes from the problem's `:init` into `reset_states.pkl`, which
 the task starts from when no queue is attached. Use it to evaluate on a problem that has no
@@ -178,7 +178,7 @@ There are two entry points:
   hand.
 
 The evaluation pipeline itself lives in
-[`scripts/eval/run_eval_pipeline.sh`](https://github.com/allenai/ToyBlocks/blob/main/scripts/eval/run_eval_pipeline.sh)
+[`scripts/eval/run_eval_pipeline.sh`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/scripts/eval/run_eval_pipeline.sh)
 and `launch_eval.py --dry-run` prints the exact invocation of it. Here's what processes
 are launched when running `scripts/launch_eval.py`:
 
@@ -303,10 +303,10 @@ task-specific code, and measures it the same way for all tasks.
 ```
 
 When the gym task is generated,
-[`codegen.py`](https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/tamp/blocks/template/codegen.py)
+[`codegen.py`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/tamp/blocks/template/codegen.py)
 compiles each conjunct of each goal into a batched check on the live simulation state
 (`_goal_conj_<k>`, which calls `batched_goal_conjunct` in
-[`pddl_goal_tensor_conversions.py`](https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/tamp/blocks/pddl_goal_tensor_conversions.py)).
+[`pddl_goal_tensor_conversions.py`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/tamp/blocks/pddl_goal_tensor_conversions.py)).
 At reset, `set_episode_goal` selects each environment's own goal, and fails rather than
 grade an episode against a goal the task was not compiled for. The supported predicates
 are `on`, `on_table`, `on_left`, `on_right`, `on_front`, `on_back`, `next_to`, `ori_of`,

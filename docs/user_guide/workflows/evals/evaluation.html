@@ -1,0 +1,960 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Evaluation — scripts/evaluate.py &#8212; ToyBlocks  documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../../_static/styles/theme.css?digest=0790524f97105ba85085" rel="stylesheet" />
+<link href="../../../_static/styles/pydata-sphinx-theme.css?digest=0790524f97105ba85085" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/copybutton.css?v=76b2166b" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../../../_static/scripts/fontawesome.js?digest=0790524f97105ba85085"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../../_static/scripts/bootstrap.js?digest=0790524f97105ba85085" />
+<link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=0790524f97105ba85085" />
+
+    <script src="../../../_static/documentation_options.js?v=5929fcd5"></script>
+    <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../../_static/copybutton.js?v=f281be69"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/workflows/evals/evaluation';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.18.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://allenai.github.io/ToyBlocks/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'isaac6.1';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="index" title="Index" href="../../../genindex.html" />
+    <link rel="search" title="Search" href="../../../search.html" />
+    <link rel="next" title="Replay — scripts/evaluate.py --replay" href="replay.html" />
+    <link rel="prev" title="Eval pipeline: launch_eval.py reference" href="launch_eval.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../../../_static/searchtools.js"></script>
+    <script src="../../../_static/language_data.js"></script>
+    <script src="../../../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">ToyBlocks  documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="../../index.html">
+    User Guide
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/allenai/ToyBlocks" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="../../index.html">
+    User Guide
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/allenai/ToyBlocks" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item pst-sidebar-collapse"><button id="pst-collapse-sidebar-button" aria-expanded="true" aria-controls="pst-primary-sidebar"><svg class="pst-icon svg-inline--fa" role="img" aria-hidden="true" focusable="false" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+    <path fill="currentColor" d="M3 15.5C2.36232 15.5 1.74874 15.2564 1.28478 14.8189C0.820828 14.3815 0.541576 13.7832 0.504167 13.1467L0.5 13L0.5 3C0.499965 2.36232 0.743605 1.74874 1.18107 1.28478C1.61854 0.820828 2.21676 0.541576 2.85333 0.504167L3 0.5L13 0.5C13.6377 0.499965 14.2513 0.743605 14.7152 1.18107C15.1792 1.61854 15.4584 2.21676 15.4958 2.85333L15.5 3L15.5 13C15.5 13.6377 15.2564 14.2513 14.8189 14.7152C14.3815 15.1792 13.7832 15.4584 13.1467 15.4958L13 15.5L3 15.5ZM3 13.8333L10.5 13.8333L10.5 2.16667L3 2.16667C2.79589 2.16669 2.59889 2.24163 2.44636 2.37726C2.29383 2.5129 2.19638 2.69979 2.1725 2.9025L2.16667 3L2.16667 13C2.16669 13.2041 2.24163 13.4011 2.37726 13.5536C2.5129 13.7062 2.69979 13.8036 2.9025 13.8275L3 13.8333ZM6.65583 10.325L6.5775 10.2558L4.91083 8.58917C4.76735 8.44567 4.68116 8.25476 4.66843 8.05223C4.65569 7.84971 4.71729 7.6495 4.84167 7.48917L4.91083 7.41083L6.5775 5.74417C6.72747 5.59471 6.9287 5.50794 7.14032 5.50148C7.35194 5.49502 7.55809 5.56935 7.7169 5.70937C7.8757 5.8494 7.97525 6.04463 7.99533 6.25539C8.01541 6.46616 7.95451 6.67667 7.825 6.84417L7.75583 6.9225L6.67917 8L7.75583 9.0775C7.89931 9.22099 7.98551 9.41191 7.99824 9.61443C8.01097 9.81695 7.94938 10.0172 7.825 10.1775L7.75583 10.2558C7.61234 10.3993 7.42142 10.4855 7.2189 10.4982C7.01638 10.511 6.81617 10.4494 6.65583 10.325Z"/>
+  </svg>
+  <span class="pst-collapse-sidebar-label">Collapse Sidebar</span>
+  <span class="pst-expand-sidebar-label">Expand Sidebar</span>
+</button></div>
+        <div class="sidebar-primary-item">
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Section Navigation">
+  <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
+  <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="../index.html">Workflows</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2 has-children"><a class="reference internal" href="../isaac6/index.html">ToyBlocks on Isaac Sim 6</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/installation.html">Installation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/data_generation.html">Data Generation (Isaac 6)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/play_data.html">Play Data</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/evaluation.html">Evaluation</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="../reinforcement_learning.html">Reinforcement Learning</a></li>
+<li class="toctree-l2"><a class="reference internal" href="launch_eval.html">Eval pipeline: <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> reference</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Evaluation — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="replay.html">Replay — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span> <span class="pre">--replay</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="metrics.html">Metrics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../datagen/dataset_fields.html">LeRobot dataset recording</a></li>
+</ul>
+</details></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../../../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="../../index.html" class="nav-link">User Guide</a></li>
+    
+    
+    <li class="breadcrumb-item"><a href="../index.html" class="nav-link">Workflows</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Evaluation — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code></span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="evaluation-scripts-evaluate-py">
+<h1>Evaluation — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code><a class="headerlink" href="#evaluation-scripts-evaluate-py" title="Link to this heading">#</a></h1>
+<p>Reference for the unified evaluation entry point. Covers all action sources,
+common flags, observation transforms, and outputs. For deeper dives into
+specific topics:</p>
+<ul class="simple">
+<li><p>Replay: <a class="reference internal" href="replay.html"><span class="std std-doc">docs/replay.md</span></a></p></li>
+<li><p>Metrics: <a class="reference internal" href="metrics.html"><span class="std std-doc">docs/metrics.md</span></a></p></li>
+<li><p>LeRobot dataset recording (the recorder datagen and eval share): <a class="reference external" href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/dataset_fields.html">LeRobot dataset recording</a></p></li>
+<li><p>The queue-driven pipeline: <a class="reference external" href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/evals/launch_eval.html">Eval pipeline reference</a> (<code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> reference) and <a class="reference external" href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/evaluation.html">Evaluation</a> in the user guide</p></li>
+</ul>
+<section id="action-sources">
+<h2>Action sources<a class="headerlink" href="#action-sources" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code> selects an action source from CLI flags. Exactly one of
+the following five paths runs per invocation:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Source</p></th>
+<th class="head"><p>Selecting flag(s)</p></th>
+<th class="head"><p>Where it runs</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Remote policy server</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--policy_host</span></code> (+ <code class="docutils literal notranslate"><span class="pre">--policy_port</span></code>, default <code class="docutils literal notranslate"><span class="pre">8000</span></code>)</p></td>
+<td><p>WebSocket round-trip per step (or per chunk if <code class="docutils literal notranslate"><span class="pre">--action_horizon</span> <span class="pre">&gt;</span> <span class="pre">0</span></code>)</p></td>
+</tr>
+<tr class="row-odd"><td><p>Local checkpoint</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--checkpoint</span> <span class="pre">/path/to/model.pt</span></code></p></td>
+<td><p>In-process MLP / <code class="docutils literal notranslate"><span class="pre">BigMLP</span></code> / attention agent (<code class="docutils literal notranslate"><span class="pre">--agent_type</span></code>)</p></td>
+</tr>
+<tr class="row-even"><td><p>Random</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--random_actions</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">Uniform[-1,</span> <span class="pre">1]</span></code> over the env action space</p></td>
+</tr>
+<tr class="row-odd"><td><p>Zero</p></td>
+<td><p>(none of the above)</p></td>
+<td><p>Zero-action sanity check</p></td>
+</tr>
+<tr class="row-even"><td><p>Dataset replay</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--replay</span></code> (+ <code class="docutils literal notranslate"><span class="pre">--queue_url</span></code>, <code class="docutils literal notranslate"><span class="pre">--dataset_path</span></code>)</p></td>
+<td><p>Replays each queue episode’s recorded actions through <code class="docutils literal notranslate"><span class="pre">env.step()</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The remote-policy path supports batched parallel envs via <code class="docutils literal notranslate"><span class="pre">--num_envs</span></code>
+(replay needs <code class="docutils literal notranslate"><span class="pre">--num_envs</span> <span class="pre">1</span></code>); the random / zero paths follow the env’s action-space shape;
+the local-checkpoint path requires <code class="docutils literal notranslate"><span class="pre">--obs_mode</span> <span class="pre">state</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">--checkpoint</span></code>, <code class="docutils literal notranslate"><span class="pre">--policy_host</span></code>, <code class="docutils literal notranslate"><span class="pre">--random_actions</span></code>, and <code class="docutils literal notranslate"><span class="pre">--replay</span></code> are
+mutually exclusive — passing more than one raises a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> at startup.</p>
+</section>
+<section id="common-flags">
+<h2>Common flags<a class="headerlink" href="#common-flags" title="Link to this heading">#</a></h2>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Flag</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--task</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ToyBlocks-Lift-v0</span></code></p></td>
+<td><p>Gymnasium task id (any registered ToyBlocks task).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--num_envs</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">4</span></code></p></td>
+<td><p>Parallel envs to spawn.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--num_eval_steps</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">200</span></code></p></td>
+<td><p>Hard cap on total env steps; whichever ends first wins against <code class="docutils literal notranslate"><span class="pre">--num_episodes</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--num_episodes</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+<td><p>Stop after this many episodes complete across all envs. Optional.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--seed</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+<td><p>Random seed for <code class="docutils literal notranslate"><span class="pre">random</span></code> / <code class="docutils literal notranslate"><span class="pre">numpy</span></code> / <code class="docutils literal notranslate"><span class="pre">torch</span></code>; no fixed seed when unset.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--obs_mode</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">state</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">state</span></code>, <code class="docutils literal notranslate"><span class="pre">rgb</span></code>, or <code class="docutils literal notranslate"><span class="pre">rgb+state</span></code>. <code class="docutils literal notranslate"><span class="pre">rgb*</span></code> modes auto-set <code class="docutils literal notranslate"><span class="pre">--enable_cameras</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--control_mode</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+<td><p>Unset: picked from the served checkpoint’s gripper action or the replayed dataset, else the env default. Pass one to override (e.g. <code class="docutils literal notranslate"><span class="pre">arm_joint_gripper_binary</span></code>).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--device</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">cuda:0</span></code></p></td>
+<td><p>Torch device for the action tensor.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--output_dir</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">runs/&lt;run_name&gt;</span></code></p></td>
+<td><p>Where outputs land (videos, metrics, JSON). Auto-named if omitted.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--track_metrics</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">True</span></code></p></td>
+<td><p>Joint + EE metrics (no extra GPU cost). See <a class="reference internal" href="metrics.html"><span class="std std-doc">docs/metrics.md</span></a>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save_step_metrics</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Also write every control step’s tracked stats to per-episode CSVs.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--track_collisions</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Add a <code class="docutils literal notranslate"><span class="pre">ContactSensor</span></code>. Pair with <code class="docutils literal notranslate"><span class="pre">--collision_filter_prim_paths</span></code> / <code class="docutils literal notranslate"><span class="pre">--collision_filter_body_names</span></code> for per-pair forces. Significant VRAM cost.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save_rendering_video</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>MP4 from <code class="docutils literal notranslate"><span class="pre">env.render()</span></code> (or first available camera fallback).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--video_env_ids</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">(0,)</span></code></p></td>
+<td><p>Which sub-envs to record.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save_trajectory</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>HDF5 trajectory dump via <code class="docutils literal notranslate"><span class="pre">RecordEpisode</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--save_lerobot</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>LeRobot-format dataset (richer scene + raw actions). See <a class="reference external" href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/datagen/dataset_fields.html">LeRobot dataset recording</a> for the writers and <code class="docutils literal notranslate"><span class="pre">--num_shards</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--enable_viewer</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Launch the viser-based 3D viewer (keeps the script alive after the loop ends).</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="action-source-remote-policy-server">
+<h2>Action source: remote policy server<a class="headerlink" href="#action-source-remote-policy-server" title="Link to this heading">#</a></h2>
+<p>The primary workflow for evaluating VLA / diffusion / flow policies. The
+model is served over WebSocket in a separate process; <code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> is the
+client.</p>
+<section id="flags">
+<h3>Flags<a class="headerlink" href="#flags" title="Link to this heading">#</a></h3>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Flag</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--policy_host</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+<td><p>Host of the policy WebSocket server.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--policy_port</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">8000</span></code></p></td>
+<td><p>Port of the WebSocket server.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--action_key</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">actions</span></code></p></td>
+<td><p>Key in the server response dict that holds the action ndarray.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--unbatched</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Call <code class="docutils literal notranslate"><span class="pre">infer</span></code> once per env, for servers that add their own batch dimension. When unset, send one batched <code class="docutils literal notranslate"><span class="pre">infer</span></code> per step with a leading <code class="docutils literal notranslate"><span class="pre">num_envs</span></code> axis.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--obs_transform</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">none</span></code></p></td>
+<td><p>Registered transform name: <code class="docutils literal notranslate"><span class="pre">none</span></code>, <code class="docutils literal notranslate"><span class="pre">maniflow</span></code>, or <code class="docutils literal notranslate"><span class="pre">maniflow_blocks_table</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--action_horizon</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code></p></td>
+<td><p>Action chunk horizon. <code class="docutils literal notranslate"><span class="pre">&gt;</span> <span class="pre">0</span></code> triggers <code class="docutils literal notranslate"><span class="pre">ActionChunkBroker</span></code> (or <code class="docutils literal notranslate"><span class="pre">PerEnvActionChunkBroker</span></code> with <code class="docutils literal notranslate"><span class="pre">--unbatched</span></code>).</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--sync_action_chunks</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Batched chunked evals: one shared chunk boundary for all envs, so the server is queried once per horizon. The pipeline always sets it.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--use_oracle</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Drive <code class="docutils literal notranslate"><span class="pre">task_name</span></code> and <code class="docutils literal notranslate"><span class="pre">target_heatmap</span></code> from the client-side symbolic oracle instead of a learned high-level model. Needs <code class="docutils literal notranslate"><span class="pre">--policy_host</span></code>, a ManiFlow transform and a PDDL problem per episode (from the queue, or <code class="docutils literal notranslate"><span class="pre">--pddl_problem_file</span></code>).</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="running-against-a-maniflow-server-by-hand">
+<h3>Running against a ManiFlow server by hand<a class="headerlink" href="#running-against-a-maniflow-server-by-hand" title="Link to this heading">#</a></h3>
+<p>Running the server and the eval worker in two terminals is the easiest way to debug either
+side with breakpoints. <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> runs the same steps for you (see the user
+guide’s Evaluation page).</p>
+<p><strong>1. Start a policy server</strong> (terminal 1),
+<a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/src/toyblocks/serving/serve_maniflow_policy.py"><code class="docutils literal notranslate"><span class="pre">serve_maniflow_policy</span></code></a>.
+<code class="docutils literal notranslate"><span class="pre">--hl</span> <span class="pre">oracle</span></code> serves the ManiFlow LL alone (the client supplies the high-level commands);
+<code class="docutils literal notranslate"><span class="pre">--hl</span> <span class="pre">model</span></code> serves Molmo2 + ManiFlow:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># ManiFlow, with the high-level oracle on the client</span>
+python<span class="w"> </span>-m<span class="w"> </span>toyblocks.serving.serve_maniflow_policy<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span><span class="w"> </span>--hl<span class="w"> </span>oracle<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--checkpoint<span class="w"> </span>&lt;run&gt;/checkpoints/steps_100000_model.safetensors<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--config<span class="w"> </span>&lt;run&gt;/config.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--train_config<span class="w"> </span>maniflow-tb/examples/Franka/train_maniflow_multimodal.yaml
+
+<span class="c1"># Molmo2 high level + ManiFlow low level</span>
+python<span class="w"> </span>-m<span class="w"> </span>toyblocks.serving.serve_maniflow_policy<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span><span class="w"> </span>--hl<span class="w"> </span>model<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--checkpoint<span class="w"> </span>&lt;run&gt;/checkpoints/steps_100000_model.safetensors<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--hl_checkpoint<span class="w"> </span>&lt;molmo2<span class="w"> </span>checkpoint&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--config<span class="w"> </span>&lt;run&gt;/config.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--train_config<span class="w"> </span>maniflow-tb/examples/Franka/train_maniflow_multimodal.yaml
+</pre></div>
+</div>
+<p><strong>2. Run the eval worker</strong> (terminal 2). Per-episode setups and prompts come from the
+episode queue (<code class="docutils literal notranslate"><span class="pre">--queue_url</span></code>, started with
+<code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">scripts/serve_episode_queue.py</span> <span class="pre">--dataset-path</span> <span class="pre">&lt;root&gt;</span> <span class="pre">--port</span> <span class="pre">8001</span></code>) and the dataset
+(<code class="docutils literal notranslate"><span class="pre">--dataset_path</span></code>). Generate the task first with <code class="docutils literal notranslate"><span class="pre">scripts/generate_task_from_dataset.py</span></code>
+(see <a class="reference internal" href="replay.html#run-it-by-hand"><span class="std std-ref">docs/replay.md</span></a>):</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>scripts/evaluate.py<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--task<span class="w"> </span>&lt;task-slug&gt;-v0<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--policy_host<span class="w"> </span>localhost<span class="w"> </span>--policy_port<span class="w"> </span><span class="m">8000</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--queue_url<span class="w"> </span>http://localhost:8001/next<span class="w"> </span>--dataset_path<span class="w"> </span>&lt;root&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--obs_mode<span class="w"> </span>rgb+state<span class="w"> </span>--obs_transform<span class="w"> </span>maniflow_blocks_table<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--action_horizon<span class="w"> </span><span class="m">25</span><span class="w"> </span>--sync_action_chunks<span class="w"> </span>--num_envs<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--use_oracle<span class="w"> </span>--save_lerobot<span class="w"> </span>--headless
+</pre></div>
+</div>
+<p>Drop <code class="docutils literal notranslate"><span class="pre">--use_oracle</span></code> against the <code class="docutils literal notranslate"><span class="pre">--hl</span> <span class="pre">model</span></code> server; <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> passes
+<code class="docutils literal notranslate"><span class="pre">--hl_from_model</span></code> there instead.</p>
+<p><code class="docutils literal notranslate"><span class="pre">scripts/eval/serve_local_server.sh</span></code> (terminal 1) and <code class="docutils literal notranslate"><span class="pre">scripts/eval/serve_local_client.sh</span></code>
+(terminal 2) wrap these steps with <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code>’s ManiFlow and Molmo2 inputs, in the
+foreground, so a <code class="docutils literal notranslate"><span class="pre">breakpoint()</span></code> in the server, the eval client or an obs transform is hit
+interactively. Their settings live in <code class="docutils literal notranslate"><span class="pre">scripts/eval/_common.sh</span></code>; override any variable inline.
+Before it starts, the server script stops a process of yours still listening on <code class="docutils literal notranslate"><span class="pre">POLICY_PORT</span></code>
+(default 8000) from a previous run, and nothing else; a server of someone else’s on that port
+makes it fail, so pick another <code class="docutils literal notranslate"><span class="pre">POLICY_PORT</span></code> (and pass the same one to the client):</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Terminal 1: policy server (POLICY_NAME=maniflow serves --hl oracle)</span>
+<span class="nv">MODEL_PATH</span><span class="o">=</span>&lt;run&gt;/checkpoints/steps_100000_model.safetensors<span class="w"> </span><span class="nv">HL_MODEL_PATH</span><span class="o">=</span>&lt;molmo2<span class="w"> </span>checkpoint&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>bash<span class="w"> </span>scripts/eval/serve_local_server.sh
+
+<span class="c1"># Terminal 2: task generation + episode queue + evaluate.py</span>
+<span class="nv">DATASET_PATH</span><span class="o">=</span>&lt;root&gt;<span class="w"> </span><span class="nv">EPISODE_INDICES</span><span class="o">=</span><span class="m">0</span>,3<span class="w"> </span>bash<span class="w"> </span>scripts/eval/serve_local_client.sh
+</pre></div>
+</div>
+<p>A policy that returns 9-dim actions (7 arm joints, gripper, <code class="docutils literal notranslate"><span class="pre">pd_mode</span></code>) switches the
+controller gains through its trailing <code class="docutils literal notranslate"><span class="pre">pd_mode</span></code> channel; no flag is needed. The channel
+drives the same PD-mode controller as replay, and is stripped before <code class="docutils literal notranslate"><span class="pre">env.step</span></code>. Depth
+images are added to the observations automatically when the served checkpoint expects
+them.</p>
+</section>
+<section id="observation-transforms">
+<h3>Observation transforms<a class="headerlink" href="#observation-transforms" title="Link to this heading">#</a></h3>
+<p>Registered in <code class="docutils literal notranslate"><span class="pre">src/toyblocks/serving/obs_transforms/__init__.py</span></code>:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Name</p></th>
+<th class="head"><p>Class</p></th>
+<th class="head"><p>Use for</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">maniflow</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ManiflowObsTransform</span></code></p></td>
+<td><p>ManiFlow Franka policy. Forwards raw <code class="docutils literal notranslate"><span class="pre">agent_pos</span></code>; postprocesses 9-D actions.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">maniflow_blocks_table</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ManiflowBlocksTableObsTransform</span></code></p></td>
+<td><p>Same as <code class="docutils literal notranslate"><span class="pre">maniflow</span></code> but maps the blocks-table preset’s camera names (<code class="docutils literal notranslate"><span class="pre">front_camera</span></code>, <code class="docutils literal notranslate"><span class="pre">gripper_camera</span></code>) onto the policy’s expected <code class="docutils literal notranslate"><span class="pre">front_rgb</span></code> / <code class="docutils literal notranslate"><span class="pre">gripper_rgb</span></code>.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The <code class="docutils literal notranslate"><span class="pre">agent_pos</span></code> width is the served checkpoint’s, not a flag: the server
+advertises <code class="docutils literal notranslate"><span class="pre">state_dim</span></code> in its metadata and the client configures the state blocks
+from <code class="docutils literal notranslate"><span class="pre">STATE_DIM_LAYOUTS</span></code> (<code class="docutils literal notranslate"><span class="pre">obs_transforms/maniflow.py</span></code>) — 8 (7 arm + 1 gripper),
+9 (+ <code class="docutils literal notranslate"><span class="pre">pd_mode</span></code>), or 19 (+ 7 joint velocities and 3 EE xyz). Absent metadata
+defaults to 19; a width outside those three raises rather than assembling a state
+the checkpoint was not trained on.</p>
+<p>Each transform maps the ToyBlocks observation dict to the keys the policy
+expects. To add a new one: subclass <code class="docutils literal notranslate"><span class="pre">BaseObsTransform</span></code>, override
+<code class="docutils literal notranslate"><span class="pre">transform</span></code>, and register it in <code class="docutils literal notranslate"><span class="pre">_lazy_registry</span></code>. Transforms can also override
+<code class="docutils literal notranslate"><span class="pre">action_postprocess</span></code> (called by <code class="docutils literal notranslate"><span class="pre">ObsTransformPolicy</span></code>) to rewrite the response
+before the action chunk broker — e.g. ManiFlow uses this to slice/forward the
+<code class="docutils literal notranslate"><span class="pre">pd_mode</span></code> channel.</p>
+</section>
+<section id="setting-up-a-new-policy-server">
+<h3>Setting up a new policy server<a class="headerlink" href="#setting-up-a-new-policy-server" title="Link to this heading">#</a></h3>
+<p>Subclass <code class="docutils literal notranslate"><span class="pre">BasePolicy</span></code> in your model package:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">toyblocks.serving</span><span class="w"> </span><span class="kn">import</span> <span class="n">BasePolicy</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">MyPolicy</span><span class="p">(</span><span class="n">BasePolicy</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">load_my_model</span><span class="p">()</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">infer</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">obs</span><span class="p">:</span> <span class="nb">dict</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+        <span class="n">action</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">obs</span><span class="p">)</span>
+        <span class="k">return</span> <span class="p">{</span><span class="s2">"actions"</span><span class="p">:</span> <span class="n">action</span><span class="p">}</span>  <span class="c1"># np.ndarray, shape (action_dim,) or (T, action_dim)</span>
+</pre></div>
+</div>
+<p>Serve with <code class="docutils literal notranslate"><span class="pre">toyblocks.serving.PolicyServer</span></code> directly, or use
+<code class="docutils literal notranslate"><span class="pre">scripts/serve_policy.py</span> <span class="pre">--policy_cls</span> <span class="pre">my_package.MyPolicy</span></code>. Any extra ndarray
+keys returned alongside <code class="docutils literal notranslate"><span class="pre">&quot;actions&quot;</span></code> are surfaced to the eval loop on
+<code class="docutils literal notranslate"><span class="pre">PolicyClientAdapter.last_aux</span></code> after each <code class="docutils literal notranslate"><span class="pre">act()</span></code> call.</p>
+</section>
+</section>
+<section id="action-source-local-checkpoint">
+<h2>Action source: local checkpoint<a class="headerlink" href="#action-source-local-checkpoint" title="Link to this heading">#</a></h2>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>scripts/evaluate.py<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--task<span class="w"> </span>ToyBlocks-Lift-v0<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--checkpoint<span class="w"> </span>runs/my_exp/model.pt<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--num_episodes<span class="w"> </span><span class="m">10</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--track_metrics
+</pre></div>
+</div>
+<p>Loads a state-dict for the agent class chosen by <code class="docutils literal notranslate"><span class="pre">--agent_type</span></code> (<code class="docutils literal notranslate"><span class="pre">mlp</span></code> /
+<code class="docutils literal notranslate"><span class="pre">big_mlp</span></code> / <code class="docutils literal notranslate"><span class="pre">attention</span></code>) and runs deterministic inference. State-only
+observations only (<code class="docutils literal notranslate"><span class="pre">--obs_mode</span> <span class="pre">state</span></code>).</p>
+</section>
+<section id="action-source-random-zero">
+<h2>Action source: random / zero<a class="headerlink" href="#action-source-random-zero" title="Link to this heading">#</a></h2>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>scripts/evaluate.py<span class="w"> </span>--task<span class="w"> </span>ToyBlocks-Lift-v0<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--random_actions<span class="w"> </span>--num_envs<span class="w"> </span><span class="m">4</span><span class="w"> </span>--num_eval_steps<span class="w"> </span><span class="m">200</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">--random_actions</span></code> samples uniformly from <code class="docutils literal notranslate"><span class="pre">[-1,</span> <span class="pre">1]</span></code> over the env action space.
+With no policy / checkpoint / random flag, every step receives a zero action.
+Both are sanity-check paths: handy for confirming a task spawns correctly and
+the recording / metrics machinery works end-to-end before plugging in a
+policy.</p>
+</section>
+<section id="action-source-dataset-replay">
+<h2>Action source: dataset replay<a class="headerlink" href="#action-source-dataset-replay" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">--replay</span></code> plays each queue episode’s recorded actions back through the eval
+loop instead of querying a policy, and reports per-episode divergence from
+the recording as <code class="docutils literal notranslate"><span class="pre">replay_*</span></code> metrics. It needs <code class="docutils literal notranslate"><span class="pre">--queue_url</span></code>, <code class="docutils literal notranslate"><span class="pre">--dataset_path</span></code>
+and <code class="docutils literal notranslate"><span class="pre">--num_envs</span> <span class="pre">1</span></code>, and forces <code class="docutils literal notranslate"><span class="pre">--episode_end</span> <span class="pre">horizon</span></code>. <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span> <span class="pre">--replay</span></code>
+replays a whole dataset. See <a class="reference internal" href="replay.html"><span class="std std-doc">docs/replay.md</span></a> for the full guide.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Flag</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--replay</span></code></p></td>
+<td><p>Use the recorded actions as the action source.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--delta_actions</span></code></p></td>
+<td><p>Replay <code class="docutils literal notranslate"><span class="pre">action[:7]</span></code> as deltas from the current sim joint state.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--replay_clip_stats</span></code></p></td>
+<td><p>Clamp replayed arm targets to a <code class="docutils literal notranslate"><span class="pre">stats.json</span></code>’s <code class="docutils literal notranslate"><span class="pre">action.joint_target</span></code> q01/q99 band.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--reset_from_dataset</span></code></p></td>
+<td><p>Unrelated to <code class="docutils literal notranslate"><span class="pre">--replay</span></code>: reset robot and objects to a recorded <code class="docutils literal notranslate"><span class="pre">blocks/</span></code> episode’s frame 0 before the loop, for a separate replay policy server.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="outputs">
+<h2>Outputs<a class="headerlink" href="#outputs" title="Link to this heading">#</a></h2>
+<p>Everything is written under <code class="docutils literal notranslate"><span class="pre">--output_dir</span></code> (defaulting to
+<code class="docutils literal notranslate"><span class="pre">runs/&lt;auto-generated-name&gt;</span></code>):</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Path</p></th>
+<th class="head"><p>When written</p></th>
+<th class="head"><p>Source</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">eval_results.json</span></code></p></td>
+<td><p>Every run</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">_save_results</span></code> — args + per-episode lists + aggregated metrics.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">step_metrics/env{idx}_episode_NNNN.csv</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--save_step_metrics</span></code></p></td>
+<td><p>Per-step CSV. See <a class="reference internal" href="metrics.html"><span class="std std-doc">docs/metrics.md</span></a>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">env_rendering_videos/...</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--save_rendering_video</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">env.render()</span></code> MP4.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">*.h5</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--save_trajectory</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">RecordEpisode</span></code> HDF5 dumps.</p></td>
+</tr>
+<tr class="row-even"><td><p>LeRobot dataset</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--save_lerobot</span></code></p></td>
+<td><p>Full rollout incl. raw policy actions. Name from <code class="docutils literal notranslate"><span class="pre">--lerobot_dataset_name</span></code> or run name.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Aggregated results are also pretty-printed at the end of every run:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>============================================================
+  Evaluation complete  |  episodes: 50  |  time: 312.4s
+============================================================
+metric                     mean       std       min       max    count
+------------------------------------------------------------
+return                   0.7854    0.4108    0.0000    1.0000       50
+success_once             0.7800    0.4143    0.0000    1.0000       50
+...
+</pre></div>
+</div>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="launch_eval.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Eval pipeline: <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> reference</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="replay.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Replay — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span> <span class="pre">--replay</span></code></p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#action-sources">Action sources</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#common-flags">Common flags</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#action-source-remote-policy-server">Action source: remote policy server</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#flags">Flags</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#running-against-a-maniflow-server-by-hand">Running against a ManiFlow server by hand</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#observation-transforms">Observation transforms</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#setting-up-a-new-policy-server">Setting up a new policy server</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#action-source-local-checkpoint">Action source: local checkpoint</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#action-source-random-zero">Action source: random / zero</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#action-source-dataset-replay">Action source: dataset replay</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#outputs">Outputs</a></li>
+</ul>
+  </nav></div>
+
+  <div class="sidebar-secondary-item">
+
+  <div class="tocsection sourcelink">
+    <a href="../../../_sources/user_guide/workflows/evals/evaluation.md.txt">
+      <i class="fa-solid fa-file-lines"></i> Show Source
+    </a>
+  </div>
+</div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../../../_static/scripts/bootstrap.js?digest=0790524f97105ba85085"></script>
+<script defer src="../../../_static/scripts/pydata-sphinx-theme.js?digest=0790524f97105ba85085"></script>
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright 2026, Allen AI.
+      <br/>
+    
+  </p>
+</div>
+      
+        <div class="footer-item">
+
+  <p class="sphinx-version">
+    Created using <a href="https://www.sphinx-doc.org/">Sphinx</a> 9.0.4.
+    <br/>
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+    <div class="footer-items__end">
+      
+        <div class="footer-item">
+<p class="theme-version">
+  <!-- # L10n: Setting the PST URL as an argument as this does not need to be localized -->
+  Built with the <a href="https://pydata-sphinx-theme.readthedocs.io/en/stable/index.html">PyData Sphinx Theme</a> 0.18.0.
+</p></div>
+      
+    </div>
+  
+</div>
+
+  </footer>
+  </body>
+</html>

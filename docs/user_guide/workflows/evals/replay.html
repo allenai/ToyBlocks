@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Replaying Actions from a Dataset &#8212; ToyBlocks  documentation</title>
+    <title>Replay — scripts/evaluate.py --replay &#8212; ToyBlocks  documentation</title>
   
   
   
@@ -32,7 +32,6 @@
 
     <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=8f2a1f02" />
     <link rel="stylesheet" type="text/css" href="../../../_static/copybutton.css?v=76b2166b" />
-    <link rel="stylesheet" type="text/css" href="../../../_static/sphinx-design.min.css?v=95c83b7e" />
   
   <!-- So that users can add custom icons -->
   <script defer src="../../../_static/scripts/fontawesome.js?digest=0790524f97105ba85085"></script>
@@ -45,13 +44,19 @@
     <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../../_static/clipboard.min.js?v=a7894cd8"></script>
     <script src="../../../_static/copybutton.js?v=f281be69"></script>
-    <script src="../../../_static/design-tabs.js?v=f930bc37"></script>
     <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/workflows/evals/replay';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.18.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://allenai.github.io/ToyBlocks/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'isaac6.1';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
     <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
     <link rel="index" title="Index" href="../../../genindex.html" />
     <link rel="search" title="Search" href="../../../search.html" />
-    <link rel="next" title="Eval Metrics" href="metrics.html" />
-    <link rel="prev" title="Policy Evaluation" href="../evaluations.html" />
+    <link rel="next" title="Metrics" href="metrics.html" />
+    <link rel="prev" title="Evaluation — scripts/evaluate.py" href="evaluation.html" />
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="" />
@@ -121,14 +126,8 @@
   
   
   
-    
-    
-      
-    
-    
-    <img src="../../../_static/ToyBlocksLogo_new.svg" class="logo__image only-light" alt="ToyBlocks  documentation - Home"/>
-    <img src="../../../_static/ToyBlocksLogo_new.svg" class="logo__image only-dark pst-js-only" alt="ToyBlocks  documentation - Home"/>
   
+    <p class="title logo__title">ToyBlocks  documentation</p>
   
 </a></div>
     
@@ -144,7 +143,7 @@
     
 <li class="nav-item current active">
   <a class="nav-link nav-internal" href="../../index.html">
-    Workflows
+    User Guide
   </a>
 </li>
 
@@ -166,6 +165,26 @@
 </button>
         </div>
       
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
       
         <div class="navbar-item">
 
@@ -245,7 +264,7 @@
     
 <li class="nav-item current active">
   <a class="nav-link nav-internal" href="../../index.html">
-    Workflows
+    User Guide
   </a>
 </li>
 
@@ -258,6 +277,26 @@
     
     
       <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
         
           <div class="navbar-item">
 
@@ -306,32 +345,22 @@
      aria-label="Section Navigation">
   <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
   <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
-<li class="toctree-l1"><a class="reference internal" href="../installation_and_setup_instructions.html">ToyBlocks Installation and Setup Instructions</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../data_generation.html">Automatic Data Generation</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/task_generation.html">Stage 1: Task generation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/env_generation.html">Stage 2: Environment generation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/execution.html">Stage 3: Execution (vecgen)</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/adding_a_skill.html">Adding a skill to vecgen</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/render.html">Stage 4: Rendering</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/merge.html">Stage 5: Merge</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/annotate.html">Stage 6: Annotation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/dataset_fields.html">Recorded Dataset Fields</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/local.html">Running Pipeline Locally</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="../index.html">Workflows</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2 has-children"><a class="reference internal" href="../isaac6/index.html">ToyBlocks on Isaac Sim 6</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/installation.html">Installation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/data_generation.html">Data Generation (Isaac 6)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/play_data.html">Play Data</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/evaluation.html">Evaluation</a></li>
 </ul>
 </details></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../imitation_learning.html">Training ManiFlow Policies on Automatically Generated Data</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
-<li class="toctree-l2"><a class="reference internal" href="../imitation_learning/train_maniflow.html"><code class="docutils literal notranslate"><span class="pre">train_maniflow.py</span></code> Reference</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../imitation_learning/new_policy_server.html">Setting up a new policy server</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reinforcement_learning.html">Reinforcement Learning</a></li>
+<li class="toctree-l2"><a class="reference internal" href="launch_eval.html">Eval pipeline: <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> reference</a></li>
+<li class="toctree-l2"><a class="reference internal" href="evaluation.html">Evaluation — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code></a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Replay — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span> <span class="pre">--replay</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="metrics.html">Metrics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../datagen/dataset_fields.html">LeRobot dataset recording</a></li>
 </ul>
 </details></li>
-<li class="toctree-l1 current active has-children"><a class="reference internal" href="../evaluations.html">Policy Evaluation</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
-<li class="toctree-l2 current active"><a class="current reference internal" href="#">Replaying Actions from a Dataset</a></li>
-<li class="toctree-l2"><a class="reference internal" href="metrics.html">Eval Metrics</a></li>
-<li class="toctree-l2"><a class="reference internal" href="launch_eval.html"><code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> Reference</a></li>
-<li class="toctree-l2"><a class="reference internal" href="evaluate.html"><code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> Reference</a></li>
-</ul>
-</details></li>
-<li class="toctree-l1"><a class="reference internal" href="../agentic_robotics.html">Agentic Robotics</a></li>
 </ul>
 </div>
 </nav></div>
@@ -373,12 +402,12 @@
       </a>
     </li>
     
-    <li class="breadcrumb-item"><a href="../../index.html" class="nav-link">Workflows</a></li>
+    <li class="breadcrumb-item"><a href="../../index.html" class="nav-link">User Guide</a></li>
     
     
-    <li class="breadcrumb-item"><a href="../evaluations.html" class="nav-link">Policy Evaluation</a></li>
+    <li class="breadcrumb-item"><a href="../index.html" class="nav-link">Workflows</a></li>
     
-    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Replaying Actions from a Dataset</span></li>
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Replay — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span> <span class="pre">--replay</span></code></span></li>
   </ul>
 </nav>
 </div>
@@ -395,161 +424,214 @@
 <div id="searchbox"></div>
                 <article class="bd-article">
                   
-  <section id="replaying-actions-from-a-dataset">
-<h1>Replaying Actions from a Dataset<a class="headerlink" href="#replaying-actions-from-a-dataset" title="Link to this heading">#</a></h1>
-<p>Replay plays a LeRobot dataset’s recorded actions back through the <strong>same
-queue-driven eval loop a policy uses</strong> (<code class="docutils literal notranslate"><span class="pre">toyblocks.eval.run_eval._run_eval</span></code>).
-There is no separate replay runner any more: <code class="docutils literal notranslate"><span class="pre">--replay</span></code> is just another action
-source next to a policy server, random or zero actions.</p>
-<p>What replay measures is the <em>open-loop ceiling</em> of the sim: replaying the
-expert’s own actions from the recorded initial state reports both the usual
-eval metrics (<code class="docutils literal notranslate"><span class="pre">success_once</span></code>, <code class="docutils literal notranslate"><span class="pre">episode_len</span></code>, …) and per-episode divergence
-from the recording (<code class="docutils literal notranslate"><span class="pre">replay_*</span></code> metrics).</p>
-<section id="quickstart">
-<h2>Quickstart<a class="headerlink" href="#quickstart" title="Link to this heading">#</a></h2>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># One eval GPU, episodes 0-39 of a merged LeRobot root (all of one cube scale)</span>
-python<span class="w"> </span>scripts/launch_eval.py<span class="w"> </span>--replay<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--dataset-path<span class="w"> </span>data/datasets/my_flip_dataset<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--episode-indices<span class="w"> </span><span class="s2">"0-39"</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--save-diagnostic-plots<span class="w"> </span>--deterministic-cuda
-</pre></div>
-</div>
-<p><code class="docutils literal notranslate"><span class="pre">--num-envs</span></code> stays at 1 and the LeRobot recording is on by default. To replay on several
-GPUs, add <code class="docutils literal notranslate"><span class="pre">--num-eval-gpus</span> <span class="pre">N</span></code>; the launcher currently also needs <code class="docutils literal notranslate"><span class="pre">--policy</span> <span class="pre">maniflow</span></code>
-alongside it, because its one-GPU check for the default <code class="docutils literal notranslate"><span class="pre">molmo2_maniflow</span></code> policy runs
-under <code class="docutils literal notranslate"><span class="pre">--replay</span></code> too.</p>
-<p><code class="docutils literal notranslate"><span class="pre">--replay</span></code> selects <code class="docutils literal notranslate"><span class="pre">POLICY_NAME=replay</span></code> in
-<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/scripts/eval/run_eval_pipeline.sh"><code class="docutils literal notranslate"><span class="pre">scripts/eval/run_eval_pipeline.sh</span></code></a>:
-the policy server is skipped, the autogen task is generated from the dataset,
-the episode queue is started, and each eval worker runs</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>scripts/evaluate.py<span class="w"> </span>--task<span class="w"> </span>&lt;slug&gt;-v0<span class="w"> </span>--replay<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--queue_url<span class="w"> </span>http://localhost:8001/next<span class="w"> </span>--dataset_path<span class="w"> </span>&lt;root&gt;<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--control_mode<span class="w"> </span>arm_joint_gripper_binary<span class="w"> </span>--obs_mode<span class="w"> </span>rgb+state<span class="w"> </span>--num_envs<span class="w"> </span><span class="m">1</span><span class="w"> </span>--headless
-</pre></div>
-</div>
-<p>Output lands under <code class="docutils literal notranslate"><span class="pre">runs/&lt;task&gt;-v0/replay/&lt;out_subdir&gt;/...</span></code> like any other eval (see
-<a class="reference internal" href="launch_eval.html#outputs"><span class="std std-ref"><code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> outputs</span></a>)
-(<code class="docutils literal notranslate"><span class="pre">eval_episodes.json</span></code>, <code class="docutils literal notranslate"><span class="pre">eval_results.json</span></code>, videos, the optional LeRobot
-recording), so the offline diagnostics
-(<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/scripts/plot_diagnostics_from_eval_run.py"><code class="docutils literal notranslate"><span class="pre">scripts/plot_diagnostics_from_eval_run.py</span></code></a>)
-work unchanged.</p>
-<p>Add <code class="docutils literal notranslate"><span class="pre">--dry-run</span></code> to print the pipeline invocation instead of running it.</p>
+  <section id="replay-scripts-evaluate-py-replay">
+<h1>Replay — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span> <span class="pre">--replay</span></code><a class="headerlink" href="#replay-scripts-evaluate-py-replay" title="Link to this heading">#</a></h1>
+<p>Replay plays each queue episode’s recorded actions back through the same
+eval loop a policy runs in, and measures how far the simulation drifts from
+the recording. Use it to check a dataset and the eval scene together, without
+a policy: a recording that does not succeed under replay will not succeed
+under a policy that imitates it perfectly either.</p>
+<p>Code: <a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/src/toyblocks/eval/replay.py"><code class="docutils literal notranslate"><span class="pre">toyblocks.eval.replay.ReplayPolicy</span></code></a>,
+wired into the loop in <a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/src/toyblocks/eval/run_eval.py"><code class="docutils literal notranslate"><span class="pre">run_eval.py</span></code></a>.</p>
+<section id="how-it-fits-the-queue-driven-eval">
+<h2>How it fits the queue-driven eval<a class="headerlink" href="#how-it-fits-the-queue-driven-eval" title="Link to this heading">#</a></h2>
+<p>Replay is an action source of the queue-driven eval, like a policy server:</p>
+<ol class="arabic simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">scripts/generate_task_from_dataset.py</span></code> builds the gym task from the
+LeRobot dataset (<code class="docutils literal notranslate"><span class="pre">pddl_goal</span></code> and <code class="docutils literal notranslate"><span class="pre">observation.state.object_pose.*</span></code>).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">scripts/serve_episode_queue.py</span></code> serves the dataset’s episodes as setups.</p></li>
+<li><p>Each reset applies the next setup (<code class="docutils literal notranslate"><span class="pre">apply_setup</span></code> in <code class="docutils literal notranslate"><span class="pre">TemplateEnv._reset_idx</span></code>),
+which restores the recorded frame-0 scene: robot joints (and the recorded
+frame-0 joint velocity), block poses, and, with <code class="docutils literal notranslate"><span class="pre">--use_render_params</span></code>, the
+recorded cameras and lighting.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">ReplayPolicy</span></code> loads that episode’s parquet rows and, each step, returns
+the recorded action instead of a policy prediction.</p></li>
+<li><p>After the last recorded action the episode ends, and its divergence
+metrics are added to the episode’s results.</p></li>
+</ol>
 </section>
-<section id="how-it-works">
-<h2>How it works<a class="headerlink" href="#how-it-works" title="Link to this heading">#</a></h2>
+<section id="run-it-with-launch-eval-py">
+<h2>Run it with <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code><a class="headerlink" href="#run-it-with-launch-eval-py" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">launch_eval.py</span> <span class="pre">--replay</span></code> starts no policy server; every eval worker runs
+<code class="docutils literal notranslate"><span class="pre">evaluate.py</span> <span class="pre">--replay</span></code> against the queue:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>scripts/launch_eval.py<span class="w"> </span>--replay<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--dataset-path<span class="w"> </span>data/datasets/merged/train/&lt;dataset&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--episode-indices<span class="w"> </span><span class="m">0</span>-7
+</pre></div>
+</div>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">--num-envs</span></code> defaults to 1 and must stay 1 (see <a class="reference internal" href="#limits">Limits</a>). Use
+<code class="docutils literal notranslate"><span class="pre">--num-eval-gpus</span></code> to run episodes in parallel.</p></li>
+<li><p>A dataset with several block sizes is replayed one size at a time: each size
+gets its own task (<code class="docutils literal notranslate"><span class="pre">&lt;task&gt;_s&lt;k&gt;</span></code>) and run, and the runs are merged into
+<code class="docutils literal notranslate"><span class="pre">runs/&lt;task&gt;-v0/replay/&lt;out_subdir&gt;/&lt;problem_id&gt;/&lt;time&gt;_replay_all</span></code>.</p></li>
+<li><p>Output goes to <code class="docutils literal notranslate"><span class="pre">runs/&lt;task&gt;-v0/replay/&lt;out_subdir&gt;/...</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--model-path</span></code>, <code class="docutils literal notranslate"><span class="pre">--hl-model-path</span></code>, <code class="docutils literal notranslate"><span class="pre">--oracle-comparison</span></code>,
+<code class="docutils literal notranslate"><span class="pre">--replicate-noise</span></code> and <code class="docutils literal notranslate"><span class="pre">--init-after-hl-action</span></code> are rejected;
+<code class="docutils literal notranslate"><span class="pre">--use-oracle</span></code> is ignored.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--save-lerobot</span></code> is on by default, so every replayed episode is recorded.</p></li>
+</ul>
+</section>
+<section id="run-it-by-hand">
+<h2>Run it by hand<a class="headerlink" href="#run-it-by-hand" title="Link to this heading">#</a></h2>
+<p>For episodes that all have one block size:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">DS</span><span class="o">=</span>&lt;record<span class="w"> </span>dir&gt;/blocks_success
+<span class="nv">N</span><span class="o">=</span><span class="k">$(</span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import json;print(json.load(open('</span><span class="nv">$DS</span><span class="s2">/meta/info.json'))['total_episodes'])"</span><span class="k">)</span>
+<span class="nv">IDX</span><span class="o">=</span><span class="k">$(</span>seq<span class="w"> </span>-s,<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="k">$((</span><span class="nv">N</span><span class="o">-</span><span class="m">1</span><span class="k">)))</span>
+
+python<span class="w"> </span>scripts/generate_task_from_dataset.py<span class="w"> </span>--dataset-path<span class="w"> </span><span class="nv">$DS</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--domain-path<span class="w"> </span>src/toyblocks/tamp/blocks<span class="w"> </span>--output-dir<span class="w"> </span>src/toyblocks/tasks/autogen<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--task-name<span class="w"> </span>my_replay<span class="w"> </span>--episode-indices<span class="w"> </span><span class="nv">$IDX</span><span class="w"> </span>--usd-library<span class="w"> </span>train_blocks_large<span class="w"> </span>--headless
+
+python<span class="w"> </span>scripts/serve_episode_queue.py<span class="w"> </span>--dataset-path<span class="w"> </span><span class="nv">$DS</span><span class="w"> </span>--episode-indices<span class="w"> </span><span class="nv">$IDX</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--limit<span class="w"> </span><span class="nv">$N</span><span class="w"> </span>--port<span class="w"> </span><span class="m">8001</span><span class="w"> </span><span class="p">&amp;</span>
+
+python<span class="w"> </span>scripts/evaluate.py<span class="w"> </span>--task<span class="w"> </span>my_replay-v0<span class="w"> </span>--seed<span class="w"> </span><span class="m">1</span><span class="w"> </span>--replay<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--queue_url<span class="w"> </span>http://localhost:8001/next<span class="w"> </span>--dataset_path<span class="w"> </span><span class="nv">$DS</span><span class="w"> </span>--output_dir<span class="w"> </span>runs/my_replay<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--env-cfg.episode-length-s<span class="w"> </span><span class="m">200</span><span class="w"> </span>--expert_timeout_scale<span class="w"> </span><span class="m">2</span>.0<span class="w"> </span>--env-cfg.num-rerenders-on-reset<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--control_mode<span class="w"> </span>arm_joint_gripper_position<span class="w"> </span>--obs_mode<span class="w"> </span>rgb+state<span class="w"> </span>--num_envs<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--track_metrics<span class="w"> </span>--save_lerobot<span class="w"> </span>--headless<span class="w"> </span>--device<span class="w"> </span>cuda:0
+</pre></div>
+</div>
+<p>The <code class="docutils literal notranslate"><span class="pre">success_at_end</span></code> line in the log is the replay success rate.</p>
+</section>
+<section id="flags">
+<h2>Flags<a class="headerlink" href="#flags" title="Link to this heading">#</a></h2>
 <div class="pst-scrollable-table-container"><table class="table">
 <thead>
-<tr class="row-odd"><th class="head"><p>Piece</p></th>
-<th class="head"><p>Where</p></th>
-<th class="head"><p>Role</p></th>
+<tr class="row-odd"><th class="head"><p>Flag</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Description</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>Initial state</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">apply_setup</span></code> (<code class="docutils literal notranslate"><span class="pre">utils/episode_queue.py</span></code>) via the queue setup</p></td>
-<td><p>Robot joints, gripper, objects, table height, friction, <code class="docutils literal notranslate"><span class="pre">pddl_goal</span></code>, cube-scale slot. Under <code class="docutils literal notranslate"><span class="pre">--replay</span></code> the recorded frame-0 arm joint <strong>velocity</strong> is restored too (<code class="docutils literal notranslate"><span class="pre">setup[&quot;robot_joint_velocities&quot;]</span></code>).</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--replay</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Replay the queue episodes’ recorded actions instead of querying a policy. Needs <code class="docutils literal notranslate"><span class="pre">--queue_url</span></code> and <code class="docutils literal notranslate"><span class="pre">--dataset_path</span></code>, and <code class="docutils literal notranslate"><span class="pre">--num_envs</span> <span class="pre">1</span></code>. Cannot be combined with <code class="docutils literal notranslate"><span class="pre">--checkpoint</span></code>, <code class="docutils literal notranslate"><span class="pre">--policy_host</span></code> or <code class="docutils literal notranslate"><span class="pre">--random_actions</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Actions</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">ReplayPolicy</span></code> (<code class="docutils literal notranslate"><span class="pre">eval/replay.py</span></code>)</p></td>
-<td><p>Emits a 9-dim action per step: 7 recorded joint targets, binary gripper command, and the recorded <code class="docutils literal notranslate"><span class="pre">action.pd_mode</span></code> as the 9th channel.</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--delta_actions</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Replay <code class="docutils literal notranslate"><span class="pre">action[:7]</span></code> as deltas from the current sim joint state instead of the recorded absolute <code class="docutils literal notranslate"><span class="pre">action.joint_target</span></code>. Unrecorded ticks are not replayed in this mode (see below).</p></td>
 </tr>
-<tr class="row-even"><td><p>Gains</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">PDModeController</span></code> (<code class="docutils literal notranslate"><span class="pre">eval/pd_mode_controller.py</span></code>)</p></td>
-<td><p>The pd_mode channel drives the same controller a policy’s prediction would. Whenever a ground-truth <code class="docutils literal notranslate"><span class="pre">--dataset_path</span></code> is given, a mode switch settles for the TAMP tick counts <code class="docutils literal notranslate"><span class="pre">DATASET_SWITCH_SETTLE_TICKS</span> <span class="pre">=</span> <span class="pre">(5,</span> <span class="pre">10)</span></code> (compliant/stiff) with the arm frozen and the finger target active. The settle runs as per-env hold steps (<code class="docutils literal notranslate"><span class="pre">DeferredSettle</span></code>) that the policy, the recording and the episode clock never see. Initial writes at reset never settle.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--replay_clip_stats</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+<td><p>A <code class="docutils literal notranslate"><span class="pre">stats.json</span></code> (for example a ManiFlow run’s) whose <code class="docutils literal notranslate"><span class="pre">action.joint_target</span></code> q01/q99 band every replayed arm target is clamped to. Tests whether a policy trained on labels clipped to that band could still succeed. Launcher: <code class="docutils literal notranslate"><span class="pre">--replay-clip-stats</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Skipped ticks</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">ReplayPolicy.pop_gap_holds</span></code> (<code class="docutils literal notranslate"><span class="pre">eval/replay.py</span></code>)</p></td>
-<td><p>Where the recording skipped control ticks (detected by <code class="docutils literal notranslate"><span class="pre">_detect_unrecorded_ticks</span></code> from the recorded joint velocities and timestamps), the previous row’s action is held for that many ticks before the next row runs, so the sim stays in step with the recording. Uses the same hold steps as the settle.</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--use_render_params</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Reproduce each episode’s recorded cameras and lighting (rerendered datasets). Needs <code class="docutils literal notranslate"><span class="pre">--no-use-calibrated-cameras</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p>Termination</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">ReplayPolicy.done_indices()</span></code> → <code class="docutils literal notranslate"><span class="pre">base_env.request_episode_end</span></code></p></td>
-<td><p>The episode ends on the step that applies the last recorded action; <code class="docutils literal notranslate"><span class="pre">episode_end</span></code> is forced to <code class="docutils literal notranslate"><span class="pre">horizon</span></code> and <code class="docutils literal notranslate"><span class="pre">episode_length_s</span></code> is raised to cover the longest recording.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--replay_block_identity</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">True</span></code></p></td>
+<td><p>On glyph/colour-rerendered datasets, paint the recorded block letters and colours at reset.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Divergence</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">ReplayPolicy.record_divergence()</span></code> / <code class="docutils literal notranslate"><span class="pre">episode_metrics()</span></code></p></td>
-<td><p>Joint error vs the recorded row, per-object position / quaternion error, pre/post PD-switch phases. Scalars only, folded into the episode metrics under <code class="docutils literal notranslate"><span class="pre">replay_*</span></code>.</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--control_mode</span></code></p></td>
+<td><p>from the dataset</p></td>
+<td><p>Absolute joint control. With <code class="docutils literal notranslate"><span class="pre">arm_joint_gripper_position</span></code> (picked when the dataset records <code class="docutils literal notranslate"><span class="pre">action.gripper_raw</span></code>), the recorded <code class="docutils literal notranslate"><span class="pre">finger_joint</span></code> target is replayed; with <code class="docutils literal notranslate"><span class="pre">arm_joint_gripper_binary</span></code> (otherwise), the binary command is.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-</section>
-<section id="replay-metrics">
-<h2><code class="docutils literal notranslate"><span class="pre">replay_*</span></code> metrics<a class="headerlink" href="#replay-metrics" title="Link to this heading">#</a></h2>
-<p>Per episode (in <code class="docutils literal notranslate"><span class="pre">eval_episodes.json</span></code>; aggregated in <code class="docutils literal notranslate"><span class="pre">eval_results.json</span></code> and the
-wandb episodes table):</p>
+<p>What <code class="docutils literal notranslate"><span class="pre">--replay</span></code> sets for you:</p>
 <ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">replay_num_frames</span></code>, <code class="docutils literal notranslate"><span class="pre">replay_profile_switch_frame</span></code> (NaN when no switch),
-<code class="docutils literal notranslate"><span class="pre">replay_unrecorded_ticks</span></code> (control ticks the recording skipped; see “Skipped ticks”
-above)</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">replay_joint_pos_error_{mean,max,final}</span></code>,
-<code class="docutils literal notranslate"><span class="pre">replay_{pre,post}_switch_joint_pos_error_{mean,max,final}</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">replay_object_&lt;name&gt;_{pos,quat}_error_{mean,max,final}</span></code>,
-<code class="docutils literal notranslate"><span class="pre">replay_{pre,post}_switch_object_&lt;name&gt;_{pos,quat}_error_{mean,max,final}</span></code></p></li>
-<li><p>With <code class="docutils literal notranslate"><span class="pre">--replay_clip_stats</span></code> only: <code class="docutils literal notranslate"><span class="pre">replay_clipped_frames</span></code>, <code class="docutils literal notranslate"><span class="pre">replay_clip_max_rad</span></code>
-(see <a class="reference internal" href="#clipping-replayed-targets">Clipping replayed targets</a>).</p></li>
-</ul>
-<p>Any metric without data is <code class="docutils literal notranslate"><span class="pre">NaN</span></code>; the aggregation is NaN-safe.</p>
-</section>
-<section id="clipping-replayed-targets">
-<h2>Clipping replayed targets<a class="headerlink" href="#clipping-replayed-targets" title="Link to this heading">#</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">--replay_clip_stats</span> <span class="pre">&lt;stats.json&gt;</span></code> (<code class="docutils literal notranslate"><span class="pre">--replay-clip-stats</span></code> on <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code>)
-clamps every replayed arm joint target to the <code class="docutils literal notranslate"><span class="pre">action.joint_target</span></code> q01/q99
-bands of that <code class="docutils literal notranslate"><span class="pre">stats.json</span></code>, for example a ManiFlow run’s. It answers whether a
-policy whose labels were clipped to those bands could still succeed, and adds
-the per-episode metrics <code class="docutils literal notranslate"><span class="pre">replay_clipped_frames</span></code> and <code class="docutils literal notranslate"><span class="pre">replay_clip_max_rad</span></code>. It
-only applies to <code class="docutils literal notranslate"><span class="pre">--replay</span></code> and raises otherwise.</p>
-</section>
-<section id="requirements-and-failure-modes">
-<h2>Requirements and failure modes<a class="headerlink" href="#requirements-and-failure-modes" title="Link to this heading">#</a></h2>
-<ul class="simple">
-<li><p><strong><code class="docutils literal notranslate"><span class="pre">--num_envs</span> <span class="pre">1</span></code>.</strong> <code class="docutils literal notranslate"><span class="pre">ReplayPolicy</span></code> advances every env’s recording on each
-step, so it cannot hold one env through a PD-switch settle while the others
-move on. Replay therefore runs one env per worker (use <code class="docutils literal notranslate"><span class="pre">--num-eval-gpus</span></code> for
-parallelism). If the autogen task bakes several cube-scale slots,
-<code class="docutils literal notranslate"><span class="pre">reconcile_num_envs_with_task</span></code> raises <code class="docutils literal notranslate"><span class="pre">num_envs</span></code> and <code class="docutils literal notranslate"><span class="pre">evaluate()</span></code> errors
-out — restrict <code class="docutils literal notranslate"><span class="pre">--episode-indices</span></code> to episodes of a single cube scale, or
-use a task whose package bakes one slot.</p></li>
-<li><p><strong><code class="docutils literal notranslate"><span class="pre">--control_mode</span> <span class="pre">arm_joint_gripper_binary</span></code></strong> — datagen records absolute
-joint targets, and the deferred settle holds the arm with absolute joint
-targets, so any run with <code class="docutils literal notranslate"><span class="pre">--dataset_path</span></code> (replay or policy eval) raises
-under another control mode. The pipeline sets this; pass it yourself when
-calling <code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> directly.</p></li>
-<li><p><strong>The dataset must record <code class="docutils literal notranslate"><span class="pre">action.pd_mode</span></code></strong> and the gain columns
-(<code class="docutils literal notranslate"><span class="pre">observation.state.current_stiffness</span></code> / <code class="docutils literal notranslate"><span class="pre">current_damping</span></code> /
-<code class="docutils literal notranslate"><span class="pre">current_effort_limit</span></code>). Missing gains fail at startup
-(<code class="docutils literal notranslate"><span class="pre">load_pd_gains_from_dataset</span></code>); a missing or all-NaN <code class="docutils literal notranslate"><span class="pre">action.pd_mode</span></code> fails
-when the episode is loaded (<code class="docutils literal notranslate"><span class="pre">ReplayPolicy.on_reset</span></code>).</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">replay_gripper_close_target</span></code> defaults to <code class="docutils literal notranslate"><span class="pre">0.72</span></code> (TAMP datagen’s Robotiq close
-target); override with <code class="docutils literal notranslate"><span class="pre">--env-cfg.replay-gripper-close-target</span></code>.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">apply_setup</span></code> is strict: a setup without a table pose / height delta, or
-referencing an object the scene does not spawn, raises instead of warning.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--episode_end</span> <span class="pre">horizon</span></code>, so every recording plays to its last frame.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">env_cfg.episode_length_s</span></code> is raised, if needed, to 1.1 × the longest
+episode in <code class="docutils literal notranslate"><span class="pre">--dataset_path</span></code> plus 1 s, so the global timeout never cuts a
+recording short.</p></li>
+<li><p>On env configs with a <code class="docutils literal notranslate"><span class="pre">replay_gripper_close_target</span></code> field (Isaac Lab 2), the
+Robotiq close target is set to <code class="docutils literal notranslate"><span class="pre">0.72</span></code>. Isaac Lab 3 configs have no such field.</p></li>
 </ul>
 </section>
-<section id="behavior-notes">
-<h2>Behavior notes<a class="headerlink" href="#behavior-notes" title="Link to this heading">#</a></h2>
+<section id="what-each-step-does">
+<h2>What each step does<a class="headerlink" href="#what-each-step-does" title="Link to this heading">#</a></h2>
+<p>The action is 9-dimensional: 7 absolute joint targets, the gripper command,
+and the recorded <code class="docutils literal notranslate"><span class="pre">action.pd_mode</span></code>. The PD-mode channel goes to the same
+<code class="docutils literal notranslate"><span class="pre">PDModeController</span></code> a policy’s prediction would, so a recorded gain switch
+runs the same settle hold. The recording must have a usable
+<code class="docutils literal notranslate"><span class="pre">action.pd_mode</span></code> column; replay raises an error otherwise.</p>
+<p>Older (TAMP) datagen sometimes stepped the sim without recording the tick
+(for example the stiffness-settle on a hand-off). Replay detects those gaps from
+the recorded joint motion and velocities, and holds the previous row’s action
+for the missing ticks before running the next row. The count is reported as
+<code class="docutils literal notranslate"><span class="pre">replay_unrecorded_ticks</span></code>.</p>
+<p>The terminal row (no recorded action) is not replayed.</p>
+</section>
+<section id="divergence-metrics">
+<h2>Divergence metrics<a class="headerlink" href="#divergence-metrics" title="Link to this heading">#</a></h2>
+<p>After action row <code class="docutils literal notranslate"><span class="pre">t</span></code>, the sim state is compared to recorded state row <code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">+</span> <span class="pre">1</span></code>.
+Each episode gets these metrics, prefixed <code class="docutils literal notranslate"><span class="pre">replay_</span></code>, in <code class="docutils literal notranslate"><span class="pre">eval_results.json</span></code>,
+<code class="docutils literal notranslate"><span class="pre">eval_episodes.json</span></code> and the W&amp;B episode table:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Metric</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">replay_num_frames</span></code></p></td>
+<td><p>Recorded frames in the episode.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">replay_profile_switch_frame</span></code></p></td>
+<td><p>First frame whose PD mode (or arm stiffness) changes; <code class="docutils literal notranslate"><span class="pre">NaN</span></code> if none.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">replay_unrecorded_ticks</span></code></p></td>
+<td><p>Ticks the recording skipped that replay filled with holds (absolute replay only).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">replay_joint_pos_error_{mean,max,final}</span></code></p></td>
+<td><p>L2 norm (rad) between sim and recorded arm joint positions.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">replay_pre_switch_joint_pos_error_*</span></code>, <code class="docutils literal notranslate"><span class="pre">replay_post_switch_joint_pos_error_*</span></code></p></td>
+<td><p>The same, split at the PD switch.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">replay_object_&lt;name&gt;_pos_error_*</span></code></p></td>
+<td><p>L2 distance (m) between sim and recorded position of each object.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">replay_object_&lt;name&gt;_quat_error_*</span></code></p></td>
+<td><p>`1 −</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">replay_clipped_frames</span></code>, <code class="docutils literal notranslate"><span class="pre">replay_clip_max_rad</span></code></p></td>
+<td><p>With <code class="docutils literal notranslate"><span class="pre">--replay_clip_stats</span></code>: frames the clamp touched, and the largest clamp in radians.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Metrics with no data are <code class="docutils literal notranslate"><span class="pre">NaN</span></code> and are left out of the aggregates. The usual
+task metrics (<code class="docutils literal notranslate"><span class="pre">success_once</span></code>, <code class="docutils literal notranslate"><span class="pre">success_at_end</span></code>, collisions) are reported as
+for any eval.</p>
+</section>
+<section id="outputs">
+<h2>Outputs<a class="headerlink" href="#outputs" title="Link to this heading">#</a></h2>
+<p>Everything is written under the run’s output directory, as for a policy
+eval:</p>
 <ul class="simple">
-<li><p>Gain <em>values</em> are the dataset-wide stiff/compliant vectors from
-<code class="docutils literal notranslate"><span class="pre">load_pd_gains_from_dataset</span></code> (first parquet chunk, one representative vector
-per mode), not the exact per-frame recorded ones; joint velocity limits are
-not written. Identical for datasets recorded under two fixed profiles. When
-the dataset has no frames of one mode, that mode falls back to the ToyBlocks
-defaults.</p></li>
-<li><p>The 5/10-tick settle is a fixed convention (settle steps are not recorded in
-the source dataset). It applies to policy evals with a <code class="docutils literal notranslate"><span class="pre">--dataset_path</span></code> as
-well, so a pd_mode switch in a policy eval also settles.</p></li>
-<li><p>The LeRobot recorder (the same one datagen uses) pairs each row’s observation
-with the action applied next, so a replay recording has the same row layout
-as the dataset it replays.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">eval_results.json</span></code> and <code class="docutils literal notranslate"><span class="pre">eval_episodes.json</span></code>, with the <code class="docutils literal notranslate"><span class="pre">replay_*</span></code> metrics.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">lerobot_dataset/</span></code> with <code class="docutils literal notranslate"><span class="pre">--save_lerobot</span></code>: the replayed rollout, one MP4
+stream per camera.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">step_metrics/</span></code> with <code class="docutils literal notranslate"><span class="pre">--track_metrics</span></code>.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">scripts/plot_diagnostics_from_eval_run.py</span> <span class="pre">&lt;eval_dir&gt;</span></code> draws the run’s
+control-diagnostic plots offline, against the source dataset’s recorded
+values.</p>
+</section>
+<section id="limits">
+<h2>Limits<a class="headerlink" href="#limits" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">--num_envs</span> <span class="pre">1</span></code> only. <code class="docutils literal notranslate"><span class="pre">ReplayPolicy</span></code> advances every env’s recording on each
+step and cannot hold one env through a PD-switch settle while the others
+step. If the task package bakes several cube-scale slots,
+<code class="docutils literal notranslate"><span class="pre">reconcile_num_envs_with_task</span></code> may raise <code class="docutils literal notranslate"><span class="pre">num_envs</span></code> above 1: restrict
+<code class="docutils literal notranslate"><span class="pre">--episode-indices</span></code> to episodes of one cube scale, or use a task whose
+package has one slot.</p></li>
+<li><p>No <code class="docutils literal notranslate"><span class="pre">--init-after-hl-action</span></code>: replay starts every episode at frame 0.</p></li>
+<li><p>Small physics differences remain at PD-mode and gripper transitions, so
+object errors grow after contacts even on a good recording.</p></li>
 </ul>
 </section>
-<section id="historical-note">
-<h2>Historical note<a class="headerlink" href="#historical-note" title="Link to this heading">#</a></h2>
-<p>The former standalone path (<code class="docutils literal notranslate"><span class="pre">--replay_lerobot_dataset</span></code>, <code class="docutils literal notranslate"><span class="pre">--replay_dataset_path</span></code>,
-<code class="docutils literal notranslate"><span class="pre">--max_replay_episodes</span></code>, <code class="docutils literal notranslate"><span class="pre">replay_results.json</span></code>, <code class="docutils literal notranslate"><span class="pre">replay_plots/</span></code>, comparison
-videos) has been removed.
-<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/scripts/extract_lerobot_episode.py"><code class="docutils literal notranslate"><span class="pre">scripts/extract_lerobot_episode.py</span></code></a>
-and the side-by-side video helpers in <code class="docutils literal notranslate"><span class="pre">utils/tamp_dataset.py</span></code> remain for offline
-inspection but are no longer used by eval.</p>
+<section id="server-side-replay-reset-from-dataset">
+<h2>Server-side replay (<code class="docutils literal notranslate"><span class="pre">--reset_from_dataset</span></code>)<a class="headerlink" href="#server-side-replay-reset-from-dataset" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">--reset_from_dataset</span> <span class="pre">&lt;episode&gt;/blocks</span></code> resets the robot and objects to that
+recording’s frame-0 state before the loop starts, for use with a separate
+policy server that plays the actions back. It is unrelated to <code class="docutils literal notranslate"><span class="pre">--replay</span></code>.</p>
 </section>
 </section>
 
@@ -564,12 +646,12 @@ inspection but are no longer used by eval.</p>
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="../evaluations.html"
+       href="evaluation.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Policy Evaluation</p>
+        <p class="prev-next-title">Evaluation — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code></p>
       </div>
     </a>
     <a class="right-next"
@@ -577,7 +659,7 @@ inspection but are no longer used by eval.</p>
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">Eval Metrics</p>
+        <p class="prev-next-title">Metrics</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>
@@ -600,13 +682,15 @@ inspection but are no longer used by eval.</p>
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#quickstart">Quickstart</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#how-it-works">How it works</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#replay-metrics"><code class="docutils literal notranslate"><span class="pre">replay_*</span></code> metrics</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#clipping-replayed-targets">Clipping replayed targets</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#requirements-and-failure-modes">Requirements and failure modes</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#behavior-notes">Behavior notes</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#historical-note">Historical note</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#how-it-fits-the-queue-driven-eval">How it fits the queue-driven eval</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-it-with-launch-eval-py">Run it with <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-it-by-hand">Run it by hand</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#flags">Flags</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-each-step-does">What each step does</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#divergence-metrics">Divergence metrics</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#outputs">Outputs</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#limits">Limits</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#server-side-replay-reset-from-dataset">Server-side replay (<code class="docutils literal notranslate"><span class="pre">--reset_from_dataset</span></code>)</a></li>
 </ul>
   </nav></div>
 

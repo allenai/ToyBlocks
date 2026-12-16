@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>launch_eval.py Reference &#8212; ToyBlocks  documentation</title>
+    <title>Eval pipeline: launch_eval.py reference &#8212; ToyBlocks  documentation</title>
   
   
   
@@ -32,7 +32,6 @@
 
     <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=8f2a1f02" />
     <link rel="stylesheet" type="text/css" href="../../../_static/copybutton.css?v=76b2166b" />
-    <link rel="stylesheet" type="text/css" href="../../../_static/sphinx-design.min.css?v=95c83b7e" />
   
   <!-- So that users can add custom icons -->
   <script defer src="../../../_static/scripts/fontawesome.js?digest=0790524f97105ba85085"></script>
@@ -45,13 +44,19 @@
     <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../../_static/clipboard.min.js?v=a7894cd8"></script>
     <script src="../../../_static/copybutton.js?v=f281be69"></script>
-    <script src="../../../_static/design-tabs.js?v=f930bc37"></script>
     <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/workflows/evals/launch_eval';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.18.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://allenai.github.io/ToyBlocks/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'isaac6.1';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
     <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
     <link rel="index" title="Index" href="../../../genindex.html" />
     <link rel="search" title="Search" href="../../../search.html" />
-    <link rel="next" title="evaluate.py Reference" href="evaluate.html" />
-    <link rel="prev" title="Eval Metrics" href="metrics.html" />
+    <link rel="next" title="Evaluation — scripts/evaluate.py" href="evaluation.html" />
+    <link rel="prev" title="Reinforcement Learning" href="../reinforcement_learning.html" />
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="" />
@@ -121,14 +126,8 @@
   
   
   
-    
-    
-      
-    
-    
-    <img src="../../../_static/ToyBlocksLogo_new.svg" class="logo__image only-light" alt="ToyBlocks  documentation - Home"/>
-    <img src="../../../_static/ToyBlocksLogo_new.svg" class="logo__image only-dark pst-js-only" alt="ToyBlocks  documentation - Home"/>
   
+    <p class="title logo__title">ToyBlocks  documentation</p>
   
 </a></div>
     
@@ -144,7 +143,7 @@
     
 <li class="nav-item current active">
   <a class="nav-link nav-internal" href="../../index.html">
-    Workflows
+    User Guide
   </a>
 </li>
 
@@ -166,6 +165,26 @@
 </button>
         </div>
       
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
       
         <div class="navbar-item">
 
@@ -245,7 +264,7 @@
     
 <li class="nav-item current active">
   <a class="nav-link nav-internal" href="../../index.html">
-    Workflows
+    User Guide
   </a>
 </li>
 
@@ -258,6 +277,26 @@
     
     
       <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
         
           <div class="navbar-item">
 
@@ -306,32 +345,22 @@
      aria-label="Section Navigation">
   <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
   <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
-<li class="toctree-l1"><a class="reference internal" href="../installation_and_setup_instructions.html">ToyBlocks Installation and Setup Instructions</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../data_generation.html">Automatic Data Generation</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/task_generation.html">Stage 1: Task generation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/env_generation.html">Stage 2: Environment generation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/execution.html">Stage 3: Execution (vecgen)</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/adding_a_skill.html">Adding a skill to vecgen</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/render.html">Stage 4: Rendering</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/merge.html">Stage 5: Merge</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/annotate.html">Stage 6: Annotation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/dataset_fields.html">Recorded Dataset Fields</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../datagen/local.html">Running Pipeline Locally</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="../index.html">Workflows</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2 has-children"><a class="reference internal" href="../isaac6/index.html">ToyBlocks on Isaac Sim 6</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/installation.html">Installation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/data_generation.html">Data Generation (Isaac 6)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/play_data.html">Play Data</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/evaluation.html">Evaluation</a></li>
 </ul>
 </details></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../imitation_learning.html">Training ManiFlow Policies on Automatically Generated Data</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
-<li class="toctree-l2"><a class="reference internal" href="../imitation_learning/train_maniflow.html"><code class="docutils literal notranslate"><span class="pre">train_maniflow.py</span></code> Reference</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../imitation_learning/new_policy_server.html">Setting up a new policy server</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reinforcement_learning.html">Reinforcement Learning</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Eval pipeline: <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> reference</a></li>
+<li class="toctree-l2"><a class="reference internal" href="evaluation.html">Evaluation — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="replay.html">Replay — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span> <span class="pre">--replay</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="metrics.html">Metrics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../datagen/dataset_fields.html">LeRobot dataset recording</a></li>
 </ul>
 </details></li>
-<li class="toctree-l1 current active has-children"><a class="reference internal" href="../evaluations.html">Policy Evaluation</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
-<li class="toctree-l2"><a class="reference internal" href="replay.html">Replaying Actions from a Dataset</a></li>
-<li class="toctree-l2"><a class="reference internal" href="metrics.html">Eval Metrics</a></li>
-<li class="toctree-l2 current active"><a class="current reference internal" href="#"><code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> Reference</a></li>
-<li class="toctree-l2"><a class="reference internal" href="evaluate.html"><code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> Reference</a></li>
-</ul>
-</details></li>
-<li class="toctree-l1"><a class="reference internal" href="../agentic_robotics.html">Agentic Robotics</a></li>
 </ul>
 </div>
 </nav></div>
@@ -373,12 +402,12 @@
       </a>
     </li>
     
-    <li class="breadcrumb-item"><a href="../../index.html" class="nav-link">Workflows</a></li>
+    <li class="breadcrumb-item"><a href="../../index.html" class="nav-link">User Guide</a></li>
     
     
-    <li class="breadcrumb-item"><a href="../evaluations.html" class="nav-link">Policy Evaluation</a></li>
+    <li class="breadcrumb-item"><a href="../index.html" class="nav-link">Workflows</a></li>
     
-    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis"><code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> Reference</span></li>
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Eval pipeline: <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> reference</span></li>
   </ul>
 </nav>
 </div>
@@ -395,16 +424,16 @@
 <div id="searchbox"></div>
                 <article class="bd-article">
                   
-  <section id="launch-eval-py-reference">
-<h1><code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> Reference<a class="headerlink" href="#launch-eval-py-reference" title="Link to this heading">#</a></h1>
-<p><a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/scripts/launch_eval.py"><code class="docutils literal notranslate"><span class="pre">scripts/launch_eval.py</span></code></a>
+  <section id="eval-pipeline-launch-eval-py-reference">
+<h1>Eval pipeline: <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> reference<a class="headerlink" href="#eval-pipeline-launch-eval-py-reference" title="Link to this heading">#</a></h1>
+<p><a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/scripts/launch_eval.py"><code class="docutils literal notranslate"><span class="pre">scripts/launch_eval.py</span></code></a>
 is the recommended entry point for evaluation. It does not run anything itself: it turns
 its flags into the environment variables of
-<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/scripts/eval/run_eval_pipeline.sh"><code class="docutils literal notranslate"><span class="pre">scripts/eval/run_eval_pipeline.sh</span></code></a>,
+<a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/scripts/eval/run_eval_pipeline.sh"><code class="docutils literal notranslate"><span class="pre">scripts/eval/run_eval_pipeline.sh</span></code></a>,
 the one pipeline that starts the policy server, generates the gym task from the dataset,
 serves the episode queue, runs the eval workers and merges the results (see
-<a class="reference internal" href="../evaluations.html"><span class="std std-doc">Policy Evaluation</span></a>). This page lists every flag it accepts.</p>
-<p>Everything runs as local subprocesses, from your working tree as it is:</p>
+<a class="reference external" href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/evaluation.html">Evaluation</a> in the user guide). This page lists every flag it accepts.</p>
+<p>Everything runs as subprocesses on this machine, from your working tree as it is:</p>
 <ul class="simple">
 <li><p><strong>GPU layout.</strong> GPU 0 runs the policy server and GPUs 1..N run the N eval workers
 (GPUs 0..N-1 under <code class="docutils literal notranslate"><span class="pre">--replay</span></code>, which has no server). With fewer GPUs than that, the
@@ -415,7 +444,7 @@ invocation instead of running it (<code class="docutils literal notranslate"><sp
 edit and rerun it by hand.</p></li>
 <li><p><strong>Submodules.</strong> Policy evals need the <code class="docutils literal notranslate"><span class="pre">maniflow-tb</span></code> (package <code class="docutils literal notranslate"><span class="pre">hvla</span></code>) and <code class="docutils literal notranslate"><span class="pre">molmo2</span></code>
 (package <code class="docutils literal notranslate"><span class="pre">olmo</span></code>) submodules, installed by the <code class="docutils literal notranslate"><span class="pre">maniflow</span></code> extra (see
-<a class="reference internal" href="../installation_and_setup_instructions.html"><span class="std std-doc">Installation and setup</span></a>). The pipeline
+<a class="reference external" href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/installation.html">Installation</a>). The pipeline
 refuses to start if either is missing, or if <code class="docutils literal notranslate"><span class="pre">maniflow-tb</span></code> is not checked out at the
 commit this checkout pins; fix it with <code class="docutils literal notranslate"><span class="pre">git</span> <span class="pre">submodule</span> <span class="pre">update</span> <span class="pre">--init</span> <span class="pre">maniflow-tb</span> <span class="pre">molmo2</span></code>.
 <code class="docutils literal notranslate"><span class="pre">--replay</span></code> needs neither.</p></li>
@@ -424,7 +453,7 @@ commit this checkout pins; fix it with <code class="docutils literal notranslate
 basename with <code class="docutils literal notranslate"><span class="pre">-</span></code> replaced by <code class="docutils literal notranslate"><span class="pre">_</span></code> (gym id <code class="docutils literal notranslate"><span class="pre">&lt;slug&gt;-v0</span></code>), unless <code class="docutils literal notranslate"><span class="pre">--task-name</span></code> overrides it.</p>
 <p>Flags are spelled with hyphens (a few also accept an underscore alias), and on/off flags
 marked “on” below are turned off with <code class="docutils literal notranslate"><span class="pre">--no-&lt;flag&gt;</span></code>. Only the flags on this page reach
-<code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code>; there is no pass-through for other <a class="reference internal" href="evaluate.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> flags</span></a>.</p>
+<code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code>; there is no pass-through for other <a class="reference internal" href="evaluation.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> flags</span></a>.</p>
 <section id="run-profiles">
 <h2>Run profiles<a class="headerlink" href="#run-profiles" title="Link to this heading">#</a></h2>
 <p>By default a run uses the default profile (the full queue on one eval GPU);
@@ -542,15 +571,21 @@ too while <code class="docutils literal notranslate"><span class="pre">--policy<
 <section id="the-episode-queue">
 <h2>The episode queue<a class="headerlink" href="#the-episode-queue" title="Link to this heading">#</a></h2>
 <p>Every eval episode starts from a recorded episode of <code class="docutils literal notranslate"><span class="pre">--dataset-path</span></code>. The pipeline starts
-<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/scripts/serve_episode_queue.py"><code class="docutils literal notranslate"><span class="pre">scripts/serve_episode_queue.py</span></code></a>,
-a small HTTP server (port 8001) that loads one setup per dataset episode at startup and
-hands them out one at a time. All eval workers pull from this one queue, so each episode
-runs exactly once across all GPUs:</p>
+<a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/scripts/serve_episode_queue.py"><code class="docutils literal notranslate"><span class="pre">scripts/serve_episode_queue.py</span></code></a>,
+a small HTTP server (port <code class="docutils literal notranslate"><span class="pre">QUEUE_PORT</span></code>, default 8001) that loads one setup per dataset episode
+at startup and hands them out one at a time. All eval workers pull from this one queue, so each
+episode runs exactly once across all GPUs:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>LeRobot dataset ──&gt; serve_episode_queue.py ──GET /next──&gt; evaluate.py (worker 1)
                          │                  ──GET /next──&gt; evaluate.py (worker N)
                          └──GET /size──&gt; run_eval_pipeline.sh (sizing)
 </pre></div>
 </div>
+<p><strong>Ports.</strong> The policy server listens on <code class="docutils literal notranslate"><span class="pre">POLICY_PORT</span></code> (default 8000) and the queue on
+<code class="docutils literal notranslate"><span class="pre">QUEUE_PORT</span></code> (default 8001), both on localhost. <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> passes its environment on to
+the pipeline, so set them to run two evals on one machine or to stay clear of another server:
+<code class="docutils literal notranslate"><span class="pre">POLICY_PORT=8100</span> <span class="pre">QUEUE_PORT=8101</span> <span class="pre">python</span> <span class="pre">scripts/launch_eval.py</span> <span class="pre">...</span></code>. The pipeline exits before
+starting anything if either port is already in use, so the workers never talk to another run’s
+server.</p>
 <p><strong>What a setup holds.</strong> <code class="docutils literal notranslate"><span class="pre">load_setups</span></code> in <code class="docutils literal notranslate"><span class="pre">utils/episode_dataset.py</span></code> builds one setup per
 episode from the LeRobot parquet columns. Among other things:</p>
 <ul class="simple">
@@ -718,7 +753,7 @@ preset’s table, so <code class="docutils literal notranslate"><span class="pre
 </tr>
 <tr class="row-odd"><td><p>Actuator gains</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">current_stiffness</span></code> / <code class="docutils literal notranslate"><span class="pre">current_damping</span></code> / <code class="docutils literal notranslate"><span class="pre">current_effort_limit</span></code></p></td>
-<td><p>read by replay and the dataset PD-switch settle (see <a class="reference internal" href="replay.html"><span class="std std-doc">Dataset Replay</span></a>)</p></td>
+<td><p>read by replay and the dataset PD-switch settle (see <a class="reference internal" href="replay.html"><span class="std std-doc">Replay</span></a>)</p></td>
 </tr>
 <tr class="row-even"><td><p>Block glyphs and colours</p></td>
 <td><p>glyph/colour renders: <code class="docutils literal notranslate"><span class="pre">block_variable_map</span></code> / <code class="docutils literal notranslate"><span class="pre">glyph_map</span></code></p></td>
@@ -732,12 +767,13 @@ preset’s table, so <code class="docutils literal notranslate"><span class="pre
 <h2>Validating dataset loading<a class="headerlink" href="#validating-dataset-loading" title="Link to this heading">#</a></h2>
 <p>To confirm that the eval scene matches the dataset it was generated from:</p>
 <ul>
-<li><p><a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/scripts/eval/verify_dataset_loading.py"><code class="docutils literal notranslate"><span class="pre">scripts/eval/verify_dataset_loading.py</span></code></a>
+<li><p><a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/scripts/eval/verify_dataset_loading.py"><code class="docutils literal notranslate"><span class="pre">scripts/eval/verify_dataset_loading.py</span></code></a>
 (standalone, needs a GPU) applies each requested episode’s setup to a freshly reset
 environment, all in one Isaac session, and writes a scene diff (table height, blocks
 present, block and table poses, block sizes, camera intrinsics and pose), first-frame
-MAE / MSE / SSIM with side-by-side PNGs, and a check of the policy input built from
-the reset observation. It exits non-zero on any hard mismatch; each camera’s SSIM has a
+MAE / MSE / SSIM with side-by-side PNGs, and, with <code class="docutils literal notranslate"><span class="pre">--verify-policy-input</span></code> (needs <code class="docutils literal notranslate"><span class="pre">depth</span></code>
+in <code class="docutils literal notranslate"><span class="pre">--obs-mode</span></code>), a check of the policy input built from the reset observation. It exits
+non-zero on any hard mismatch; each camera’s SSIM has a
 hard floor (<code class="docutils literal notranslate"><span class="pre">--min-first-frame-ssim</span></code>, default 0.90). Generate the task package first:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>scripts/generate_task_from_dataset.py<span class="w"> </span>--dataset-path<span class="w"> </span>data/datasets/my_dataset<span class="w"> </span>--headless
 python<span class="w"> </span>scripts/eval/verify_dataset_loading.py<span class="w"> </span><span class="se">\</span>
@@ -745,6 +781,9 @@ python<span class="w"> </span>scripts/eval/verify_dataset_loading.py<span class=
 <span class="w">    </span>--obs-mode<span class="w"> </span>rgb+state<span class="w"> </span>--output-dir<span class="w"> </span>runs/verify<span class="w"> </span>--headless<span class="w"> </span>--enable_cameras
 </pre></div>
 </div>
+<p>The first-frame check needs a dataset whose cameras were recorded in the plain scene
+(<code class="docutils literal notranslate"><span class="pre">--vecgen-record-videos</span></code>). A dataset rendered with a randomized <code class="docutils literal notranslate"><span class="pre">--render-pass</span></code> look has
+a different backdrop, lighting and camera pose by design, so its first-frame SSIM fails.</p>
 </li>
 <li><p><code class="docutils literal notranslate"><span class="pre">evaluate.py</span> <span class="pre">--verify_scene</span></code> runs the same scene checks on the first batch of queue
 setups during a live eval and writes <code class="docutils literal notranslate"><span class="pre">scene_verification.json</span></code> with comparison PNGs.
@@ -755,7 +794,8 @@ are not exposed by <code class="docutils literal notranslate"><span class="pre">
 </section>
 <section id="evaluating-on-rendered-datasets">
 <h2>Evaluating on rendered datasets<a class="headerlink" href="#evaluating-on-rendered-datasets" title="Link to this heading">#</a></h2>
-<p>The <a class="reference internal" href="../datagen/render.html"><span class="std std-doc">render stage</span></a> gives every episode its own look:</p>
+<p>The <a class="reference external" href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/isaac6/data_generation.html#the-datagen-pipeline-and-rendering">render stage</a>
+gives every episode its own look:</p>
 <ul class="simple">
 <li><p>its own camera offsets, HDRI sky, table material, lights, exposure and backdrop, recorded
 in <code class="docutils literal notranslate"><span class="pre">meta/render_params.json</span></code> (for a merged dataset, one file per source, reached through
@@ -801,6 +841,8 @@ reproduced:</p>
 </pre></div>
 </div>
 <p>With <code class="docutils literal notranslate"><span class="pre">--replay</span></code>, drop <code class="docutils literal notranslate"><span class="pre">--wave-resets</span></code>, since replay runs a single environment per GPU.</p>
+<p>The recorded HDRI skies are looked up in <code class="docutils literal notranslate"><span class="pre">assets/environments/</span></code> (<code class="docutils literal notranslate"><span class="pre">get-toyblocks-assets</span></code>
+installs the Poly Haven set there) and in any extra roots given to <code class="docutils literal notranslate"><span class="pre">evaluate.py</span> <span class="pre">--render_replay_assets_paths</span></code>. An episode whose HDRI is not found renders without the sky.</p>
 <p><strong>What the launcher checks</strong> before it starts anything:</p>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">--use-render-params</span></code> needs <code class="docutils literal notranslate"><span class="pre">--no-use-calibrated-cameras</span></code>.</p></li>
@@ -870,18 +912,18 @@ For the Molmo2 HL, the server-side HL input trace is the equivalent record.</p>
 </div>
 <p>with <code class="docutils literal notranslate"><span class="pre">&lt;policy&gt;</span></code> from <code class="docutils literal notranslate"><span class="pre">--policy-name</span></code> (<code class="docutils literal notranslate"><span class="pre">maniflow</span></code>, <code class="docutils literal notranslate"><span class="pre">molmo2_maniflow</span></code> or <code class="docutils literal notranslate"><span class="pre">replay</span></code> by
 default), <code class="docutils literal notranslate"><span class="pre">&lt;out_subdir&gt;</span></code> from the profile or <code class="docutils literal notranslate"><span class="pre">--out-subdir</span></code>, and <code class="docutils literal notranslate"><span class="pre">&lt;problem_id&gt;</span></code> from
-<code class="docutils literal notranslate"><span class="pre">--problem-id</span></code>. Besides the <a class="reference internal" href="evaluate.html#outputs"><span class="std std-ref"><code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> outputs</span></a>
+<code class="docutils literal notranslate"><span class="pre">--problem-id</span></code>. Besides the <a class="reference internal" href="evaluation.html#outputs"><span class="std std-ref"><code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> outputs</span></a>
 (<code class="docutils literal notranslate"><span class="pre">eval_results.json</span></code>, <code class="docutils literal notranslate"><span class="pre">eval_episodes.json</span></code>, the LeRobot dataset, videos), each worker
 directory holds <code class="docutils literal notranslate"><span class="pre">launch_params.json</span></code> (the resolved launch parameters, including the
 commit), <code class="docutils literal notranslate"><span class="pre">launch_command.sh</span></code> (the command line), <code class="docutils literal notranslate"><span class="pre">std_out_err.log</span></code> (the pipeline log
 followed by that worker’s output) and <code class="docutils literal notranslate"><span class="pre">skill_success.json</span></code> (per-skill success rates from
-<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/scripts/skill_success_from_eval_run.py"><code class="docutils literal notranslate"><span class="pre">scripts/skill_success_from_eval_run.py</span></code></a>).</p>
-<p>At the end, <a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/scripts/merge_eval_runs.py"><code class="docutils literal notranslate"><span class="pre">scripts/merge_eval_runs.py</span></code></a>
+<a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/scripts/skill_success_from_eval_run.py"><code class="docutils literal notranslate"><span class="pre">scripts/skill_success_from_eval_run.py</span></code></a>).</p>
+<p>At the end, <a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/scripts/merge_eval_runs.py"><code class="docutils literal notranslate"><span class="pre">scripts/merge_eval_runs.py</span></code></a>
 merges the workers into one run directory, <code class="docutils literal notranslate"><span class="pre">runs/&lt;task&gt;-v0/&lt;policy&gt;/&lt;out_subdir&gt;/&lt;problem_id&gt;/&lt;run_id&gt;/</span></code>,
 with every worker’s episodes in one <code class="docutils literal notranslate"><span class="pre">eval_episodes.json</span></code>, the merged success LeRobot
 dataset (moved out of the workers; the failure datasets stay in them) and its own
 <code class="docutils literal notranslate"><span class="pre">skill_success.json</span></code>.</p>
-<p>With <code class="docutils literal notranslate"><span class="pre">--wandb</span></code>, <a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/scripts/wandb_consolidate.py"><code class="docutils literal notranslate"><span class="pre">scripts/wandb_consolidate.py</span></code></a>
+<p>With <code class="docutils literal notranslate"><span class="pre">--wandb</span></code>, <a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/scripts/wandb_consolidate.py"><code class="docutils literal notranslate"><span class="pre">scripts/wandb_consolidate.py</span></code></a>
 merges every worker into one W&amp;B run named <code class="docutils literal notranslate"><span class="pre">&lt;policy&gt;__&lt;task&gt;-v0__&lt;out_subdir&gt;</span></code> (needs
 <code class="docutils literal notranslate"><span class="pre">WANDB_API_KEY</span></code>). It carries <code class="docutils literal notranslate"><span class="pre">summary/run_stats_table</span></code> (one row of headline numbers:
 success rates, episode lengths against the expert’s, timeout rate, throughput),
@@ -892,6 +934,9 @@ the rollout), and, under <code class="docutils literal notranslate"><span class=
 </section>
 <section id="examples">
 <h2>Examples<a class="headerlink" href="#examples" title="Link to this heading">#</a></h2>
+<p>The <code class="docutils literal notranslate"><span class="pre">data/checkpoints/my_*</span></code> paths are placeholders for your own checkpoints. No Isaac 6 Molmo2
+high-level checkpoint is released, so the Molmo2 examples need one you trained with the code in
+the <code class="docutils literal notranslate"><span class="pre">molmo2</span></code> submodule.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Smoke test of Molmo2 high level + ManiFlow low level (the default policy)</span>
 python<span class="w"> </span>scripts/launch_eval.py<span class="w"> </span>--smoke-test<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--model-path<span class="w"> </span>data/checkpoints/my_maniflow_run/checkpoints/steps_400000_model.safetensors<span class="w"> </span><span class="se">\</span>
@@ -944,7 +989,7 @@ python<span class="w"> </span>scripts/launch_eval.py<span class="w"> </span>--dr
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--replay</span></code></p></td>
 <td><p>off</p></td>
-<td><p>Replay the dataset’s recorded actions instead of evaluating a policy: no policy server, each worker runs <code class="docutils literal notranslate"><span class="pre">evaluate.py</span> <span class="pre">--replay</span></code>. Overrides <code class="docutils literal notranslate"><span class="pre">--policy</span></code>; <code class="docutils literal notranslate"><span class="pre">--num-envs</span></code> defaults to and must stay 1. Rejects <code class="docutils literal notranslate"><span class="pre">--model-path</span></code>, <code class="docutils literal notranslate"><span class="pre">--hl-model-path</span></code>, <code class="docutils literal notranslate"><span class="pre">--oracle-comparison</span></code>, <code class="docutils literal notranslate"><span class="pre">--replicate-noise</span></code> and <code class="docutils literal notranslate"><span class="pre">--init-after-hl-action</span></code>. See <a class="reference internal" href="replay.html"><span class="std std-doc">Dataset Replay</span></a>.</p></td>
+<td><p>Replay the dataset’s recorded actions instead of evaluating a policy: no policy server, each worker runs <code class="docutils literal notranslate"><span class="pre">evaluate.py</span> <span class="pre">--replay</span></code>. Overrides <code class="docutils literal notranslate"><span class="pre">--policy</span></code>; <code class="docutils literal notranslate"><span class="pre">--num-envs</span></code> defaults to and must stay 1. Rejects <code class="docutils literal notranslate"><span class="pre">--model-path</span></code>, <code class="docutils literal notranslate"><span class="pre">--hl-model-path</span></code>, <code class="docutils literal notranslate"><span class="pre">--oracle-comparison</span></code>, <code class="docutils literal notranslate"><span class="pre">--replicate-noise</span></code> and <code class="docutils literal notranslate"><span class="pre">--init-after-hl-action</span></code>. See <a class="reference internal" href="replay.html"><span class="std std-doc">Replay</span></a>.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--replay-clip-stats</span></code></p></td>
 <td><p>none</p></td>
@@ -1065,9 +1110,9 @@ python<span class="w"> </span>scripts/launch_eval.py<span class="w"> </span>--dr
 <td><p><code class="docutils literal notranslate"><span class="pre">40.0</span></code></p></td>
 <td><p>Yaw tolerance of the goal’s orientation atoms when judging success.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--post-place-lift</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code></p></td>
-<td><p>After a play-mode LL releases a block, lift the arm this many metres before the next LL query (<code class="docutils literal notranslate"><span class="pre">0.035</span></code> matches datagen).</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--ll-done-rotate-until-success</span></code></p></td>
+<td><p>off</p></td>
+<td><p>With <code class="docutils literal notranslate"><span class="pre">--episode-end</span> <span class="pre">ll_done</span></code> and the oracle HL: re-issue a final rotate once if its settle ends with the goal not met.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1212,7 +1257,7 @@ python<span class="w"> </span>scripts/launch_eval.py<span class="w"> </span>--dr
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--save-hl-latency-video</span></code></p></td>
 <td><p>off</p></td>
-<td><p>Per-episode side-by-side of the fresh and the aged HL view (needs <code class="docutils literal notranslate"><span class="pre">--save-sensor-obs-video</span></code>).</p></td>
+<td><p>Side-by-side of the fresh and the aged HL view, as a stream in the LeRobot dataset (needs <code class="docutils literal notranslate"><span class="pre">--save-hl-overlay-video</span></code>).</p></td>
 </tr>
 </tbody>
 </table>
@@ -1278,6 +1323,18 @@ render and block-identity flags work together.</p>
 <td><p>none</p></td>
 <td><p>Override the binary gripper close target (radians).</p></td>
 </tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--control-mode</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">arm_joint_gripper_position</span></code></p></td>
+<td><p>Absolute arm joint targets and the raw <code class="docutils literal notranslate"><span class="pre">finger_joint</span></code> gripper target, as datagen records it (<code class="docutils literal notranslate"><span class="pre">action.gripper_raw</span></code>). <code class="docutils literal notranslate"><span class="pre">arm_joint_gripper_binary</span></code> for checkpoints trained on the binary <code class="docutils literal notranslate"><span class="pre">action.gripper_position</span></code>; <code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> refuses a checkpoint whose gripper action does not match.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--reset-settle-steps</span></code></p></td>
+<td><p>100 (0 under <code class="docutils literal notranslate"><span class="pre">--replay</span></code>)</p></td>
+<td><p>Hold each env at its reset pose for this many unrecorded steps before the policy acts, so blocks settle and RTX drops the previous episode’s blocks.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--camera-renderer</span></code></p></td>
+<td><p>camera config’s own</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">isaac_rtx</span></code> renders every camera with Isaac RTX instead of the Newton Warp rasterizer.</p></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -1308,15 +1365,11 @@ render and block-identity flags work together.</p>
 <td><p><code class="docutils literal notranslate"><span class="pre">libx264</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">libx264</span></code> or <code class="docutils literal notranslate"><span class="pre">libsvtav1</span></code> (about 4x the memory per open stream).</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save-sensor-obs-video</span></code></p></td>
-<td><p>off</p></td>
-<td><p>Per-episode MP4s from the RGB observations (buffered in RAM, unlike the LeRobot recording).</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--save-hl-overlay-video</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save-hl-overlay-video</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Record the HL overlay as a video stream in the LeRobot dataset (needs <code class="docutils literal notranslate"><span class="pre">--save-lerobot</span></code> and an HL).</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save-step-metrics</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--save-step-metrics</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Per-step metric CSVs in each worker’s output directory; for debugging.</p></td>
 </tr>
@@ -1344,7 +1397,7 @@ render and block-identity flags work together.</p>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--deterministic-cuda</span></code></p></td>
 <td><p>off</p></td>
-<td><p>Deterministic cuDNN and PhysX enhanced determinism on the server and the workers; slower, and still not bit-for-bit across hardware (see <a class="reference internal" href="../evaluations.html"><span class="std std-doc">Policy Evaluation</span></a>).</p></td>
+<td><p>Deterministic cuDNN and PhysX enhanced determinism on the server and the workers; slower, and still not bit-for-bit across hardware.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1414,20 +1467,20 @@ render and block-identity flags work together.</p>
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="metrics.html"
+       href="../reinforcement_learning.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Eval Metrics</p>
+        <p class="prev-next-title">Reinforcement Learning</p>
       </div>
     </a>
     <a class="right-next"
-       href="evaluate.html"
+       href="evaluation.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title"><code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> Reference</p>
+        <p class="prev-next-title">Evaluation — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code></p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>

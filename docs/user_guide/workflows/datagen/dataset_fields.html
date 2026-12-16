@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Recorded Dataset Fields &#8212; ToyBlocks  documentation</title>
+    <title>LeRobot dataset recording &#8212; ToyBlocks  documentation</title>
   
   
   
@@ -32,7 +32,6 @@
 
     <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=8f2a1f02" />
     <link rel="stylesheet" type="text/css" href="../../../_static/copybutton.css?v=76b2166b" />
-    <link rel="stylesheet" type="text/css" href="../../../_static/sphinx-design.min.css?v=95c83b7e" />
   
   <!-- So that users can add custom icons -->
   <script defer src="../../../_static/scripts/fontawesome.js?digest=0790524f97105ba85085"></script>
@@ -45,13 +44,18 @@
     <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../../_static/clipboard.min.js?v=a7894cd8"></script>
     <script src="../../../_static/copybutton.js?v=f281be69"></script>
-    <script src="../../../_static/design-tabs.js?v=f930bc37"></script>
     <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/workflows/datagen/dataset_fields';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.18.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://allenai.github.io/ToyBlocks/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'isaac6.1';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
     <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
     <link rel="index" title="Index" href="../../../genindex.html" />
     <link rel="search" title="Search" href="../../../search.html" />
-    <link rel="next" title="Running Pipeline Locally" href="local.html" />
-    <link rel="prev" title="Stage 6: Annotation" href="annotate.html" />
+    <link rel="prev" title="Metrics" href="../evals/metrics.html" />
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="" />
@@ -121,14 +125,8 @@
   
   
   
-    
-    
-      
-    
-    
-    <img src="../../../_static/ToyBlocksLogo_new.svg" class="logo__image only-light" alt="ToyBlocks  documentation - Home"/>
-    <img src="../../../_static/ToyBlocksLogo_new.svg" class="logo__image only-dark pst-js-only" alt="ToyBlocks  documentation - Home"/>
   
+    <p class="title logo__title">ToyBlocks  documentation</p>
   
 </a></div>
     
@@ -144,7 +142,7 @@
     
 <li class="nav-item current active">
   <a class="nav-link nav-internal" href="../../index.html">
-    Workflows
+    User Guide
   </a>
 </li>
 
@@ -166,6 +164,26 @@
 </button>
         </div>
       
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
       
         <div class="navbar-item">
 
@@ -245,7 +263,7 @@
     
 <li class="nav-item current active">
   <a class="nav-link nav-internal" href="../../index.html">
-    Workflows
+    User Guide
   </a>
 </li>
 
@@ -258,6 +276,26 @@
     
     
       <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
         
           <div class="navbar-item">
 
@@ -306,32 +344,22 @@
      aria-label="Section Navigation">
   <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
   <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
-<li class="toctree-l1"><a class="reference internal" href="../installation_and_setup_instructions.html">ToyBlocks Installation and Setup Instructions</a></li>
-<li class="toctree-l1 current active has-children"><a class="reference internal" href="../data_generation.html">Automatic Data Generation</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
-<li class="toctree-l2"><a class="reference internal" href="task_generation.html">Stage 1: Task generation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="env_generation.html">Stage 2: Environment generation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="execution.html">Stage 3: Execution (vecgen)</a></li>
-<li class="toctree-l2"><a class="reference internal" href="adding_a_skill.html">Adding a skill to vecgen</a></li>
-<li class="toctree-l2"><a class="reference internal" href="render.html">Stage 4: Rendering</a></li>
-<li class="toctree-l2"><a class="reference internal" href="merge.html">Stage 5: Merge</a></li>
-<li class="toctree-l2"><a class="reference internal" href="annotate.html">Stage 6: Annotation</a></li>
-<li class="toctree-l2 current active"><a class="current reference internal" href="#">Recorded Dataset Fields</a></li>
-<li class="toctree-l2"><a class="reference internal" href="local.html">Running Pipeline Locally</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="../index.html">Workflows</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2 has-children"><a class="reference internal" href="../isaac6/index.html">ToyBlocks on Isaac Sim 6</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/installation.html">Installation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/data_generation.html">Data Generation (Isaac 6)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/play_data.html">Play Data</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../isaac6/evaluation.html">Evaluation</a></li>
 </ul>
 </details></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../imitation_learning.html">Training ManiFlow Policies on Automatically Generated Data</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
-<li class="toctree-l2"><a class="reference internal" href="../imitation_learning/train_maniflow.html"><code class="docutils literal notranslate"><span class="pre">train_maniflow.py</span></code> Reference</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../imitation_learning/new_policy_server.html">Setting up a new policy server</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reinforcement_learning.html">Reinforcement Learning</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../evals/launch_eval.html">Eval pipeline: <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> reference</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../evals/evaluation.html">Evaluation — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../evals/replay.html">Replay — <code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span> <span class="pre">--replay</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../evals/metrics.html">Metrics</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">LeRobot dataset recording</a></li>
 </ul>
 </details></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../evaluations.html">Policy Evaluation</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
-<li class="toctree-l2"><a class="reference internal" href="../evals/replay.html">Replaying Actions from a Dataset</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../evals/metrics.html">Eval Metrics</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../evals/launch_eval.html"><code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> Reference</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../evals/evaluate.html"><code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> Reference</a></li>
-</ul>
-</details></li>
-<li class="toctree-l1"><a class="reference internal" href="../agentic_robotics.html">Agentic Robotics</a></li>
 </ul>
 </div>
 </nav></div>
@@ -373,12 +401,12 @@
       </a>
     </li>
     
-    <li class="breadcrumb-item"><a href="../../index.html" class="nav-link">Workflows</a></li>
+    <li class="breadcrumb-item"><a href="../../index.html" class="nav-link">User Guide</a></li>
     
     
-    <li class="breadcrumb-item"><a href="../data_generation.html" class="nav-link">Automatic Data Generation</a></li>
+    <li class="breadcrumb-item"><a href="../index.html" class="nav-link">Workflows</a></li>
     
-    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Recorded Dataset Fields</span></li>
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">LeRobot dataset recording</span></li>
   </ul>
 </nav>
 </div>
@@ -395,558 +423,184 @@
 <div id="searchbox"></div>
                 <article class="bd-article">
                   
-  <section id="recorded-dataset-fields">
-<h1>Recorded Dataset Fields<a class="headerlink" href="#recorded-dataset-fields" title="Link to this heading">#</a></h1>
-<p>Datasets are stored in <a class="reference external" href="https://github.com/huggingface/lerobot">LeRobot v3 format</a>. Execution records one row per engine tick (4 physics steps, 0.04 s), so episodes are written at 25 fps. All pose and motion quantities are expressed in the <strong>robot base frame</strong> (local frame) unless stated otherwise. The local frame is defined by the robot’s base link position and orientation at the time of recording, with poses transformed via <code class="docutils literal notranslate"><span class="pre">world_to_local</span></code>.</p>
-<p>Quaternions use <code class="docutils literal notranslate"><span class="pre">[qw,</span> <span class="pre">qx,</span> <span class="pre">qy,</span> <span class="pre">qz]</span></code> (scalar-first) convention. Euler angles use intrinsic ZYX (roll, pitch, yaw) in radians.</p>
-<section id="episode-metadata">
-<h2>Episode Metadata<a class="headerlink" href="#episode-metadata" title="Link to this heading">#</a></h2>
+  <section id="lerobot-dataset-recording">
+<h1>LeRobot dataset recording<a class="headerlink" href="#lerobot-dataset-recording" title="Link to this heading">#</a></h1>
+<p>ToyBlocks has one LeRobot recorder,
+<a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/src/toyblocks/vecgen/recording/lerobot_recorder.py"><code class="docutils literal notranslate"><span class="pre">IsaacDataRecorderLeRobot</span></code></a> in
+<code class="docutils literal notranslate"><span class="pre">toyblocks.vecgen.recording</span></code>. Data generation (<code class="docutils literal notranslate"><span class="pre">scripts/vecgen/run.py</span> <span class="pre">--record</span></code>) and eval
+(<code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span> <span class="pre">--save_lerobot</span></code>) both record with it, so an eval rollout and a datagen
+episode have the same schema, the same row layout and the same video formats.</p>
+<section id="row-layout">
+<h2>Row layout<a class="headerlink" href="#row-layout" title="Link to this heading">#</a></h2>
+<p>Each row holds an observed state and the action taken <em>in</em> it:</p>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>row t:  observation.* = s_t,  action.* = a_{t+1}  (drives s_t -&gt; s_{t+1})
+row N:  observation.* = s_N,  action.* = 0, action.is_valid = False
+</pre></div>
+</div>
+<p>Recording samples the sim after a step, so a sample carries s_k beside the command that produced
+it; the recorder holds each frame one record call and moves the next call’s action block onto it.
+The PD-gain columns (<code class="docutils literal notranslate"><span class="pre">observation.state.current_*</span></code>) and <code class="docutils literal notranslate"><span class="pre">action.pd_mode</span></code> move with the action.
+The recorder supports per-step gain switching. Current datagen uses one uniform gain profile,
+so within a dataset these columns stay constant. Every dataset’s <code class="docutils literal notranslate"><span class="pre">meta/info.json</span></code> carries <code class="docutils literal notranslate"><span class="pre">toyblocks_row_layout</span></code>.</p>
+<p>Eval envs auto-reset inside <code class="docutils literal notranslate"><span class="pre">env.step</span></code>, so the sample taken on an episode’s last step is already
+the next episode’s s_0. <code class="docutils literal notranslate"><span class="pre">record_step_batched(reset_env_ids=...)</span></code> holds that sample as the next
+episode’s row 0 and the finished episode’s last held frame becomes its terminal row;
+<code class="docutils literal notranslate"><span class="pre">capture_reset_frames</span></code> records the first episode’s s_0 after <code class="docutils literal notranslate"><span class="pre">env.reset()</span></code>.</p>
+</section>
+<section id="output-layout">
+<h2>Output layout<a class="headerlink" href="#output-layout" title="Link to this heading">#</a></h2>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>&lt;data_dir&gt;/&lt;name&gt;_success/     LeRobot v3 dataset of the successful episodes
+&lt;data_dir&gt;/&lt;name&gt;_failure/     ... and of the failed ones
+    data/chunk-000/file-000.parquet
+    meta/{info.json, stats.json, tasks.parquet, episodes/, recording_config.json, provenance.json}
+    videos/observation.images.&lt;cam&gt;/chunk-{ep // 1000:03d}/file-{ep % 1000:03d}.mp4
+    videos/observation.depth.&lt;cam&gt;/chunk-.../file-....mp4
+</pre></div>
+</div>
+<p>One video file per episode and camera. RGB is encoded with the <code class="docutils literal notranslate"><span class="pre">rgb_codec</span></code> constructor argument.
+Its default, <code class="docutils literal notranslate"><span class="pre">libsvtav1</span></code>, is what datagen uses. Eval passes <code class="docutils literal notranslate"><span class="pre">libx264</span></code> (<code class="docutils literal notranslate"><span class="pre">--video_codec</span></code>), because
+an eval run keeps hundreds of streams open at once and x264 needs far less native memory per
+stream: measured 5–14 MiB, against 27–57 MiB for SVT-AV1.
+Depth is lossless 12-bit millimetres (<code class="docutils literal notranslate"><span class="pre">gray12le</span></code> HEVC, GOP 2, so a training reader decodes at
+most one extra frame per random access). The render pipeline’s <code class="docutils literal notranslate"><span class="pre">rg8_55_224</span></code> depth is a
+separate, lossy stream: 224×224, clipped at 1,023 mm, 5+5-bit RG packing. The recorder can add
+it alongside the main depth with the <code class="docutils literal notranslate"><span class="pre">extra_depth</span></code> argument, but eval does not set that. Eval
+writes under <code class="docutils literal notranslate"><span class="pre">&lt;output_dir&gt;/lerobot_dataset/</span></code> and records,
+per episode, <code class="docutils literal notranslate"><span class="pre">output_lerobot_dataset_dir</span></code> / <code class="docutils literal notranslate"><span class="pre">output_lerobot_episode_index</span></code> in
+<code class="docutils literal notranslate"><span class="pre">eval_episodes.json</span></code>.</p>
+</section>
+<section id="schema">
+<h2>Schema<a class="headerlink" href="#schema" title="Link to this heading">#</a></h2>
+<p>The datagen schema: robot state (<code class="docutils literal notranslate"><span class="pre">observation.state.*</span></code>: joints, gripper, EE pose, wrench, gains,
+torques), actions (<code class="docutils literal notranslate"><span class="pre">action.joint_target</span></code>, <code class="docutils literal notranslate"><span class="pre">action.relative_joint_target</span></code>, <code class="docutils literal notranslate"><span class="pre">action.ee_target</span></code> =
+FK of the joint target, <code class="docutils literal notranslate"><span class="pre">action.relative_ee_target</span></code>, <code class="docutils literal notranslate"><span class="pre">action.gripper_position</span></code> binarised,
+<code class="docutils literal notranslate"><span class="pre">action.gripper_raw</span></code>, <code class="docutils literal notranslate"><span class="pre">action.pd_mode</span></code>, <code class="docutils literal notranslate"><span class="pre">action</span></code>), poses of every object
+(<code class="docutils literal notranslate"><span class="pre">observation.state.object_pose.*</span></code>), robot link (<code class="docutils literal notranslate"><span class="pre">robot.poses.*</span></code>) and camera
+(<code class="docutils literal notranslate"><span class="pre">observation.camera_pose.*</span></code>, <code class="docutils literal notranslate"><span class="pre">observation.camera_intrinsics.*</span></code>; recorded cameras only), scene
+profile (<code class="docutils literal notranslate"><span class="pre">observation.state.cube_scale</span></code>, <code class="docutils literal notranslate"><span class="pre">.table_height_delta</span></code>, <code class="docutils literal notranslate"><span class="pre">.table_friction</span></code>,
+<code class="docutils literal notranslate"><span class="pre">.friction_properties</span></code>, <code class="docutils literal notranslate"><span class="pre">.profile_id</span></code>), symbolic actions/state, <code class="docutils literal notranslate"><span class="pre">pddl_goal</span></code>, <code class="docutils literal notranslate"><span class="pre">task</span></code>, <code class="docutils literal notranslate"><span class="pre">glyph_map</span></code>,
+<code class="docutils literal notranslate"><span class="pre">block_variable_map</span></code>, <code class="docutils literal notranslate"><span class="pre">source_problem</span></code>, <code class="docutils literal notranslate"><span class="pre">instance_id</span></code>, <code class="docutils literal notranslate"><span class="pre">is_episode_successful</span></code>, <code class="docutils literal notranslate"><span class="pre">error</span></code>.</p>
+<p>Optional columns (constructor flags, off for datagen, on for eval):</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <thead>
-<tr class="row-odd"><th class="head"><p>Field</p></th>
-<th class="head"><p>Shape</p></th>
-<th class="head"><p>Dtype</p></th>
-<th class="head"><p>Description</p></th>
+<tr class="row-odd"><th class="head"><p>Flag</p></th>
+<th class="head"><p>Columns</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">is_first</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>bool</p></td>
-<td><p>True for the first frame of the episode.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">action_dim</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">action.policy</span></code>, the raw policy action (staged with <code class="docutils literal notranslate"><span class="pre">set_pending_actions_batched</span></code>)</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">is_last</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>bool</p></td>
-<td><p>True for the last frame of the episode.</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">record_hl_model</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">action.hl_model_output</span></code>, <code class="docutils literal notranslate"><span class="pre">action.hl_prev_action</span></code>, <code class="docutils literal notranslate"><span class="pre">action.hl_input_prompt</span></code>, <code class="docutils literal notranslate"><span class="pre">action.hl_done</span></code> (<code class="docutils literal notranslate"><span class="pre">set_hl_model_outputs_batched</span></code>)</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">is_episode_successful</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>bool</p></td>
-<td><p>Whether the episode achieved the PDDL goal (set on last frame).</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pddl_goal</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>The PDDL goal expression for this episode.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">task_index</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>int64</p></td>
-<td><p>Index into <code class="docutils literal notranslate"><span class="pre">meta/tasks.parquet</span></code>, which holds the task description text (<code class="docutils literal notranslate"><span class="pre">&quot;failed&quot;</span></code> for failed episodes).</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">glyph_map</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>JSON <code class="docutils literal notranslate"><span class="pre">{original_block_name:</span> <span class="pre">glyph}</span></code> for this episode. <code class="docutils literal notranslate"><span class="pre">pddl_goal</span></code> and the task text use the swapped glyphs, while the pose columns keep the original names; this map reconciles the two. Empty when no glyphs were swapped.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">block_variable_map</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>JSON <code class="docutils literal notranslate"><span class="pre">{rewritten_name:</span> <span class="pre">provenance}</span></code> covering both glyph blocks and colour cuboids, keyed by the rewritten name used in <code class="docutils literal notranslate"><span class="pre">pddl_goal</span></code> and the task text. Empty when nothing was rewritten.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">scene_id</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>Identifier for the scene configuration (table/object layout).</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot_id</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>Identifier for the robot configuration used.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">source_problem</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>Name of the PDDL problem directory this episode originates from.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">instance_id</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>int64</p></td>
-<td><p>Index of the problem instance within the generated task.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">error</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>Error description if the episode failed (empty on success).</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">query_physx_properties</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">observation.state.object_mass</span></code>, <code class="docutils literal notranslate"><span class="pre">table_mass</span></code>; friction columns from the live PhysX materials</p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<p><code class="docutils literal notranslate"><span class="pre">set_pending_pd_modes_batched</span></code> overrides the stiffness-derived <code class="docutils literal notranslate"><span class="pre">action.pd_mode</span></code> for a step.
+Eval computes <code class="docutils literal notranslate"><span class="pre">action.ee_target</span></code> with
+<a class="reference external" href="https://github.com/allenai/toyblocks/blob/main/src/toyblocks/vecgen/recording/articulation_fk.py"><code class="docutils literal notranslate"><span class="pre">ArticulationEEFK</span></code></a> (the sim robot’s own
+kinematics, checked against the observed EE pose); datagen passes its cuRobo FK.</p>
 </section>
-<section id="robot-state-observations">
-<h2>Robot State Observations<a class="headerlink" href="#robot-state-observations" title="Link to this heading">#</a></h2>
-<p>All state observations are in the <strong>robot base frame</strong>.</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<thead>
-<tr class="row-odd"><th class="head"><p>Field</p></th>
-<th class="head"><p>Shape</p></th>
-<th class="head"><p>Dtype</p></th>
-<th class="head"><p>Axes</p></th>
-<th class="head"><p>Description</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state</span></code></p></td>
-<td><p>(8,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_6,</span> <span class="pre">gripper]</span></code></p></td>
-<td><p>Compact state: 7 joint positions (rad) + gripper position.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.joint_position</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_6]</span></code></p></td>
-<td><p>Joint positions in radians.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.joint_velocity</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_6]</span></code></p></td>
-<td><p>Joint velocities in rad/s.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.joint_acceleration</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_6]</span></code></p></td>
-<td><p>Joint accelerations in rad/s².</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.joint_effort</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_6]</span></code></p></td>
-<td><p>Applied joint torques in Nm.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.gripper_position</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[gripper]</span></code></p></td>
-<td><p>Gripper joint position (raw value from 8th joint).</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.ee_position</span></code></p></td>
-<td><p>(6,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[x,</span> <span class="pre">y,</span> <span class="pre">z,</span> <span class="pre">roll,</span> <span class="pre">pitch,</span> <span class="pre">yaw]</span></code></p></td>
-<td><p>End-effector pose: position (m) + Euler angles (rad), in robot base frame.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.wrench</span></code></p></td>
-<td><p>(6,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[fx,</span> <span class="pre">fy,</span> <span class="pre">fz,</span> <span class="pre">tx,</span> <span class="pre">ty,</span> <span class="pre">tz]</span></code></p></td>
-<td><p>Wrist wrench: forces (N) and torques (Nm) at the wrist link.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.current_stiffness</span></code></p></td>
-<td><p>(13,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_12]</span></code></p></td>
-<td><p>Active PD stiffness gains for all joints (arm + gripper).</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.current_damping</span></code></p></td>
-<td><p>(13,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_12]</span></code></p></td>
-<td><p>Active PD damping gains for all joints.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.current_effort_limit</span></code></p></td>
-<td><p>(13,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_12]</span></code></p></td>
-<td><p>Current effort (torque) limits per joint in Nm.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.current_velocity_limit</span></code></p></td>
-<td><p>(13,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_12]</span></code></p></td>
-<td><p>Current velocity limits per joint in rad/s.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.current_torque</span></code></p></td>
-<td><p>(13,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_12]</span></code></p></td>
-<td><p>Applied torques for all joints (arm + gripper).</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.high_level_state</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>—</p></td>
-<td><p>The symbolic (PDDL) state the current high-level action starts from, one ground fact per line, e.g. <code class="docutils literal notranslate"><span class="pre">(on</span> <span class="pre">block_k</span> <span class="pre">block_z)</span></code>.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-</section>
-<section id="robot-link-poses">
-<h2>Robot Link Poses<a class="headerlink" href="#robot-link-poses" title="Link to this heading">#</a></h2>
-<div class="pst-scrollable-table-container"><table class="table">
-<thead>
-<tr class="row-odd"><th class="head"><p>Field</p></th>
-<th class="head"><p>Shape</p></th>
-<th class="head"><p>Dtype</p></th>
-<th class="head"><p>Axes</p></th>
-<th class="head"><p>Reference Frame</p></th>
-<th class="head"><p>Description</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.poses.&lt;link&gt;</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[x,</span> <span class="pre">y,</span> <span class="pre">z,</span> <span class="pre">qw,</span> <span class="pre">qx,</span> <span class="pre">qy,</span> <span class="pre">qz]</span></code></p></td>
-<td><p>Robot base frame</p></td>
-<td><p>Pose of each robot body, one field per link. <code class="docutils literal notranslate"><span class="pre">meta/recording_config.json</span></code> records the frame as <code class="docutils literal notranslate"><span class="pre">robot_link_pose_frame:</span> <span class="pre">robot_base</span></code>.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-</section>
-<section id="scene-property-observations">
-<h2>Scene Property Observations<a class="headerlink" href="#scene-property-observations" title="Link to this heading">#</a></h2>
-<div class="pst-scrollable-table-container"><table class="table">
-<thead>
-<tr class="row-odd"><th class="head"><p>Field</p></th>
-<th class="head"><p>Shape</p></th>
-<th class="head"><p>Dtype</p></th>
-<th class="head"><p>Axes</p></th>
-<th class="head"><p>Description</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.friction_properties</span></code></p></td>
-<td><p>(3,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[static_friction,</span> <span class="pre">dynamic_friction,</span> <span class="pre">restitution]</span></code></p></td>
-<td><p>Physics material properties of the manipulated object.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.scale_properties</span></code></p></td>
-<td><p>(3,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[sx,</span> <span class="pre">sy,</span> <span class="pre">sz]</span></code></p></td>
-<td><p>Scale factors applied to the manipulated object.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.cube_scale</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>float32</p></td>
-<td><p>—</p></td>
-<td><p>Uniform scale factor of the cube (if applicable).</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.table_height_delta</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>float32</p></td>
-<td><p>—</p></td>
-<td><p>Delta from default table height in metres.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.table_friction</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>float32</p></td>
-<td><p>—</p></td>
-<td><p>Friction coefficient of the table surface.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.profile_id</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>int64</p></td>
-<td><p>—</p></td>
-<td><p>Scene-profile slot the env was spawned in (see <a class="reference internal" href="env_generation.html"><span class="std std-doc">env generation</span></a>).</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-</section>
-<section id="object-pose-observations">
-<h2>Object Pose Observations<a class="headerlink" href="#object-pose-observations" title="Link to this heading">#</a></h2>
-<div class="pst-scrollable-table-container"><table class="table">
-<thead>
-<tr class="row-odd"><th class="head"><p>Field</p></th>
-<th class="head"><p>Shape</p></th>
-<th class="head"><p>Dtype</p></th>
-<th class="head"><p>Axes</p></th>
-<th class="head"><p>Reference Frame</p></th>
-<th class="head"><p>Description</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.object_pose.&lt;name&gt;</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[x,</span> <span class="pre">y,</span> <span class="pre">z,</span> <span class="pre">qw,</span> <span class="pre">qx,</span> <span class="pre">qy,</span> <span class="pre">qz]</span></code></p></td>
-<td><p>Robot base frame</p></td>
-<td><p>6-DoF pose (position in m, quaternion) of each tracked object, transformed to the robot base frame. One field per object in the scene (e.g. <code class="docutils literal notranslate"><span class="pre">block_r</span></code>, <code class="docutils literal notranslate"><span class="pre">block_red1</span></code>).</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-</section>
-<section id="contact-force-observations">
-<h2>Contact Force Observations<a class="headerlink" href="#contact-force-observations" title="Link to this heading">#</a></h2>
-<div class="pst-scrollable-table-container"><table class="table">
-<thead>
-<tr class="row-odd"><th class="head"><p>Field</p></th>
-<th class="head"><p>Shape</p></th>
-<th class="head"><p>Dtype</p></th>
-<th class="head"><p>Axes</p></th>
-<th class="head"><p>Reference Frame</p></th>
-<th class="head"><p>Description</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.state.contact_force.&lt;sensor&gt;</span></code></p></td>
-<td><p>(3,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[fx,</span> <span class="pre">fy,</span> <span class="pre">fz]</span></code></p></td>
-<td><p>Robot base frame</p></td>
-<td><p>Net contact force vector (N) from the named contact sensor, rotated into the robot base frame. Present only when the scene defines contact sensors; the shipped datagen scenes define none.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-</section>
-<section id="camera-observations">
-<h2>Camera Observations<a class="headerlink" href="#camera-observations" title="Link to this heading">#</a></h2>
-<p><a class="reference internal" href="execution.html#what-a-recorded-episode-contains"><span class="std std-ref">Execution records no cameras by default</span></a>, so none of these columns exist in an executed dataset unless it was run with <code class="docutils literal notranslate"><span class="pre">--record-videos</span></code>. They normally come from <a class="reference internal" href="render.html"><span class="std std-doc">rendering</span></a>.</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<thead>
-<tr class="row-odd"><th class="head"><p>Field</p></th>
-<th class="head"><p>Shape</p></th>
-<th class="head"><p>Dtype</p></th>
-<th class="head"><p>Description</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.images.&lt;cam&gt;</span></code></p></td>
-<td><p>(H, W, 3)</p></td>
-<td><p>video (uint8 RGB)</p></td>
-<td><p>RGB image from the named camera, encoded as AV1 video at dataset fps. The resolution comes from the scene’s camera config: 360×640 (H×W) for the shipped scenes’ cameras. Camera names carry a <code class="docutils literal notranslate"><span class="pre">camera:</span></code> prefix, e.g. <code class="docutils literal notranslate"><span class="pre">observation.images.camera:front_camera</span></code>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.depth.&lt;cam&gt;</span></code></p></td>
-<td><p>(H, W, 1) or (H, W, 3)</p></td>
-<td><p>video (uint16)</p></td>
-<td><p>Depth map in millimetres (0–4095), divide by 1000 for metres. Stored as 12-bit <code class="docutils literal notranslate"><span class="pre">gray12le</span></code> (1 channel, the default) or as <code class="docutils literal notranslate"><span class="pre">rg8</span></code> (the same value packed into 3-channel 8-bit RGB: R = low byte, G = high byte). Read <code class="docutils literal notranslate"><span class="pre">video.depth_encoding</span></code> (<code class="docutils literal notranslate"><span class="pre">gray12le_mm</span></code> or <code class="docutils literal notranslate"><span class="pre">rg8_mm</span></code>) in the feature’s <code class="docutils literal notranslate"><span class="pre">info</span></code> in <code class="docutils literal notranslate"><span class="pre">meta/info.json</span></code> before decoding. Source is Isaac Lab <code class="docutils literal notranslate"><span class="pre">distance_to_image_plane</span></code>.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.images.&lt;cam&gt;_&lt;variant&gt;</span></code></p></td>
-<td><p>(224, 224, 3)</p></td>
-<td><p>video (uint8 RGB)</p></td>
-<td><p>Optional RGB sidecar from <code class="docutils literal notranslate"><span class="pre">--extra_rgb</span></code>, e.g. <code class="docutils literal notranslate"><span class="pre">_224</span></code>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.depth.&lt;cam&gt;_&lt;variant&gt;</span></code></p></td>
-<td><p>varies</p></td>
-<td><p>video</p></td>
-<td><p>Optional depth sidecar from <code class="docutils literal notranslate"><span class="pre">--extra_depth</span></code>, e.g. <code class="docutils literal notranslate"><span class="pre">_g12_224</span></code>, <code class="docutils literal notranslate"><span class="pre">_rg8_224</span></code> or <code class="docutils literal notranslate"><span class="pre">_rg8_55_224</span></code>. Has its own resolution, channel count and <code class="docutils literal notranslate"><span class="pre">video.depth_max_mm</span></code>; read them from <code class="docutils literal notranslate"><span class="pre">meta/info.json</span></code>. <code class="docutils literal notranslate"><span class="pre">rg8_55_224</span></code>, the pipeline default, packs depth as <code class="docutils literal notranslate"><span class="pre">(R</span> <span class="pre">&lt;&lt;</span> <span class="pre">5)</span> <span class="pre">|</span> <span class="pre">G</span></code> and saturates at 1023 mm, unlike <code class="docutils literal notranslate"><span class="pre">rg8</span></code>’s <code class="docutils literal notranslate"><span class="pre">R</span> <span class="pre">+</span> <span class="pre">(G</span> <span class="pre">&lt;&lt;</span> <span class="pre">8)</span></code>, yet both record <code class="docutils literal notranslate"><span class="pre">video.depth_encoding:</span> <span class="pre">rg8_mm</span></code>; tell them apart by the key suffix or by <code class="docutils literal notranslate"><span class="pre">video.depth_max_mm</span></code> (1023 vs 4095).</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.camera_pose.&lt;cam&gt;</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p>Camera extrinsic pose <code class="docutils literal notranslate"><span class="pre">[x,</span> <span class="pre">y,</span> <span class="pre">z,</span> <span class="pre">qw,</span> <span class="pre">qx,</span> <span class="pre">qy,</span> <span class="pre">qz]</span></code> in the robot base frame. Constant per episode for a scene-mounted camera; per frame for one mounted on a robot link, such as the gripper camera, which moves with the arm.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.camera_intrinsics.&lt;cam&gt;</span></code></p></td>
-<td><p>(9,)</p></td>
-<td><p>float32</p></td>
-<td><p>Flattened 3×3 camera intrinsic matrix <code class="docutils literal notranslate"><span class="pre">[fx,</span> <span class="pre">s,</span> <span class="pre">cx,</span> <span class="pre">0,</span> <span class="pre">fy,</span> <span class="pre">cy,</span> <span class="pre">0,</span> <span class="pre">0,</span> <span class="pre">1]</span></code> (row-major).</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>Tactile cameras (if present) follow the same <code class="docutils literal notranslate"><span class="pre">observation.images.&lt;cam&gt;</span></code> convention but may have different resolution.</p>
-</section>
-<section id="actions">
-<h2>Actions<a class="headerlink" href="#actions" title="Link to this heading">#</a></h2>
-<p>All action fields represent <strong>per-timestep commands</strong> sent to or derived from the controller.</p>
-<p>Row <em>t</em> holds the observation of state <em>t</em> together with the action that drives state <em>t</em> to state <em>t+1</em>. The last row of an episode is the terminal state: its action columns are zero and <code class="docutils literal notranslate"><span class="pre">action.is_valid</span></code> is <code class="docutils literal notranslate"><span class="pre">False</span></code>. Train on <code class="docutils literal notranslate"><span class="pre">action.is_valid</span></code> rather than testing for zeros, since an all-zero <code class="docutils literal notranslate"><span class="pre">action.joint_target</span></code> is itself a reachable pose.</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<thead>
-<tr class="row-odd"><th class="head"><p>Field</p></th>
-<th class="head"><p>Shape</p></th>
-<th class="head"><p>Dtype</p></th>
-<th class="head"><p>Axes</p></th>
-<th class="head"><p>Description</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">action</span></code></p></td>
-<td><p>(9,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_6,</span> <span class="pre">gripper,</span> <span class="pre">hard_config]</span></code></p></td>
-<td><p>Primary action vector: <code class="docutils literal notranslate"><span class="pre">action.relative_joint_target</span></code> (7, rad) + <code class="docutils literal notranslate"><span class="pre">action.gripper_position</span></code> + <code class="docutils literal notranslate"><span class="pre">action.pd_mode</span></code> (labelled <code class="docutils literal notranslate"><span class="pre">hard_config</span></code>). This is the field typically consumed by policies.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">action.is_valid</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>bool</p></td>
-<td><p>—</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code> only on the terminal row, whose action columns are zero.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">action.joint_position</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_6]</span></code></p></td>
-<td><p>Delta joint position: <code class="docutils literal notranslate"><span class="pre">current_pos</span> <span class="pre">-</span> <span class="pre">previous_pos</span></code> (rad).</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">action.joint_target</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_6]</span></code></p></td>
-<td><p>Absolute joint position target commanded by the controller (rad).</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">action.relative_joint_target</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[joint_0..joint_6]</span></code></p></td>
-<td><p>Joint target relative to previous joint position: <code class="docutils literal notranslate"><span class="pre">target</span> <span class="pre">-</span> <span class="pre">previous_pos</span></code> (rad).</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">action.ee_target</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[x,</span> <span class="pre">y,</span> <span class="pre">z,</span> <span class="pre">qw,</span> <span class="pre">qx,</span> <span class="pre">qy,</span> <span class="pre">qz]</span></code></p></td>
-<td><p>End-effector pose of the commanded joint target (forward kinematics of <code class="docutils literal notranslate"><span class="pre">action.joint_target</span></code>), in robot base frame.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">action.relative_ee_target</span></code></p></td>
-<td><p>(7,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[x,</span> <span class="pre">y,</span> <span class="pre">z,</span> <span class="pre">qw,</span> <span class="pre">qx,</span> <span class="pre">qy,</span> <span class="pre">qz]</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">action.ee_target</span></code> relative to the previous end-effector pose: position difference (m) + rotation-difference quaternion.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">action.gripper_position</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[gripper]</span></code></p></td>
-<td><p>Binarized gripper command: 1.0 = open, 0.0 = closed (threshold at 0.3 by default).</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">action.gripper_raw</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[gripper_raw]</span></code></p></td>
-<td><p>Raw continuous gripper target value before binarization.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">action.ee_position</span></code></p></td>
-<td><p>(6,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[x,</span> <span class="pre">y,</span> <span class="pre">z,</span> <span class="pre">roll,</span> <span class="pre">pitch,</span> <span class="pre">yaw]</span></code></p></td>
-<td><p>Delta end-effector pose: position change (m) + Euler angle change (rad), computed from consecutive EE poses in robot base frame.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">action.pd_mode</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>float32</p></td>
-<td><p>—</p></td>
-<td><p>PD controller mode, from the stiffness profile closest to the current joint-0 stiffness: 0.0 for <code class="docutils literal notranslate"><span class="pre">soft</span></code> / <code class="docutils literal notranslate"><span class="pre">softer</span></code>, 1.0 for <code class="docutils literal notranslate"><span class="pre">stiff</span></code> / <code class="docutils literal notranslate"><span class="pre">medium</span></code> / <code class="docutils literal notranslate"><span class="pre">flip</span></code> (see <code class="docutils literal notranslate"><span class="pre">src/toyblocks/utils/stiffness_profiles.py</span></code>).</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">action.high_level_action</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>—</p></td>
-<td><p>Name of the current high-level (PDDL) action (e.g. <code class="docutils literal notranslate"><span class="pre">pick</span></code>, <code class="docutils literal notranslate"><span class="pre">place</span></code>, <code class="docutils literal notranslate"><span class="pre">reorient</span></code>).</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">action.high_level_args</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>—</p></td>
-<td><p>JSON list of the current high-level action’s arguments, e.g. <code class="docutils literal notranslate"><span class="pre">[&quot;robot&quot;,</span> <span class="pre">&quot;block_w&quot;,</span> <span class="pre">&quot;right_flip&quot;,</span> <span class="pre">&quot;o7&quot;,</span> <span class="pre">&quot;o19&quot;,</span> <span class="pre">&quot;workspace_table&quot;]</span></code>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">action.low_level_action</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>—</p></td>
-<td><p>Name of the current low-level skill executor.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">action.low_level_args</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>—</p></td>
-<td><p>JSON-encoded arguments of the current low-level executor.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-</section>
-<section id="annotation-columns">
-<h2>Annotation Columns<a class="headerlink" href="#annotation-columns" title="Link to this heading">#</a></h2>
-<p><a class="reference internal" href="annotate.html"><span class="std std-doc">Annotation</span></a> adds these columns to a merged dataset, in place. They are not written during execution.</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<thead>
-<tr class="row-odd"><th class="head"><p>Field</p></th>
-<th class="head"><p>Shape</p></th>
-<th class="head"><p>Dtype</p></th>
-<th class="head"><p>Description</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">goal.action</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>The current action as text, e.g. <code class="docutils literal notranslate"><span class="pre">pick</span></code>, <code class="docutils literal notranslate"><span class="pre">place</span></code>, <code class="docutils literal notranslate"><span class="pre">flip</span> <span class="pre">right</span></code>, <code class="docutils literal notranslate"><span class="pre">rotate</span> <span class="pre">cw</span></code>, <code class="docutils literal notranslate"><span class="pre">push</span> <span class="pre">left</span></code>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">goal.action_secondary</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>A secondary action string for the same frame.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">goal.position</span></code></p></td>
-<td><p>(2,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">(u,</span> <span class="pre">v)</span></code> pixel coordinates of the current action’s target object in the front camera. NaN when the frame has no target.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">goal.position_target</span></code></p></td>
-<td><p>(2,)</p></td>
-<td><p>float32</p></td>
-<td><p>For push/align actions only: pixels of the block being pushed against. NaN otherwise.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">goal.position_gripper</span></code></p></td>
-<td><p>(2,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">goal.position</span></code> in the gripper-camera image. NaN when the target is outside that image or the dataset has no gripper-camera columns.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">goal.position_target_gripper</span></code></p></td>
-<td><p>(2,)</p></td>
-<td><p>float32</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">goal.position_target</span></code> in the gripper-camera image.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">goal.hl_prompt</span></code></p></td>
-<td><p>(1,)</p></td>
-<td><p>string</p></td>
-<td><p>Only with <code class="docutils literal notranslate"><span class="pre">--hl-prompt</span></code>: the given prompt, on every row.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-</section>
-<section id="other-recording-paths">
-<h2>Other Recording Paths<a class="headerlink" href="#other-recording-paths" title="Link to this heading">#</a></h2>
-<p>Datasets recorded outside vecgen, by evaluation or the <code class="docutils literal notranslate"><span class="pre">RecordEpisode</span></code> wrapper (<code class="docutils literal notranslate"><span class="pre">src/toyblocks/wrappers/record_episode.py</span></code>), can carry extra columns:</p>
+<section id="throughput-and-memory">
+<h2>Throughput and memory<a class="headerlink" href="#throughput-and-memory" title="Link to this heading">#</a></h2>
+<p>What recording costs the simulation thread is one batched snapshot per record call: robot state
+copied to the host in one transfer, camera images converted to their recorded dtypes and copied
+<em>on the GPU</em>. Everything else runs elsewhere:</p>
 <ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">action.policy</span></code>: the raw policy action, sized to the env’s action space.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">action.hl_input_prompt</span></code>, <code class="docutils literal notranslate"><span class="pre">action.hl_model_output</span></code>, <code class="docutils literal notranslate"><span class="pre">action.hl_prev_action</span></code> (strings) and <code class="docutils literal notranslate"><span class="pre">action.hl_done</span></code> (bool), when a high-level model chooses the actions.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">observation.state.object_mass</span></code> and <code class="docutils literal notranslate"><span class="pre">observation.state.table_mass</span></code>: live PhysX masses, NaN when the query fails.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">observation.images.&lt;cam&gt;_hl_overlay</span></code>: the camera stream with the high-level prediction drawn on it.</p></li>
+<li><p><strong>Frame builder thread.</strong> Copies the camera snapshot to the host on a side CUDA stream (it
+waits only for the snapshot, never for later simulation work), builds the rows and hands them
+to the writers.</p></li>
+<li><p><strong>Shared-memory frames.</strong> Camera images go to their writer through a shared-memory slot
+arena (<code class="docutils literal notranslate"><span class="pre">_shm_slots.py</span></code>); only a descriptor is queued, so the images are never pickled in the
+simulation process. Falls back to the queue when <code class="docutils literal notranslate"><span class="pre">/dev/shm</span></code> is too small.</p></li>
+<li><p><strong>Writers.</strong> <code class="docutils literal notranslate"><span class="pre">num_writers</span></code> encoder subprocesses (eval: <code class="docutils literal notranslate"><span class="pre">--num_shards</span></code>, default 8); env <code class="docutils literal notranslate"><span class="pre">i</span></code>
+goes to writer <code class="docutils literal notranslate"><span class="pre">i</span> <span class="pre">//</span> <span class="pre">ceil(N</span> <span class="pre">/</span> <span class="pre">K)</span></code>. Each stages a private dataset pair that <code class="docutils literal notranslate"><span class="pre">finalize</span></code> stitches
+into the published pair, so the layout does not depend on <code class="docutils literal notranslate"><span class="pre">K</span></code>. A writer encodes on a pool of
+<code class="docutils literal notranslate"><span class="pre">cores</span> <span class="pre">/</span> <span class="pre">K</span></code> threads, one codec thread per stream.</p></li>
+<li><p><strong>Small encoder processes.</strong> They fork from a forkserver that preloads only the encoder
+module and never re-import the caller’s script (which launches Isaac): ~0.35-0.65 GB each.</p></li>
+<li><p><strong>Bounded RAM.</strong> Frames in flight may take <code class="docutils literal notranslate"><span class="pre">TMP3_RECORDER_INFLIGHT_GB</span></code> (default
+min(4 GiB, RAM / 4)), split across the writers; with an arena, half of a writer’s share is the
+arena. Past the budget, frames are spilled to node-local disk (<code class="docutils literal notranslate"><span class="pre">TOYBLOCKS_RECORDER_SPILL_DIR</span></code>,
+else the video staging root, else <code class="docutils literal notranslate"><span class="pre">/tmp</span></code>; never network storage) and read back in order. The caller only
+waits when that disk is short of space (<code class="docutils literal notranslate"><span class="pre">TOYBLOCKS_RECORDER_SPILL_MIN_FREE_GB</span></code>, default 20).
+The spill is a burst buffer: an encoder that is slower than the simulation for good fills it.</p></li>
+<li><p><strong>Encode cost.</strong> Depth (lossless 12-bit, GOP 2) is the expensive stream; x265 runs it at
+<code class="docutils literal notranslate"><span class="pre">ultrafast</span></code>, which changes speed and memory, not the decoded values (640x360: 273 fps per
+core and &lt;1 MiB per stream vs 52 fps / 85 MiB at x265’s default). x264 RGB takes ~14 MiB per
+open stream at 640x480 against SVT-AV1’s ~57 MiB.</p></li>
 </ul>
-</section>
-<section id="usd-assets-and-provenance">
-<h2>USD Assets and Provenance<a class="headerlink" href="#usd-assets-and-provenance" title="Link to this heading">#</a></h2>
-<p><strong>USD assets are not saved in the dataset.</strong> Object meshes (e.g. letter-shaped toy blocks) and robot models are loaded at simulation time from the <code class="docutils literal notranslate"><span class="pre">assets/</span></code> directory (gitignored, distributed separately) via <code class="docutils literal notranslate"><span class="pre">OBJECT_ASSET_DIR</span></code> and <code class="docutils literal notranslate"><span class="pre">ROBOT_ASSET_DIR</span></code>. The dataset only contains rendered camera images, numeric state, and actions — not the raw 3D geometry.</p>
-<p>However, the dataset does include <strong>provenance metadata</strong> under <code class="docutils literal notranslate"><span class="pre">meta/</span></code> that records what was used to generate the data:</p>
+<p>Measured on one RTX 5090 box (32 cores, 60 GB) on Isaac Lab 2, stub policy, 2 cameras at
+640x360, 10 s episodes, 8 writers:</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <thead>
-<tr class="row-odd"><th class="head"><p>File</p></th>
-<th class="head"><p>Description</p></th>
+<tr class="row-odd"><th class="head"><p>64 envs</p></th>
+<th class="head"><p>wall</p></th>
+<th class="head"><p>lowest available RAM</p></th>
+<th class="head"><p>caller thread per record call</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">meta/recording_config.json</span></code></p></td>
-<td><p>Recording parameters: gripper binarize threshold, gripper type (<code class="docutils literal notranslate"><span class="pre">robotiq</span></code>), open/close commands, joint velocity limits, <code class="docutils literal notranslate"><span class="pre">record_videos</span></code>, and <code class="docutils literal notranslate"><span class="pre">robot_link_pose_frame</span></code>.</p></td>
+<tr class="row-even"><td><p>no recording</p></td>
+<td><p>100 s</p></td>
+<td><p>36.7 GB</p></td>
+<td><p>-</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">meta/provenance.json</span></code></p></td>
-<td><p>Git commit/remote, the <code class="docutils literal notranslate"><span class="pre">recording_provenance</span></code> dict used at creation, and SHA-256 checksums of every file copied into <code class="docutils literal notranslate"><span class="pre">meta/extra/</span></code>. In a merged dataset it is one aggregate: the git metadata of the merge, <code class="docutils literal notranslate"><span class="pre">merged_from_n_datasets</span></code>, and one <code class="docutils literal notranslate"><span class="pre">sources[]</span></code> entry per source dataset (its path, <code class="docutils literal notranslate"><span class="pre">problem_name</span></code>, <code class="docutils literal notranslate"><span class="pre">extra_dir</span></code> and files).</p></td>
+<tr class="row-odd"><td><p>previous eval recorder</p></td>
+<td><p>137 s</p></td>
+<td><p>28.3 GB</p></td>
+<td><p>-</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">meta/extra/</span></code></p></td>
-<td><p>Copies of the files that define the task, each checksummed in <code class="docutils literal notranslate"><span class="pre">provenance.json</span></code>: <code class="docutils literal notranslate"><span class="pre">domain.pddl</span></code>, and from the env package every <code class="docutils literal notranslate"><span class="pre">problems/*.pddl</span></code> (a multi-problem package contributes all of its members) plus <code class="docutils literal notranslate"><span class="pre">problems.json</span></code>, <code class="docutils literal notranslate"><span class="pre">profiles.json</span></code> and <code class="docutils literal notranslate"><span class="pre">non_sim_state_randomizations.json</span></code>. A merged dataset keeps one <code class="docutils literal notranslate"><span class="pre">domain.pddl</span></code> at <code class="docutils literal notranslate"><span class="pre">meta/extra/domain.pddl</span></code> and each source’s other copies under <code class="docutils literal notranslate"><span class="pre">meta/extra/&lt;problem&gt;/</span></code>. The directory is created only when something is copied into it.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">meta/render_params.json</span></code></p></td>
-<td><p>Rendered datasets only, before merge: how each split was rendered and every per-episode randomization value; see <a class="reference internal" href="render.html#output"><span class="std std-ref">Rendering</span></a>. Merge does not carry it into the merged <code class="docutils literal notranslate"><span class="pre">meta/</span></code>.</p></td>
+<tr class="row-even"><td><p>this recorder</p></td>
+<td><p>115 s</p></td>
+<td><p>30.6 GB</p></td>
+<td><p>4 ms</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>Vecgen forwards the domain and the env package, so a dataset from <a class="reference internal" href="execution.html"><span class="std std-doc">execution</span></a> carries its own PDDL and scene tables. <code class="docutils literal notranslate"><span class="pre">provenance.json</span></code> additionally records the git commit, which pins <code class="docutils literal notranslate"><span class="pre">domain.pddl</span></code> since that file is checked in. What it does <strong>not</strong> pin is anything uncommitted: there is no dirty-checkout flag, and in a merged dataset the git block is the merge’s, not each source’s. To reproduce such a dataset’s simulation environment, you also need:</p>
-<ol class="arabic simple">
-<li><p>The ToyBlocks repository at the recorded git commit (from <code class="docutils literal notranslate"><span class="pre">meta/provenance.json</span></code>).</p></li>
-<li><p>The <code class="docutils literal notranslate"><span class="pre">assets/</span></code> directory with the matching USD meshes and robot models.</p></li>
-<li><p>The PDDL problem and the env package it was generated from. The problem is named by the <code class="docutils literal notranslate"><span class="pre">source_problem</span></code> column; the dataset does not carry copies.</p></li>
-</ol>
+<p>At finalize the recorder prints the caller-thread cost (<code class="docutils literal notranslate"><span class="pre">[recorder]</span> <span class="pre">caller</span> <span class="pre">thread:</span> <span class="pre">...</span></code>) and any
+waits on the encoder budget.</p>
+</section>
+<section id="eval-flags">
+<h2>Eval flags<a class="headerlink" href="#eval-flags" title="Link to this heading">#</a></h2>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Flag</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p></p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save_lerobot</span></code></p></td>
+<td><p>off</p></td>
+<td><p>record</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--lerobot_dataset_name</span></code></p></td>
+<td><p>run name</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">&lt;name&gt;_success</span></code> / <code class="docutils literal notranslate"><span class="pre">&lt;name&gt;_failure</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--num_shards</span></code></p></td>
+<td><p>8</p></td>
+<td><p>encoder subprocesses</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--video_codec</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">libx264</span></code></p></td>
+<td><p>RGB codec (<code class="docutils literal notranslate"><span class="pre">libx264</span></code> / <code class="docutils literal notranslate"><span class="pre">libsvtav1</span></code>)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="tests">
+<h2>Tests<a class="headerlink" href="#tests" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">tests/vecgen/test_recorder_rows.py</span></code> (row layout, auto-reset rows, captured s_0, staged extras,
+discards, writer routing and the episode index map, spilling) and
+<code class="docutils literal notranslate"><span class="pre">tests/vecgen/test_recorder_stitch.py</span></code> (stitching writer datasets) run without Isaac.</p>
 </section>
 </section>
 
@@ -961,22 +615,13 @@
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="annotate.html"
+       href="../evals/metrics.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Stage 6: Annotation</p>
+        <p class="prev-next-title">Metrics</p>
       </div>
-    </a>
-    <a class="right-next"
-       href="local.html"
-       title="next page">
-      <div class="prev-next-info">
-        <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">Running Pipeline Locally</p>
-      </div>
-      <i class="fa-solid fa-angle-right"></i>
     </a>
 </div>
                 </footer>
@@ -997,17 +642,12 @@
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#episode-metadata">Episode Metadata</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#robot-state-observations">Robot State Observations</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#robot-link-poses">Robot Link Poses</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#scene-property-observations">Scene Property Observations</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#object-pose-observations">Object Pose Observations</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#contact-force-observations">Contact Force Observations</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#camera-observations">Camera Observations</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#actions">Actions</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#annotation-columns">Annotation Columns</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#other-recording-paths">Other Recording Paths</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#usd-assets-and-provenance">USD Assets and Provenance</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#row-layout">Row layout</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#output-layout">Output layout</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#schema">Schema</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#throughput-and-memory">Throughput and memory</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#eval-flags">Eval flags</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#tests">Tests</a></li>
 </ul>
   </nav></div>
 

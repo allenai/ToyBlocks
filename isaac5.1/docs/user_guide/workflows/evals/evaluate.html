@@ -47,6 +47,13 @@
     <script src="../../../_static/copybutton.js?v=f281be69"></script>
     <script src="../../../_static/design-tabs.js?v=f930bc37"></script>
     <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/workflows/evals/evaluate';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.18.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://allenai.github.io/ToyBlocks/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'isaac5.1';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
     <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
     <link rel="index" title="Index" href="../../../genindex.html" />
     <link rel="search" title="Search" href="../../../search.html" />
@@ -98,6 +105,9 @@
   <div class="pst-async-banner-revealer d-none">
   <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
 </div>
+<aside class="bd-header-announcement" aria-label="Announcement">
+  <div class="bd-header-announcement__content">These docs are for ToyBlocks on Isaac Sim 5.1 (tag <code>isaac5.1</code>). <a href="https://allenai.github.io/ToyBlocks/docs/">Current docs (Isaac Sim 6.1)</a></div>
+</aside>
 
   
     <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
@@ -166,6 +176,26 @@
 </button>
         </div>
       
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
       
         <div class="navbar-item">
 
@@ -258,6 +288,26 @@
     
     
       <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
         
           <div class="navbar-item">
 
@@ -397,17 +447,17 @@
                   
   <section id="evaluate-py-reference">
 <h1><code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> Reference<a class="headerlink" href="#evaluate-py-reference" title="Link to this heading">#</a></h1>
-<p><a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/scripts/evaluate.py"><code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code></a>
+<p><a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/isaac5.1/scripts/evaluate.py"><code class="docutils literal notranslate"><span class="pre">scripts/evaluate.py</span></code></a>
 is the eval worker: <code class="docutils literal notranslate"><span class="pre">launch_eval.py</span></code> runs one per eval GPU, each pulling episodes from the
 episode queue. You can also run it by hand, for example to debug one worker against a
 policy server you started yourself. This page covers its action sources, how to run it
 against a server, the observation transforms, its flags and its outputs. For the full
 pipeline, see <a class="reference internal" href="../evaluations.html"><span class="std std-doc">Policy Evaluation</span></a>.</p>
 <p><code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> parses the <code class="docutils literal notranslate"><span class="pre">Args</span></code> dataclass in
-<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/eval/args.py"><code class="docutils literal notranslate"><span class="pre">src/toyblocks/eval/args.py</span></code></a>
+<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/eval/args.py"><code class="docutils literal notranslate"><span class="pre">src/toyblocks/eval/args.py</span></code></a>
 with <code class="docutils literal notranslate"><span class="pre">tyro</span></code>, and hands it to <code class="docutils literal notranslate"><span class="pre">toyblocks.eval.run_eval.evaluate</span></code>. <code class="docutils literal notranslate"><span class="pre">Args</span></code> also inherits the
 Isaac launcher options of
-<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/cli/base_args.py"><code class="docutils literal notranslate"><span class="pre">BaseArgs</span></code></a>
+<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/cli/base_args.py"><code class="docutils literal notranslate"><span class="pre">BaseArgs</span></code></a>
 (<code class="docutils literal notranslate"><span class="pre">--device</span></code> (default <code class="docutils literal notranslate"><span class="pre">cuda:0</span></code>), <code class="docutils literal notranslate"><span class="pre">--headless</span></code> (on for eval), <code class="docutils literal notranslate"><span class="pre">--enable_cameras</span></code>,
 <code class="docutils literal notranslate"><span class="pre">--kit_args</span></code>, <code class="docutils literal notranslate"><span class="pre">--rendering_mode</span></code>) and the nested env-config overrides <code class="docutils literal notranslate"><span class="pre">--env-cfg.&lt;field&gt;</span></code>
 (for example <code class="docutils literal notranslate"><span class="pre">--env-cfg.robot-id</span> <span class="pre">droid_franka</span></code>). Flags accept <code class="docutils literal notranslate"><span class="pre">-</span></code> or <code class="docutils literal notranslate"><span class="pre">_</span></code> between words,
@@ -481,7 +531,7 @@ task spawns correctly and that recording and metrics work before plugging in a p
 <p>Running the server and the eval worker in two terminals is the easiest way to debug
 either side with breakpoints.</p>
 <p><strong>1. Start a policy server</strong> (terminal 1),
-<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/serving/serve_maniflow_policy.py"><code class="docutils literal notranslate"><span class="pre">serve_maniflow_policy</span></code></a>.
+<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/serving/serve_maniflow_policy.py"><code class="docutils literal notranslate"><span class="pre">serve_maniflow_policy</span></code></a>.
 <code class="docutils literal notranslate"><span class="pre">--hl</span> <span class="pre">oracle</span></code> serves the ManiFlow LL alone (the client supplies the high-level commands);
 <code class="docutils literal notranslate"><span class="pre">--hl</span> <span class="pre">model</span></code> serves Molmo2 + ManiFlow:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">export</span><span class="w"> </span><span class="nv">H_VLA_PATH</span><span class="o">=</span><span class="nv">$PWD</span>/maniflow-tb<span class="w"> </span><span class="nv">PYTHONPATH</span><span class="o">=</span><span class="nv">$PYTHONPATH</span>:<span class="nv">$PWD</span>/maniflow-tb
@@ -567,7 +617,7 @@ them.</p>
 <section id="observation-transforms">
 <h2>Observation transforms<a class="headerlink" href="#observation-transforms" title="Link to this heading">#</a></h2>
 <p>Registered in
-<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/serving/obs_transforms/__init__.py"><code class="docutils literal notranslate"><span class="pre">src/toyblocks/serving/obs_transforms/__init__.py</span></code></a>
+<a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/serving/obs_transforms/__init__.py"><code class="docutils literal notranslate"><span class="pre">src/toyblocks/serving/obs_transforms/__init__.py</span></code></a>
 and selected with <code class="docutils literal notranslate"><span class="pre">--obs_transform</span></code> (default <code class="docutils literal notranslate"><span class="pre">none</span></code>, which sends the raw observations):</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <thead>
@@ -847,7 +897,7 @@ point (a fixed tolerance, not a flag).</p>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--save_lerobot</span></code></p></td>
 <td><p>off</p></td>
-<td><p>Record the rollouts as a LeRobot dataset (scene data and raw policy actions), with the datagen recorder; see <a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/docs/lerobot_recording.md">LeRobot recording</a>.</p></td>
+<td><p>Record the rollouts as a LeRobot dataset (scene data and raw policy actions), with the datagen recorder; see <a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/isaac5.1/docs/lerobot_recording.md">LeRobot recording</a>.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--lerobot_dataset_name</span></code></p></td>
 <td><p>run name</p></td>
@@ -913,7 +963,7 @@ output format.</p>
 <p><code class="docutils literal notranslate"><span class="pre">--tamper_output_dir</span></code> captures the terminal sim state of every unsuccessful episode as a
 vecgen env package, so new expert demonstrations can be planned from those states.
 <code class="docutils literal notranslate"><span class="pre">--tamper_capture_successes</span></code>, <code class="docutils literal notranslate"><span class="pre">--tamper_max_states</span></code> and <code class="docutils literal notranslate"><span class="pre">--tamper_source_env_path</span></code> refine
-it. See <a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/main/docs/tamper.md">TAMPER</a>.</p>
+it. See <a class="reference external" href="https://github.com/allenai/ToyBlocks/blob/isaac5.1/docs/tamper.md">TAMPER</a>.</p>
 </section>
 <section id="w-b">
 <h3>W&amp;B<a class="headerlink" href="#w-b" title="Link to this heading">#</a></h3>

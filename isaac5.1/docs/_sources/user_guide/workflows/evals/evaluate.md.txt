@@ -1,6 +1,6 @@
 # `evaluate.py` Reference
 
-[`scripts/evaluate.py`](https://github.com/allenai/ToyBlocks/blob/main/scripts/evaluate.py)
+[`scripts/evaluate.py`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/scripts/evaluate.py)
 is the eval worker: `launch_eval.py` runs one per eval GPU, each pulling episodes from the
 episode queue. You can also run it by hand, for example to debug one worker against a
 policy server you started yourself. This page covers its action sources, how to run it
@@ -8,10 +8,10 @@ against a server, the observation transforms, its flags and its outputs. For the
 pipeline, see [Policy Evaluation](../evaluations.md).
 
 `evaluate.py` parses the `Args` dataclass in
-[`src/toyblocks/eval/args.py`](https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/eval/args.py)
+[`src/toyblocks/eval/args.py`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/eval/args.py)
 with `tyro`, and hands it to `toyblocks.eval.run_eval.evaluate`. `Args` also inherits the
 Isaac launcher options of
-[`BaseArgs`](https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/cli/base_args.py)
+[`BaseArgs`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/cli/base_args.py)
 (`--device` (default `cuda:0`), `--headless` (on for eval), `--enable_cameras`,
 `--kit_args`, `--rendering_mode`) and the nested env-config overrides `--env-cfg.<field>`
 (for example `--env-cfg.robot-id droid_franka`). Flags accept `-` or `_` between words,
@@ -71,7 +71,7 @@ Running the server and the eval worker in two terminals is the easiest way to de
 either side with breakpoints.
 
 **1. Start a policy server** (terminal 1),
-[`serve_maniflow_policy`](https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/serving/serve_maniflow_policy.py).
+[`serve_maniflow_policy`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/serving/serve_maniflow_policy.py).
 `--hl oracle` serves the ManiFlow LL alone (the client supplies the high-level commands);
 `--hl model` serves Molmo2 + ManiFlow:
 
@@ -166,7 +166,7 @@ Any model can be served by implementing the small `BasePolicy` interface; see
 ## Observation transforms
 
 Registered in
-[`src/toyblocks/serving/obs_transforms/__init__.py`](https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/serving/obs_transforms/__init__.py)
+[`src/toyblocks/serving/obs_transforms/__init__.py`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/serving/obs_transforms/__init__.py)
 and selected with `--obs_transform` (default `none`, which sends the raw observations):
 
 | Name | Use for |
@@ -266,7 +266,7 @@ point (a fixed tolerance, not a flag).
 | Flag | Default | Description |
 |---|---|---|
 | `--output_dir` | `runs/<run_name>` | Where everything is written. |
-| `--save_lerobot` | off | Record the rollouts as a LeRobot dataset (scene data and raw policy actions), with the datagen recorder; see [LeRobot recording](https://github.com/allenai/ToyBlocks/blob/main/docs/lerobot_recording.md). |
+| `--save_lerobot` | off | Record the rollouts as a LeRobot dataset (scene data and raw policy actions), with the datagen recorder; see [LeRobot recording](https://github.com/allenai/ToyBlocks/blob/isaac5.1/docs/lerobot_recording.md). |
 | `--lerobot_dataset_name` | run name | Name of that dataset. |
 | `--num_shards` | `8` | Parallel LeRobot writer processes, stitched into one `<name>_success` / `<name>_failure` pair at the end. |
 | `--video_codec` | `libx264` | LeRobot RGB codec: `libx264` or `libsvtav1`. |
@@ -295,7 +295,7 @@ output format.
 `--tamper_output_dir` captures the terminal sim state of every unsuccessful episode as a
 vecgen env package, so new expert demonstrations can be planned from those states.
 `--tamper_capture_successes`, `--tamper_max_states` and `--tamper_source_env_path` refine
-it. See [TAMPER](https://github.com/allenai/ToyBlocks/blob/main/docs/tamper.md).
+it. See [TAMPER](https://github.com/allenai/ToyBlocks/blob/isaac5.1/docs/tamper.md).
 
 ### W&B
 

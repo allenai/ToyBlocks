@@ -4,7 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ToyBlocks Agentic Framework</title>
-<meta name="description" content="agentic_robotics: frontier models control the ToyBlocks robot through MCP skill tools.">
+<meta name="description" content="Frontier models control the ToyBlocks robot through MCP skill tools, so their planning, search and skill learning can be measured in simulation.">
+<link rel="canonical" href="https://allenai.github.io/ToyBlocks/agentic.html">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ToyBlocks">
+<meta property="og:title" content="ToyBlocks agentic framework">
+<meta property="og:description" content="Frontier models control the ToyBlocks robot through MCP skill tools, so their planning, search and skill learning can be measured in simulation.">
+<meta property="og:url" content="https://allenai.github.io/ToyBlocks/agentic.html">
+<meta property="og:image" content="https://allenai.github.io/ToyBlocks/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The ToyBlocks logo over a grid of simulated tabletop scenes with lettered blocks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ToyBlocks agentic framework">
+<meta name="twitter:description" content="Frontier models control the ToyBlocks robot through MCP skill tools, so their planning, search and skill learning can be measured in simulation.">
+<meta name="twitter:image" content="https://allenai.github.io/ToyBlocks/media/og.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -12,7 +29,7 @@
 </head>
 <body>
 <nav class="nav"><div class="col">
-  <a class="home" href="index.html"><img src="assets/toyblocks-logo.svg" alt="ToyBlocks" width="1313" height="329"></a>
+  <a class="home" href="index.html"><img src="assets/toyblocks-logo.svg" alt="ToyBlocks" width="2194" height="528"></a>
   <div class="links"><a href="index.html">Overview</a><a href="datagen.html">Data generation</a><a href="evals.html">Training and evaluation</a><a href="sim2real.html">Sim-to-real Toolkit</a><a href="agentic.html">Agentic Framework</a><a href="experiments.html">Experiments</a></div>
   <div class="ext"><a href="https://allenai.github.io/ToyBlocks/docs/">Docs</a><a href="https://github.com/allenai/ToyBlocks">GitHub</a><a class="ai2" href="https://allenai.org"><img src="assets/ai2-logo.svg" alt="Ai2" width="665" height="211"></a></div>
 </div></nav>
@@ -28,28 +45,35 @@
     <figure><video data-src="media/ag_spell.mp4" poster="media/ag_spell.jpg" muted loop playsinline></video><figcaption>A search-and-spell task, 3× speed.</figcaption></figure>
     <figure><video data-src="media/ag_stack.mp4" poster="media/ag_stack.jpg" muted loop playsinline></video><figcaption>Building a stack, 3× speed.</figcaption></figure>
   </div>
-  <a class="results-link" href="experiments.html#agents"><b>Results</b><span>What frontier models managed through these tools: classical planning, search and spell, and learning their own skill descriptions.</span><em>Agent results →</em></a>
+  <a class="results-link" href="experiments.html#agents"><b>Results</b><span>What a frontier model managed through these tools: classical planning, search and spell, and learning a model of its own skills.</span><em>Agent results →</em></a>
 </div></section>
 
 <section id="tools"><div class="col">
   <h2>Skills as tools</h2>
   <p>The model works by pointing: most tools take a pixel in the camera image, and the skill acts on the block there. A small, robot-agnostic MCP host and an OpenAI-compatible model client (OpenRouter by default) run the loop, and ToyBlocks is connected through an adapter. The tools are:</p>
   <p><code>Get Image Observation</code>, <code>Get Zoomed-In Image Observation</code>, <code>Pick Up Block</code>, <code>Stack on Block</code>, <code>Place on Table</code>, <code>Rotate Block</code>, <code>Flip Block</code>, <code>Return Arm to Home</code>, <code>Open Gripper</code>, <code>Close Gripper</code>.</p>
-  <p>Every run saves its video, the full transcript, the config, and a summary that scores the final scene against the task's PDDL goal and records the tool calls and model cost.</p>
-  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/agentic_robotics.html">agentic robotics guide</a> · Code: <a href="https://github.com/allenai/agentic_robotics">allenai/agentic_robotics</a></p>
+  <p>Agent tasks are the same PDDL problems the data generator uses, so every ToyBlocks task generator also makes tasks for agents. The agent has a budget of tool calls and gets no success signal. Compared with giving a model direct access to a robot, this setup makes failures easy to diagnose: every run saves its video, the full transcript, the config, and a summary that scores the final scene against the task's PDDL goal and records the tool calls and model cost.</p>
+  <p class="docs">Code and guide: <a href="https://github.com/allenai/agentic_robotics">allenai/agentic_robotics</a></p>
 </div></section>
 
 <section id="backends"><div class="col">
   <h2>Backends</h2>
   <p>The tools can be backed by two kinds of skills:</p>
   <ul>
-    <li><b>Oracle</b> (the default) uses the scripted vecgen skills, the same ones that record our training data, planned with cuRobo on the simulator's ground-truth state. With these, failures come from the model's reasoning rather than from the skills. Needs the <code>vecgen</code> extra.</li>
-    <li><b>ManiFlow</b> sends each skill to a trained ManiFlow policy through its policy server, so the model also has to deal with a learned controller's mistakes. Needs the <code>maniflow</code> extra and a checkpoint. <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/agentic_robotics.html#maniflow-skills">ManiFlow skills</a></li>
+    <li><b>Oracle</b> (the default) uses the data-generation skills, the same ones that record our training data, planned with cuRobo on the simulator's ground-truth state. With these, most failures come from the model's reasoning rather than from the skills. Needs the <code>vecgen</code> extra.</li>
+    <li><b>ManiFlow</b> sends each skill to a trained ManiFlow policy through its policy server, so the model also has to deal with a learned controller's mistakes. Needs the <code>maniflow</code> extra and a checkpoint.</li>
   </ul>
+  <p>The oracle skills are code, so their failures can be designed too: in our skill-learning study they get hidden preconditions and random failures at known rates. Search and spell uses the ManiFlow backend.</p>
+  <p class="docs">Code and guide: <a href="https://github.com/allenai/agentic_robotics">allenai/agentic_robotics</a></p>
 </div></section>
 
 <section id="ui"><div class="col">
   <h2>Web UI</h2>
+  <p>An interactive page shows the scene live next to the agent's transcript: its reasoning, its tool calls with their pixel arguments, the images they return, and the remaining budget. You can pause, stop or reset the episode, or send the agent a message that it reads before its next turn.</p>
+  <figure>
+    <img src="media/ag_ui.jpg" alt="The interactive agent page: the live simulated scene on the left and the agent's transcript with reasoning, tool calls and returned images on the right" width="1600" height="966" style="height:auto">
+    <figcaption>The interactive interface. Here a flip has pushed the block toward the table edge instead of flipping it. The agent zooms in, notices the failure, and decides to pick the block up and move it to open space before it tries the flip again. The controls at the bottom stop, pause or reset the episode, or send the agent a message.</figcaption>
+  </figure>
   <p>There are a few ways to run and watch episodes in the browser:</p>
   <ul>
     <li><code>menu</code>: pick tasks one after another and interject while the model works.</li>
@@ -61,20 +85,20 @@
     <img src="media/ag_portal.jpg" alt="The run portal showing a search-and-spell run: the task, a strip of the agent's tool calls, and a rotate call with the camera view before and after" width="1400" height="890" style="height:auto;border-radius:8px">
     <figcaption>The run portal, showing parts of one search-and-spell run: the task and its tool-call count, the strip of calls the agent made, and one of them (a clockwise rotate) with the camera view before and after. The pink marker is the pixel the agent pointed at.</figcaption>
   </figure>
-  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/agentic_robotics.html#web-ui-the-episode-pages-and-the-portal">web UI and portal</a></p>
+  <p class="docs">Code and guide: <a href="https://github.com/allenai/agentic_robotics">allenai/agentic_robotics</a></p>
 </div></section>
 
 <section id="tasks"><div class="col">
   <h2>Adding a task</h2>
   <p>Tasks are the same PDDL problems the data generation pipeline uses, so any ToyBlocks task generator works here. Write or generate the PDDL, register a <code>TaskConfig</code> with the prompt and a tool-call budget, build it with <code>generate-env</code>, and try it yourself in <code>human</code> before handing it to a model.</p>
-  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/agentic_robotics.html#create-a-new-task">create a new task</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/agentic_robotics.html#build-a-task-s-environment-packages">build environment packages</a></p>
+  <p class="docs">Code and guide: <a href="https://github.com/allenai/agentic_robotics">allenai/agentic_robotics</a> · ToyBlocks task generators: <a href="datagen.html#tasks">Data generation</a></p>
 </div></section>
 
 <section id="run"><div class="col">
   <h2>Running it</h2>
-  <p>You need ToyBlocks installed with the <code>vecgen</code> and <code>agentic</code> extras and your own OpenRouter key. The guide covers setup, building a task's environments, and running an episode headless or in the web UI.</p>
+  <p>You need ToyBlocks installed with the <code>vecgen</code> extra and your own OpenRouter key. The guide covers setup, building a task's environments, and running an episode headless or in the web UI.</p>
   <p>Experiments are TOML files that pin the backend, model, checkpoint, camera, seed and skill settings, so runs can be repeated. Results so far are on the <a href="experiments.html#agents">Experiments</a> page.</p>
-  <p class="docs">Docs: <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/agentic_robotics.html#setup">setup</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/agentic_robotics.html#run-an-episode">run an episode</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/installation_and_setup_instructions.html#agentic-robotics-setup">install</a> · <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/workflows/agentic_robotics.html#experiments-and-further-reading">experiments</a></p>
+  <p class="docs">Code and guide: <a href="https://github.com/allenai/agentic_robotics">allenai/agentic_robotics</a> · ToyBlocks docs: <a href="https://allenai.github.io/ToyBlocks/docs/">user guide</a></p>
 </div></section>
 
 <section><div class="col pager"><a href="sim2real.html">← Sim-to-real Toolkit</a><a href="experiments.html">Experiments →</a></div></section>

@@ -76,7 +76,7 @@ Execution records state and actions only, because vecgen spawns no cameras. The 
 the render stage, which replays the recorded states with no physics and draws them under the
 settings in a flags YAML. See [Rendering](render.md) for what that stage does and every flag it
 takes, and the
-[YAML reference](https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/domain_randomization/YAML_REFERENCE.md)
+[YAML reference](https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/domain_randomization/YAML_REFERENCE.md)
 for how to write one.
 
 **`--render-pass FLAGS.yaml[:N]` is how you ask for a render.** Repeat the flag for more looks:
@@ -286,8 +286,8 @@ Everything else lands under `<base>` = `<output-root>/datasets/<dataset-folder>/
 └── run_datagen_pipeline_config_<timestamp>.json
 ```
 
-A pass run with [`render_flags_plain.yaml`](https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/domain_randomization/flags/render_flags_plain.yaml) lands in `render/out/job_plain`, and one run with
-[`render_flags_allrand_texcache.yaml`](https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/domain_randomization/flags/render_flags_allrand_texcache.yaml) lands in `render/out/job_allrand_texcache`. The merged
+A pass run with [`render_flags_plain.yaml`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/domain_randomization/flags/render_flags_plain.yaml) lands in `render/out/job_plain`, and one run with
+[`render_flags_allrand_texcache.yaml`](https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/domain_randomization/flags/render_flags_allrand_texcache.yaml) lands in `render/out/job_allrand_texcache`. The merged
 dataset gets a copy of the run config and a plot of its first episode, `episode_0.png`.
 
 ## What counts as "rendered"
@@ -456,4 +456,4 @@ and `-N` afterwards, so an extra carrying either cannot rewrite one pass into an
 - [Automatic Data Generation](../data_generation.md) for the pipeline overview and every pipeline flag
 - [Rendering](render.md) for the render stage, render passes and every render flag
 - [Merge](merge.md) for how the rendered passes become one dataset
-- [YAML reference](https://github.com/allenai/ToyBlocks/blob/main/src/toyblocks/domain_randomization/YAML_REFERENCE.md) for writing a randomization YAML
+- [YAML reference](https://github.com/allenai/ToyBlocks/blob/isaac5.1/src/toyblocks/domain_randomization/YAML_REFERENCE.md) for writing a randomization YAML
