@@ -17,6 +17,12 @@ sub-goals instead of its skill, with ``attempts`` / ``success`` (and
 groups end with the episode-level ``all`` row; episodes without sub-goals add their
 skill rows to ``detailed``.
 
+``per_episode`` counts each single-skill episode with sub-goals once per skill instead
+of once per sub-goal try: a stack / unstack / move-on-table episode is one ``pick`` and
+one ``place`` (``place on table`` unless stack), a flip / rotate episode one ``flip <dir>``
+/ ``rotate <dir>``; an instance succeeds if any of its sub-goal tries did. Its ``pooled``
+row is all successful instances over all instances. Other skills (push align) are left out.
+
 Usage:
     python scripts/skill_success_from_eval_run.py --eval-dir <run_dir>
 """
@@ -41,6 +47,18 @@ _PNP_SKILLS = {
 }
 # The table a place sub-goal names when it puts the block on the table.
 _TABLE = "workspace_table"
+# Skills ``per_episode`` counts, by their instance order (``pooled`` sums over these).
+_PER_EPISODE_ROWS: tuple[str, ...] = (
+    "pick",
+    "place",
+    "place on table",
+    "flip forward",
+    "flip backward",
+    "flip left",
+    "flip right",
+    "rotate cw",
+    "rotate ccw",
+)
 
 
 # Fixed column order for spreadsheet paste (``--atomic-copy-row``).
@@ -108,6 +126,28 @@ def _sub_goal_labels(name: str, skill: str) -> tuple[str, str | None] | None:
     return None
 
 
+def _episode_instances(skill: str, ep: dict) -> list[tuple[str, bool, bool]]:
+    """``per_episode`` instances ``(row, success, success_ignore_collision)`` of one
+    episode with sub-goals; empty for a skill outside ``_PER_EPISODE_ROWS``."""
+    oks = ep["sub_goal_success"]
+    dones = ep.get("sub_goal_success_ignore_collision", oks)
+    tries = [
+        (name.split()[0], bool(ok), bool(done))
+        for name, ok, done in zip(ep["sub_goals"], oks, dones)
+    ]
+
+    def _any(verb: str) -> tuple[bool, bool]:
+        hits = [(ok, done) for v, ok, done in tries if v == verb]
+        return any(ok for ok, _ in hits), any(done for _, done in hits)
+
+    if skill in _PNP_SKILLS.values():
+        place = "place" if skill == "stack" else "place on table"
+        return [("pick", *_any("pick")), (place, *_any("place"))]
+    if skill in _PER_EPISODE_ROWS:
+        return [(skill, *_any(skill.split()[0]))]
+    return []
+
+
 def episode_skills(dataset_path: str, episode_indices: set[int]) -> dict[int, str]:
     """``episode_index -> skill`` for the given episodes of a LeRobot dataset."""
     commands: dict[int, list[tuple[str, str]]] = collections.defaultdict(list)
@@ -152,9 +192,16 @@ def main(args: Args) -> None:
 
     agg_counts = _sub_counter()
     detail_counts = _sub_counter()
+    episode_counts = _sub_counter()
     for ep in episodes:
         skill = skills[(ep["source_dataset_path"], int(ep["source_dataset_episode_idx"]))]
         if ep.get("sub_goals"):
+            for label, ok, done in _episode_instances(skill, ep):
+                c = episode_counts[label]
+                c["attempts"] += 1
+                c["success"] += ok
+                if "success_ignore_collision" in c:
+                    c["success_ignore_collision"] += done
             oks = ep["sub_goal_success"]
             dones = ep.get("sub_goal_success_ignore_collision", oks)
             for name, ok, done in zip(ep["sub_goals"], oks, dones):
@@ -191,6 +238,18 @@ def main(args: Args) -> None:
         "aggregate": {**_sub_rows(agg_counts), "all": episode_rows["all"]},
         "detailed": {**_sub_rows(detail_counts), **episode_rows},
     }
+    if episode_counts:
+        pooled = {k: sum(c[k] for c in episode_counts.values()) for k in ("attempts", *sub_metrics)}
+        episode_rows_by_skill = _sub_rows(episode_counts)
+        summary["per_episode"] = {
+            **{
+                r: episode_rows_by_skill[r] for r in _PER_EPISODE_ROWS if r in episode_rows_by_skill
+            },
+            "pooled": {
+                **pooled,
+                **{f"{m}_rate": pooled[m] / pooled["attempts"] for m in sub_metrics},
+            },
+        }
     out = args.eval_dir / "skill_success.json"
     out.write_text(json.dumps(summary, indent=2))
 
@@ -206,6 +265,10 @@ def main(args: Args) -> None:
             print(f"[{group}]")
             _print("attempts", sub_metrics, _sub_rows(sub_counts))
             print()
+    if "per_episode" in summary:
+        print("[per_episode]")
+        _print("attempts", sub_metrics, summary["per_episode"])
+        print()
     _print("episodes", metrics, episode_rows)
     print(f"wrote {out}")
 

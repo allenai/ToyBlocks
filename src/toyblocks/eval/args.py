@@ -572,6 +572,13 @@ class Args(BaseArgs):
     success (episode end); raise it to relax orientation. The 5 deg tilt
     tolerance is unchanged. Flip / rotate sub-goal scoring keeps the default."""
 
+    success_skip_gripper_open: bool = False
+    """Drop the gripper-open condition from goal success while an env's current HL command
+    is a flip, for policies that do not reopen the gripper after a flip (pi05); after a
+    place or rotate the policy must still open the gripper itself (blocks settled is
+    always required). Sub-goals keep their own checks: place / rotate need the gripper
+    open, pick / flip do not."""
+
     episode_end: Literal["goal", "horizon", "ll_done"] = "goal"
     """What ends an episode before the ``episode_length_s`` timeout:
     ``goal`` = the goal predicate (oracle runs: plan completion);

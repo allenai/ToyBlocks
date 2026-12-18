@@ -49,6 +49,10 @@ ACTION_MODE="${ACTION_MODE:-}"
 POLICY_SEED="${POLICY_SEED:-}"
 DETERMINISTIC_CUDA="${DETERMINISTIC_CUDA:-}"
 REPLICATE_NOISE="${REPLICATE_NOISE:-}"   # 1 -> shared initial flow-matching noise across the batch (LL-only server)
+# pi05_subtask: 1 for an --action-only checkpoint, and extra pi05_subtask.serve flags
+# (e.g. "--action-horizon 50 --use-delta-joint-actions").
+PI05_ACTION_ONLY="${PI05_ACTION_ONLY:-}"
+PI05_SERVER_FLAGS="${PI05_SERVER_FLAGS:-}"
 H_VLA_PATH="${H_VLA_PATH:-$REPO_ROOT/maniflow-tb}"
 TRAIN_CONFIG_PATH="${TRAIN_CONFIG_PATH:-$H_VLA_PATH/examples/Franka/train_maniflow_multimodal.yaml}"
 # The policy server imports hvla from H_VLA_PATH as checked out (in the image, or by
@@ -245,6 +249,21 @@ elif [ "$POLICY_NAME" = "molmo2_maniflow" ]; then
     --hl_update_interval_jitter_ms "$HL_UPDATE_INTERVAL_JITTER_MS" \
     --estimated_hl_inference_time_ms "$ESTIMATED_HL_INFERENCE_TIME_MS" \
     ${ACTION_MODE:+--action-mode "$ACTION_MODE"} &
+  SERVE0=$!
+elif [ "$POLICY_NAME" = "pi05_subtask" ]; then
+  # openpi pins transformers 4.53.2 (ManiFlow 4.57.0), so pi05 is served from its own venv, set up
+  # once as in maniflow-tb/pi05/README.md (Setup). MODEL_PATH is the checkpoint step dir
+  # (model.safetensors + assets/).
+  PI05_PYTHON="${PI05_PYTHON:-$H_VLA_PATH/pi05/.venv/bin/python}"
+  if [ ! -x "$PI05_PYTHON" ]; then
+    echo "pi05 venv missing: ${PI05_PYTHON}. Set it up as in ${H_VLA_PATH}/pi05/README.md (Setup), or set PI05_PYTHON." >&2
+    exit 1
+  fi
+  CUDA_VISIBLE_DEVICES=0 PYTHONPATH="${H_VLA_PATH}/pi05" "$PI05_PYTHON" -m pi05_subtask.serve \
+    --checkpoint-dir "$MODEL_PATH" \
+    --port "$POLICY_PORT" \
+    ${PI05_ACTION_ONLY:+--action-only} \
+    ${PI05_SERVER_FLAGS} &
   SERVE0=$!
 else
   echo "unknown POLICY_NAME=${POLICY_NAME}" >&2

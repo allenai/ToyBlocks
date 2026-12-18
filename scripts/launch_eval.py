@@ -10,7 +10,9 @@ workers (0..N-1 under ``--replay``); with fewer GPUs than that, workers share th
 Supports Molmo2 + ManiFlow (``--policy molmo2_maniflow``, the default; ``--ll-oracle`` swaps the
 ManiFlow LL for the vecgen skills) and ManiFlow with the HL oracle (``--policy maniflow``), and
 dataset replay via ``--replay`` (no policy server; each eval worker plays back the queue episodes'
-recorded actions with ``evaluate.py --replay``). ``--smoke-test`` turns the defaults (1 eval GPU,
+recorded actions with ``evaluate.py --replay``). ``--policy pi05_subtask`` serves an openpi pi05
+subtask checkpoint (maniflow-tb ``pi05/``) that predicts its own subtask, or takes the HL oracle's
+with ``--pi05-oracle-subtask``. ``--smoke-test`` turns the defaults (1 eval GPU,
 full queue, INFO logs, ``evals/`` output dir) into a small validation run (queue capped at 10,
 DEBUG logs, short episodes, ``queue_test/`` output dir). Individual knobs (``--queue-limit``,
 ``--queue-log-level``, ``--num-eval-gpus``, ``--out-subdir``) override either profile.
@@ -75,6 +77,21 @@ _MOLMO2_MANIFLOW_DEFAULTS = dict(
     action_horizon=25,
 )
 
+# pi05 (openpi) subtask / action-only checkpoints, served by maniflow-tb's pi05_subtask.serve
+# from its own venv (see run_eval_pipeline.sh).
+_PI05_SUBTASK_DEFAULTS = dict(
+    obs_transform="pi05_blocks_table",
+    robot_id="",
+    scene_preset="",
+    policy_name="pi05_subtask",
+    action_mode="",  # the server returns absolute joint targets
+    model_path="",  # required from CLI: checkpoint step dir (model.safetensors + assets/)
+    config_path="",
+    train_config_path="",
+    stats_path="",  # norm stats come from the checkpoint's assets/
+    action_horizon=25,  # of the server's 50-step chunk
+)
+
 # --replay: no policy server; the eval workers play back each queue episode's
 # recorded actions (evaluate.py --replay). Model / HL / transform fields are
 # empty because nothing reads them on this path.
@@ -94,6 +111,7 @@ _REPLAY_DEFAULTS = dict(
 _POLICY_DEFAULTS = {
     "maniflow": _MANIFLOW_DEFAULTS,
     "molmo2_maniflow": _MOLMO2_MANIFLOW_DEFAULTS,
+    "pi05_subtask": _PI05_SUBTASK_DEFAULTS,
 }
 
 
@@ -210,7 +228,8 @@ def main() -> None:
     )
 
     # -- Policy selection --
-    p.add_argument("--policy", choices=["maniflow", "molmo2_maniflow"], default="molmo2_maniflow",
+    p.add_argument("--policy", choices=["maniflow", "molmo2_maniflow", "pi05_subtask"],
+                   default="molmo2_maniflow",
                    help="Policy type to evaluate (default: molmo2_maniflow).")
     p.add_argument(
         "--replay",
@@ -465,6 +484,32 @@ def main() -> None:
         "BaseEnv.__init__.",
     )
 
+    # -- pi05 subtask policy --
+    pi05_group = p.add_argument_group("pi05_subtask", "pi05 subtask / action-only policy arguments")
+    pi05_group.add_argument(
+        "--pi05-action-only",
+        action="store_true",
+        help="--model-path is from an --action-only pi05 run (pi05_subtask.serve --action-only).",
+    )
+    pi05_group.add_argument(
+        "--pi05-oracle-subtask",
+        action="store_true",
+        help="Feed the client-side HL oracle's command to the pi05 subtask model as its "
+        "subtask (forwards --use_oracle) instead of letting the model predict it.",
+    )
+    pi05_group.add_argument(
+        "--pi05-delta",
+        action="store_true",
+        help="--model-path was trained with --use-delta-joint-actions (the server adds the state back).",
+    )
+    pi05_group.add_argument(
+        "--pi05-chunk",
+        type=int,
+        default=None,
+        help="The checkpoint's training --action-horizon, i.e. the predicted chunk length "
+        "(pi05_subtask.serve --action-horizon; server default 50). --action-horizon is how many of it run.",
+    )
+
     # -- LeRobot recording --
     lerobot_group = p.add_argument_group("lerobot", "LeRobot dataset recording")
     lerobot_group.add_argument(
@@ -604,6 +649,13 @@ def main() -> None:
         help="Pass --ll_done_rotate_until_success to evaluate.py (--episode-end ll_done "
         "with the oracle HL): a final rotate whose settle ends with the goal not met is "
         "re-issued once (privileged sim goal check; two tries at most).",
+    )
+    p.add_argument(
+        "--success-skip-gripper-open",
+        action="store_true",
+        help="Pass --success_skip_gripper_open to evaluate.py: goal success skips the "
+        "gripper-open check while the current HL command is a flip (pi05 does not reopen "
+        "after a flip); after a place or rotate the policy must open it itself.",
     )
 
     # -- High-level latency (update interval K + age M) --
@@ -867,6 +919,20 @@ def main() -> None:
             "client-side oracle, so it requires --policy molmo2_maniflow"
         )
 
+    if not args.replay and args.policy == "pi05_subtask":
+        if args.model_path is None:
+            raise SystemExit("--model-path (checkpoint step dir) is required for --policy pi05_subtask")
+    elif (
+        args.pi05_action_only
+        or args.pi05_oracle_subtask
+        or args.pi05_delta
+        or args.pi05_chunk is not None
+    ):
+        raise SystemExit(
+            "--pi05-action-only / --pi05-oracle-subtask / --pi05-delta / --pi05-chunk "
+            "need --policy pi05_subtask"
+        )
+
     if args.replicate_noise and args.policy != "maniflow":
         raise SystemExit("--replicate-noise requires --policy maniflow")
 
@@ -907,6 +973,11 @@ def main() -> None:
     if args.ll_oracle:
         action_horizon = 0  # every Molmo2 query reaches the server (no chunk broker)
     uv_group = pol.get("uv_group", "")
+    pi05_action_only = bool(args.pi05_action_only) and not args.replay
+    pi05_server_flags = "" if args.replay else " ".join(
+        ([f"--action-horizon {args.pi05_chunk}"] if args.pi05_chunk is not None else [])
+        + (["--use-delta-joint-actions"] if args.pi05_delta else [])
+    )
 
     # Maniflow model paths: derive defaults from --model-path and --dataset-path
     model_path = args.model_path or pol["model_path"]
@@ -1019,11 +1090,14 @@ def main() -> None:
     )
     if args.ll_done_rotate_until_success:
         terminate_on_success_arg += " --ll_done_rotate_until_success"
+    if args.success_skip_gripper_open:
+        terminate_on_success_arg += " --success_skip_gripper_open"
 
     # Client-side HL source forwarded to evaluate.py. The oracle is the default
     # for the batchable maniflow LL path; it doesn't apply to molmo2_maniflow
     # (learned server-side HL model) or replay (no policy to condition).
     use_oracle = bool(args.use_oracle) and args.policy == "maniflow" and not args.replay
+    use_oracle = use_oracle or (args.policy == "pi05_subtask" and args.pi05_oracle_subtask)
     hl_flag = "--use_oracle" if use_oracle else ""
     # The learned server-side HL: tells evaluate.py to pull the server's
     # hl_model_* aux back into the obs so the HL overlay video can be drawn.
@@ -1043,6 +1117,8 @@ def main() -> None:
         "action_mode": action_mode,
         "action_horizon": action_horizon,
         "uv_group": uv_group,
+        "pi05_action_only": pi05_action_only,
+        "pi05_server_flags": pi05_server_flags,
         "use_oracle": use_oracle,
         "unbatched": unbatched,
         "hl_from_model": hl_from_model,
@@ -1118,6 +1194,8 @@ def main() -> None:
         "TRAIN_CONFIG_PATH": train_config_path,
         "STATS_PATH": stats_path,
         "UV_GROUP": uv_group,
+        "PI05_ACTION_ONLY": "1" if pi05_action_only else "",
+        "PI05_SERVER_FLAGS": pi05_server_flags,
         "ACTION_MODE": action_mode,
         "POLICY_SEED": str(args.policy_seed),
         "DETERMINISTIC_CUDA": "1" if args.deterministic_cuda else "",
