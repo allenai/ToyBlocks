@@ -88,6 +88,40 @@ python scripts/launch_eval.py \
 run measures the high-level model on its own. The Molmo2 + ManiFlow server accepts one eval
 worker, so it scales through envs, not GPUs.
 
+## pi05 subtask policy
+
+`--policy pi05_subtask` serves a pi05 checkpoint trained with the code in `maniflow-tb/pi05/`.
+From the task prompt ("Stack D 3 S") the model predicts its next subtask ("pick at 405, 203")
+and the actions for it, so it runs with no separate high-level model.
+
+openpi needs a different `transformers` than ManiFlow, so the server runs from its own venv. Set
+it up once as in `maniflow-tb/pi05/README.md` (Setup), in `maniflow-tb/pi05/.venv`, or point
+`PI05_PYTHON` at another venv's `python`. Then:
+
+```bash
+python scripts/launch_eval.py --policy pi05_subtask \
+    --dataset-path data/datasets/merged/train/<dataset> \
+    --model-path <run>/<step> --pi05-delta \
+    --episode-indices 0-24 --queue-limit 25 --num-envs 32 --num-eval-gpus 4 \
+    --expert-timeout-scale 4.0 --collision penalize --success-skip-gripper-open \
+    --replay-gripper-close-target 0.9 --camera-renderer isaac_rtx --save-hl-overlay-video
+```
+
+`--model-path` is the checkpoint's step directory (`model.safetensors` and `assets/`, which holds
+the norm stats under `assets/toyblocks_stack3/`; a checkpoint trained before the ToyBlocks rename
+has them under `assets/blocksuite_stack3/`, so copy that folder to the new name). Leave `--control-mode` unset: pi05 is trained on
+the binary `action.gripper_position`, and `evaluate.py` picks `arm_joint_gripper_binary` for it.
+The HL overlay video shows the predicted subtask and its point.
+
+| Flag | What it does |
+|------|--------------|
+| `--pi05-delta` | The checkpoint was trained with `--use-delta-joint-actions`; the server adds the joint state back to the predicted deltas. |
+| `--pi05-chunk N` | The checkpoint's training `--action-horizon` (the server's default is 50). `--action-horizon` (default 25) is how many steps of each chunk run. |
+| `--pi05-oracle-subtask` | Sends the high-level oracle's command to the model as its subtask instead of letting it predict one, to score the low-level skills on their own. |
+| `--pi05-action-only` | For a checkpoint trained with `--action-only`, which has no subtask head. |
+| `--success-skip-gripper-open` | Goal success skips the gripper-open check while the current command is a flip, because pi05 does not reopen the gripper after a flip. After a place or a rotate the policy must open the gripper itself. |
+| `--goal-ori-yaw-tol-deg` | Yaw tolerance (degrees) of the goal's `ori_of` atoms (default 40). Use the same value for every policy you compare. |
+
 ## Replay a dataset
 
 Replaying the recorded actions open loop checks a dataset and the eval scene together, without

@@ -539,6 +539,56 @@ path:</p>
 run measures the high-level model on its own. The Molmo2 + ManiFlow server accepts one eval
 worker, so it scales through envs, not GPUs.</p>
 </section>
+<section id="pi05-subtask-policy">
+<h2>pi05 subtask policy<a class="headerlink" href="#pi05-subtask-policy" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">--policy</span> <span class="pre">pi05_subtask</span></code> serves a pi05 checkpoint trained with the code in <code class="docutils literal notranslate"><span class="pre">maniflow-tb/pi05/</span></code>.
+From the task prompt (“Stack D 3 S”) the model predicts its next subtask (“pick at 405, 203”)
+and the actions for it, so it runs with no separate high-level model.</p>
+<p>openpi needs a different <code class="docutils literal notranslate"><span class="pre">transformers</span></code> than ManiFlow, so the server runs from its own venv. Set
+it up once as in <code class="docutils literal notranslate"><span class="pre">maniflow-tb/pi05/README.md</span></code> (Setup), in <code class="docutils literal notranslate"><span class="pre">maniflow-tb/pi05/.venv</span></code>, or point
+<code class="docutils literal notranslate"><span class="pre">PI05_PYTHON</span></code> at another venv’s <code class="docutils literal notranslate"><span class="pre">python</span></code>. Then:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>scripts/launch_eval.py<span class="w"> </span>--policy<span class="w"> </span>pi05_subtask<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--dataset-path<span class="w"> </span>data/datasets/merged/train/&lt;dataset&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--model-path<span class="w"> </span>&lt;run&gt;/&lt;step&gt;<span class="w"> </span>--pi05-delta<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--episode-indices<span class="w"> </span><span class="m">0</span>-24<span class="w"> </span>--queue-limit<span class="w"> </span><span class="m">25</span><span class="w"> </span>--num-envs<span class="w"> </span><span class="m">32</span><span class="w"> </span>--num-eval-gpus<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--expert-timeout-scale<span class="w"> </span><span class="m">4</span>.0<span class="w"> </span>--collision<span class="w"> </span>penalize<span class="w"> </span>--success-skip-gripper-open<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--replay-gripper-close-target<span class="w"> </span><span class="m">0</span>.9<span class="w"> </span>--camera-renderer<span class="w"> </span>isaac_rtx<span class="w"> </span>--save-hl-overlay-video
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">--model-path</span></code> is the checkpoint’s step directory (<code class="docutils literal notranslate"><span class="pre">model.safetensors</span></code> and <code class="docutils literal notranslate"><span class="pre">assets/</span></code>, which holds
+the norm stats under <code class="docutils literal notranslate"><span class="pre">assets/toyblocks_stack3/</span></code>; a checkpoint trained before the ToyBlocks rename
+has them under <code class="docutils literal notranslate"><span class="pre">assets/blocksuite_stack3/</span></code>, so copy that folder to the new name). Leave <code class="docutils literal notranslate"><span class="pre">--control-mode</span></code> unset: pi05 is trained on
+the binary <code class="docutils literal notranslate"><span class="pre">action.gripper_position</span></code>, and <code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code> picks <code class="docutils literal notranslate"><span class="pre">arm_joint_gripper_binary</span></code> for it.
+The HL overlay video shows the predicted subtask and its point.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Flag</p></th>
+<th class="head"><p>What it does</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--pi05-delta</span></code></p></td>
+<td><p>The checkpoint was trained with <code class="docutils literal notranslate"><span class="pre">--use-delta-joint-actions</span></code>; the server adds the joint state back to the predicted deltas.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--pi05-chunk</span> <span class="pre">N</span></code></p></td>
+<td><p>The checkpoint’s training <code class="docutils literal notranslate"><span class="pre">--action-horizon</span></code> (the server’s default is 50). <code class="docutils literal notranslate"><span class="pre">--action-horizon</span></code> (default 25) is how many steps of each chunk run.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--pi05-oracle-subtask</span></code></p></td>
+<td><p>Sends the high-level oracle’s command to the model as its subtask instead of letting it predict one, to score the low-level skills on their own.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--pi05-action-only</span></code></p></td>
+<td><p>For a checkpoint trained with <code class="docutils literal notranslate"><span class="pre">--action-only</span></code>, which has no subtask head.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--success-skip-gripper-open</span></code></p></td>
+<td><p>Goal success skips the gripper-open check while the current command is a flip, because pi05 does not reopen the gripper after a flip. After a place or a rotate the policy must open the gripper itself.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--goal-ori-yaw-tol-deg</span></code></p></td>
+<td><p>Yaw tolerance (degrees) of the goal’s <code class="docutils literal notranslate"><span class="pre">ori_of</span></code> atoms (default 40). Use the same value for every policy you compare.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
 <section id="replay-a-dataset">
 <h2>Replay a dataset<a class="headerlink" href="#replay-a-dataset" title="Link to this heading">#</a></h2>
 <p>Replaying the recorded actions open loop checks a dataset and the eval scene together, without
@@ -678,6 +728,7 @@ demonstrations from them.</p></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#evaluate-a-maniflow-checkpoint">Evaluate a ManiFlow checkpoint</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#block-assets-and-the-camera-renderer">Block assets and the camera renderer</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#molmo2-high-level-with-maniflow">Molmo2 high level with ManiFlow</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#pi05-subtask-policy">pi05 subtask policy</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#replay-a-dataset">Replay a dataset</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#isaac-6-flags-of-evaluate-py">Isaac 6 flags of <code class="docutils literal notranslate"><span class="pre">evaluate.py</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#more-reference">More reference</a></li>
