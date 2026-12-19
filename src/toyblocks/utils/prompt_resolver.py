@@ -765,6 +765,58 @@ def policy_goal(setup: dict, replay_block_identity: bool) -> str | None:
     return setup.get("pddl_goal")
 
 
+# ``(on_table b workspace_table)`` / ``(on top below)`` atoms of a goal tower.
+_STACK_ON_TABLE_RE = re.compile(r"\(\s*on_table\s+([^\s()]+)\s+[^\s()]+\s*\)")
+_STACK_ON_RE = re.compile(r"\(\s*on\s+([^\s()]+)\s+([^\s()]+)\s*\)")
+
+
+def _stack_block_label(token: str, identity: dict | None) -> str:
+    """What block ``token`` shows: its glyph (uppercase), else its colour, else its name."""
+    if identity:
+        src = (identity.get("to_source") or {}).get(token, token)
+        glyph = (identity.get("glyphs") or {}).get(src)
+        if glyph:
+            return str(glyph).upper()
+        color = (identity.get("colors") or {}).get(src)
+        if color:
+            return str(color)
+    match = _GLYPH_BLOCK_PATTERN.match(token.strip())
+    if match is not None:
+        return match.group(1).upper()
+    parsed = _parse_color_cuboid_token(token)
+    if parsed is not None:
+        return parsed[0]
+    return token.removeprefix("block_")
+
+
+def pddl_goal_to_stack_prompt(pddl_goal: str, identity: dict | None = None) -> str:
+    """``"Stack T purple O"`` (top -> bottom) for the tallest tower in ``pddl_goal``.
+
+    The pi05 subtask checkpoints' task prompt (maniflow-tb
+    ``pi05_subtask.data.cache.stack_task_text`` with ``order="top_to_bottom"``):
+    each block is named by its glyph, else its colour, read from
+    ``identity`` (a ``BlockIdentity.to_dict()``, keyed by the goal's tokens via
+    ``to_source``) or, without one, from the block name itself. Returns ``""``
+    when the goal holds no tower of two or more blocks.
+    """
+    on_pairs = _STACK_ON_RE.findall(pddl_goal or "")
+    above = {below: top for top, below in on_pairs}
+    bases = _STACK_ON_TABLE_RE.findall(pddl_goal or "")
+    if not bases:
+        tops = {top for top, _ in on_pairs}
+        bases = [below for _, below in on_pairs if below not in tops]
+    best: list[str] = []
+    for base in bases:
+        chain = [base]
+        while chain[-1] in above and above[chain[-1]] not in chain:
+            chain.append(above[chain[-1]])
+        if len(chain) > len(best):
+            best = chain
+    if len(best) < 2:
+        return ""
+    return "Stack " + " ".join(_stack_block_label(t, identity) for t in reversed(best))
+
+
 def parse_prompt_for_setup(
     setup: dict,
     *,

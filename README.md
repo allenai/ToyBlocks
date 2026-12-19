@@ -10,7 +10,7 @@
   <a href="https://allenai.github.io/ToyBlocks/docs/user_guide/index.html">Docs</a> &nbsp;|&nbsp;
   <a href="https://console.cloud.google.com/storage/browser/toyblocks-data">Data</a> &nbsp;|&nbsp;
   <a href="https://huggingface.co/collections/allenai/toyblocks">Models</a> &nbsp;|&nbsp;
-  Tech report (coming soon)
+  <a href="https://arxiv.org/pdf/2612.27334v1">Tech report</a>
 </h3>
 
 This repo contains ToyBlocks: an open simulation framework based on IsaacSim/IsaacLab, built around

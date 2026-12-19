@@ -311,6 +311,26 @@ class _CollisionMonitor:
             [float(len(m)) for m in self._moved], device=self.collided.device
         )
 
+    def attach_terminal_scoring(self) -> None:
+        """Score each open sub-goal once more on the terminal state, in the env's
+        pre-auto-reset hook: an episode that ends on its goal resets inside that step,
+        before ``update`` sees the step that completed its last sub-goal."""
+        env = self._env
+        original = env._before_auto_reset
+
+        def _hook(reset_env_ids: Any, *args: Any, **kwargs: Any) -> Any:
+            ids = (
+                reset_env_ids.tolist() if hasattr(reset_env_ids, "tolist") else list(reset_env_ids)
+            )
+            reached = getattr(env, "_success_once", None)
+            for i in ids:
+                if self._cmd[i] is not None and not self._complete[i]:
+                    at_goal = reached is not None and bool(reached[i])
+                    self._complete[i] = self._sub_goal_reached(i, at_goal=at_goal)
+            return original(reset_env_ids, *args, **kwargs)
+
+        env._before_auto_reset = _hook
+
     def finish_sub_goals(
         self, mask: torch.Tensor
     ) -> dict[int, tuple[list[str], list[bool], list[bool]]]:
@@ -463,7 +483,7 @@ class _CollisionMonitor:
             )
             self._ori_goal[i] = self._next_face.get((d, face)) if face else None
 
-    def _sub_goal_reached(self, i: int) -> bool:
+    def _sub_goal_reached(self, i: int, at_goal: bool = False) -> bool:
         from toyblocks.eval.oracle.sim_adapter import _EE_TCP_SENSOR
         from toyblocks.tamp.blocks.pddl_goal_tensor_conversions import (
             _GRIPPER_JOINT_NAME,
@@ -516,7 +536,8 @@ class _CollisionMonitor:
         h = float(tcp[2]) - float(resolve_root_pose_w(env, block)[i, 2])
         low = self._tcp_low[i]
         self._tcp_low[i] = h if low is None else min(low, h)
-        if not bool(turned[i]) or h - self._tcp_low[i] < self._FLIP_HAND_LIFT:
+        # An episode that ended on its goal has no step left for the hand to lift.
+        if not bool(turned[i]) or (not at_goal and h - self._tcp_low[i] < self._FLIP_HAND_LIFT):
             return False
         return bool(goal_settle_terms(env, [block]).settled[i])
 
@@ -873,10 +894,10 @@ def evaluate(args: Args) -> None:
     if args.use_oracle:
         if args.policy_host is None:
             raise ValueError("--use_oracle requires --policy_host (the maniflow LL server).")
-        if args.obs_transform not in ("maniflow", "maniflow_blocks_table"):
+        if args.obs_transform not in ("maniflow", "maniflow_blocks_table", "pi05_blocks_table"):
             raise ValueError(
-                "--use_oracle requires --obs_transform maniflow or maniflow_blocks_table; "
-                f"got {args.obs_transform!r}."
+                "--use_oracle requires --obs_transform maniflow, maniflow_blocks_table "
+                f"or pi05_blocks_table; got {args.obs_transform!r}."
             )
         if args.queue_url is None and args.pddl_problem_file is None:
             raise ValueError(
@@ -1039,6 +1060,9 @@ def _run_eval(
         server drops before inference). ``action_only`` is then the definition
         rather than a guess: the string only reaches the video burn-in.
         """
+        if args.obs_transform == "pi05_blocks_table":
+            # "pick 405,203"; the pi05 transform rewrites it as its subtask text.
+            return "action_goal"
         if policy_client is None:
             raise ValueError(
                 "an oracle HL controller needs the served checkpoint's "
@@ -1600,6 +1624,8 @@ def _run_eval(
             max_failures=args.tamper_max_states,
         )
         tamper_collector.attach()
+    # After the TAMPER hook, which replaces the env's pre-reset hook rather than wrapping it.
+    collision_monitor.attach_terminal_scoring()
 
     # TODO: We will need to try to move this in the offline plotting of diagnostics
     # --- First-frame capture for eval-vs-expert comparison ---
@@ -2331,7 +2357,7 @@ def _run_eval(
                 )
                 obs["hl_fresh_text"] = _aux_hl_texts(aux["hl_fresh_text"], args.num_envs)
                 obs["hl_overlay_text"] = _aux_hl_texts(aux["hl_latent_text"], args.num_envs)
-            elif "hl_model_heatmap" in aux:  # Molmo2 HL server
+            elif "hl_model_heatmap" in aux:  # Molmo2 HL server, or the pi05 subtask transform
                 obs["target_heatmap"] = _aux_hl_heatmaps(aux["hl_model_heatmap"], args.num_envs)
                 obs["hl_overlay_text"] = _aux_hl_texts(aux["hl_model_text"], args.num_envs)
             if args.hl_from_model:
@@ -3175,7 +3201,14 @@ def _run_eval(
         elif (
             adapter is not None
             and "hl_model_text" in (adapter.last_aux or {})
-            and args.hl_from_model
+            and (
+                args.hl_from_model
+                # pi05 subtask model: its subtask text is the HL command (action-only sends "").
+                or (
+                    args.obs_transform == "pi05_blocks_table"
+                    and any(_aux_hl_texts(adapter.last_aux["hl_model_text"], args.num_envs))
+                )
+            )
         ):
             commands = collision_monitor.hl_commands(
                 _aux_hl_texts(adapter.last_aux["hl_model_text"], args.num_envs)
@@ -3187,6 +3220,20 @@ def _run_eval(
                 ll_oracle.skipped.clear()
         with goal_eval_scope(base_env):
             collided = collision_monitor.update(targets, commands)
+        if args.success_skip_gripper_open:
+            from toyblocks.tamp.blocks.pddl_goal_tensor_conversions import (
+                set_success_gate_skip_gripper_open,
+            )
+
+            # The next step's goal success skips gripper-open where the current command is a flip.
+            set_success_gate_skip_gripper_open(
+                base_env,
+                torch.tensor(
+                    [c is not None and c[0] == "flip" for c in collision_monitor._cmd],
+                    dtype=torch.bool,
+                    device=device,
+                ),
+            )
         if args.collision == "off":
             collided = []
         for i, moved in collided:

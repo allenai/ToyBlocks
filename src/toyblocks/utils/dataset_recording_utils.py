@@ -681,7 +681,8 @@ def hl_overlay_enabled(args: Any) -> bool:
     model on the server (``--hl_from_model``), whose HL is pulled back from the
     server ``hl_model_*`` aux into the obs each step; its Molmo2 previous action
     and prompt are drawn on the same frame. Neither flag: disabled, so no redundant
-    videos.
+    videos. ``pi05_blocks_table`` draws the pi05 subtask (text + its x, y) the same way,
+    from the ``hl_model_*`` aux it adds client-side.
     """
     return bool(
         getattr(args, "save_hl_overlay_video", False)
@@ -689,6 +690,7 @@ def hl_overlay_enabled(args: Any) -> bool:
         and (
             getattr(args, "use_oracle", False)
             or getattr(args, "hl_from_model", False)
+            or getattr(args, "obs_transform", "") == "pi05_blocks_table"
         )
     )
 
@@ -866,6 +868,7 @@ def _make_policy_client(args: Any, prompt_resolver: Any, policy: Any):
         prompt_transforms = (
             "maniflow",
             "maniflow_blocks_table",
+            "pi05_blocks_table",
         )
         if args.obs_transform in prompt_transforms and not getattr(args, "queue_url", None):
             raise ValueError(
@@ -879,6 +882,11 @@ def _make_policy_client(args: Any, prompt_resolver: Any, policy: Any):
         if args.obs_transform in prompt_transforms:
             if args.obs_transform in maniflow_transforms:
                 kwargs: dict[str, Any] = {"per_env_prompt": prompt_resolver.prompt_for_env}
+            elif args.obs_transform == "pi05_blocks_table":
+                kwargs = {
+                    "per_env_setup": prompt_resolver.setup_for_env,
+                    "replay_block_identity": prompt_resolver.replay_block_identity,
+                }
             else:
                 kwargs = {"prompt": prompt_source}
             advertised = server_meta.get("obs_keys")

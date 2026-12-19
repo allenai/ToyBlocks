@@ -113,6 +113,7 @@ def read_live_state(base_env: Any, env_index: int, blocks: Sequence[str]) -> Liv
     from toyblocks.tamp.blocks.pddl_goal_tensor_conversions import (
         ORI_QUATERNIONS,
         goal_conjunct_holds,
+        goal_ori_of,
         root_pose_host,
     )
 
@@ -126,10 +127,15 @@ def read_live_state(base_env: Any, env_index: int, blocks: Sequence[str]) -> Liv
         live.support[a] = max(below, key=z.__getitem__) if below else None
         if live.support[a] is None:
             live.on_table.add(a)
-        for label in ORI_QUATERNIONS:
-            if holds("ori_of", a, label):
-                live.ori[a] = label
-                break
+        faces = [label for label in ORI_QUATERNIONS if holds("ori_of", a, label)]
+        if len(faces) > 1:
+            # H / I / O under set_symmetric_glyph_ori_of: ori_of also holds for the face
+            # turned 180 degrees about x. Plan from the block's own face, the exact match,
+            # not that twin (a rotate would otherwise become a pair of flips).
+            exact = [f for f in faces if bool(goal_ori_of(base_env, (a, f))[env_index])]
+            faces = exact or faces
+        if faces:
+            live.ori[a] = faces[0]
     return live
 
 

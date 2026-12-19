@@ -117,6 +117,25 @@ def test_corrected_init_replaces_observed_facts_and_keeps_the_rest() -> None:
     assert ls.blocks_and_table(expected) == (["block_a", "block_b"], TABLE)
 
 
+@pytest.mark.parametrize(("block", "face"), [("block_o", "o23"), ("block_o", "o17"), ("block_a", "o23")])
+def test_read_live_state_reads_a_symmetric_glyphs_own_face(block: str, face: str) -> None:
+    """With eval's symmetric ori_of, H / I / O also meet their face's upside-down twin
+    (o23 <-> o17); the oracle must still plan from the face the block is in."""
+    pytest.importorskip("isaaclab.utils.math")  # ori_of's quaternion check uses Isaac Lab's math
+    from types import SimpleNamespace
+
+    from toyblocks.tamp.blocks.pddl_goal_tensor_conversions import (
+        ORI_QUATERNIONS,
+        set_symmetric_glyph_ori_of,
+    )
+
+    w, x, y, z = ORI_QUATERNIONS[face]
+    pose = torch.tensor([0.5, 0.0, 0.0, x, y, z, w])  # sim quats are xyzw
+    env = SimpleNamespace(num_envs=1, device="cpu", get_pose=lambda name: pose)
+    set_symmetric_glyph_ori_of(env)
+    assert ls.read_live_state(env, 0, [block]).ori == {block: face}
+
+
 # --------------------------------------------------------------------------
 # sim adapter sizes
 # --------------------------------------------------------------------------

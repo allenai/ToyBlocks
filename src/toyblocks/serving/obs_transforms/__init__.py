@@ -378,10 +378,14 @@ def _lazy_registry() -> dict[str, type[BaseObsTransform]]:
     from toyblocks.serving.obs_transforms.maniflow_blocks_table import (
         ManiflowBlocksTableObsTransform,
     )
+    from toyblocks.serving.obs_transforms.pi05_blocks_table import (
+        Pi05BlocksTableObsTransform,
+    )
 
     return {
         "maniflow": ManiflowObsTransform,
         "maniflow_blocks_table": ManiflowBlocksTableObsTransform,
+        "pi05_blocks_table": Pi05BlocksTableObsTransform,
     }
 
 

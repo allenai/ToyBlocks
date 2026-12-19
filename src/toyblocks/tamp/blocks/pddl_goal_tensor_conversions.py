@@ -183,15 +183,16 @@ def resolve_root_vel_w(env: BaseEnv, name: str) -> torch.Tensor:
     return env.scene[name].data.root_state_w.torch[:, 7:13]
 
 
-def set_success_gate_skip_gripper_open(env: Any, skip: bool = True) -> None:
+def set_success_gate_skip_gripper_open(env: Any, skip: bool | torch.Tensor = True) -> None:
     """Opt out of the gripper-open limb of :func:`scene_settled_and_gripper_open`.
 
     Autogen envs call that helper from generated ``_compute_intermediate_values``;
     flipping this attribute relaxes success for eval runs (e.g. flip tasks that
     end with the block still grasped) without regenerating the task package.
     Opt-in only; datagen and ``run_eval`` leave the default (gripper must be open).
+    A bool tensor ``(num_envs,)`` skips it only for the envs that are True.
     """
-    setattr(env, _SKIP_GRIPPER_OPEN_ATTR, bool(skip))
+    setattr(env, _SKIP_GRIPPER_OPEN_ATTR, skip if isinstance(skip, torch.Tensor) else bool(skip))
 
 
 # Yaw tolerance (deg) of ``ori_of`` goal conjuncts on ``env`` (eval opt-in).
@@ -295,7 +296,14 @@ def goal_settle_terms(env: BaseEnv, object_names: Sequence[str]) -> GoalSettleTe
     ang = torch.stack(ang_list, dim=-1)
     settled = ((lin <= _SETTLED_LIN_VEL) & (ang <= _SETTLED_ANG_VEL)).all(dim=-1)
 
-    if getattr(env, _SKIP_GRIPPER_OPEN_ATTR, False):
+    skip = getattr(env, _SKIP_GRIPPER_OPEN_ATTR, False)
+    if isinstance(skip, torch.Tensor):
+        # Per-env skip (bool, (num_envs,)): those envs pass gripper-open, the rest read the finger.
+        art = env.robot.articulation
+        ids, _ = art.find_joints([_GRIPPER_JOINT_NAME])
+        finger = art.data.joint_pos.torch[:, ids[0]]
+        gripper_open = (finger < _GRIPPER_OPEN_BELOW) | skip.to(finger.device)
+    elif skip:
         finger = torch.full((env.num_envs,), float("nan"), device=env.device)
         gripper_open = torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
     else:
